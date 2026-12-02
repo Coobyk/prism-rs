@@ -8,6 +8,7 @@
 //! - bottom news bar, status bar and a live console panel.
 
 mod about;
+mod folders;
 mod help;
 mod prompts;
 
@@ -29,6 +30,14 @@ pub struct MainWin {
     pub prompt: Option<prompts::Prompt>,
     /// Help dropdown menu state.
     pub help_open: bool,
+    /// Folders dropdown menu state.
+    pub folders_open: bool,
+    /// Accounts dropdown menu state.
+    pub accounts_open: bool,
+    /// Collapsed instance groups in the grid.
+    pub collapsed_groups: std::collections::HashSet<String>,
+    /// The cat toggle (upstream `TheCat` setting); visual state only.
+    pub cat_on: bool,
     /// Launch-options (profiler) dropdown state and the last computed
     /// per-tool validity, keyed by the selected instance id.
     pub launch_options_open: bool,
@@ -54,6 +63,10 @@ impl MainWin {
             dialog: None,
             prompt: None,
             help_open: false,
+            folders_open: false,
+            accounts_open: false,
+            collapsed_groups: std::collections::HashSet::new(),
+            cat_on: false,
             launch_options_open: false,
             launch_tools: None,
             news_index: 0,
@@ -210,14 +223,9 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
 
 fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -> El {
     let locale = state::lock(&s.shared).locale;
-    let accounts_label = {
-        let shared = state::lock(&s.shared);
-        match shared.accounts.active_account() {
-            Some(acc) => format!("👤 {}", acc.player_name),
-            None => locale.text("Accounts").to_owned(),
-        }
-    };
+    let folders_trigger = folders::menu(s, p, kit, layer);
     let help_trigger = help::menu(s, p, kit, layer);
+    let accounts_trigger = accounts::menu(s, p, kit, layer);
     row()
         .key("main-toolbar")
         .w_full()
@@ -230,40 +238,34 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .child(ui::button("add-instance", locale.text("Add Instance"), p, true, |s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::create_instance());
         }))
-        .child(ui::button("import-instance", locale.text("Import"), p, true, |s: &mut MainWin| {
-            s.dialog = Some(crate::dialogs::Dialog::import_path());
-        }))
-        .child(ui::button("import-ftb", locale.text("Import FTB"), p, true, |s: &mut MainWin| {
-            crate::ftb_window::open(&s.shared);
-        }))
-        .child(ui::button("import-technic", locale.text("Technic"), p, true, |s: &mut MainWin| {
-            crate::technic_window::open(&s.shared);
-        }))
-        .child(ui::button("import-atlauncher", locale.text("ATLauncher"), p, true, |s: &mut MainWin| {
-            crate::atlauncher_window::open(&s.shared);
-        }))
         .child(ui::v_separator(p).h(24.0))
-        .child(ui::button("folders", locale.text("Folders"), p, true, |s: &mut MainWin| {
-            let dir = state::lock(&s.shared).paths.instances_dir();
-            let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-        }))
-        .child(ui::button("skins", locale.text("Skins"), p, true, |s: &mut MainWin| {
-            crate::skins_window::open(&s.shared);
-        }))
-        .child(ui::button("external-tools", locale.text("External Tools"), p, true, |s: &mut MainWin| {
-            crate::external_tools::open(&s.shared);
-        }))
+        .child(folders_trigger)
         .child(ui::button("settings", locale.text("Settings"), p, true, |s: &mut MainWin| {
             crate::settings_window::open(&s.shared);
         }))
         .child(help_trigger)
+        .child(ui::v_separator(p).h(24.0))
         .child(
-            ui::button("check-updates", locale.text("Check for Updates"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("Update checks are not available yet")),
+            // The cat: upstream's `actionCAT` (enabled by default, hidden
+            // setting `EnableCat`). No cat-pack imagery exists in the port,
+            // so the toggle only persists its state for now.
+            row()
+                .key("cat")
+                .role("button")
+                .label("Meow")
+                .help("It's a fluffy kitty :3")
+                .h(28.0)
+                .px(6.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if s.cat_on { p.selection } else { p.panel })
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .on_press(|s: &mut MainWin| s.cat_on = !s.cat_on)
+                .child(text("🐱").font(type_::BODY).color(p.text)),
         )
-        .child(ui::button("accounts", accounts_label, p, true, |s: &mut MainWin| {
-            crate::accounts_window::open(&s.shared);
-        }))
+        .child(el().grow(1.0).h(1.0))
+        .child(accounts_trigger)
 }
 
 // -- instance grid ----------------------------------------------------------
