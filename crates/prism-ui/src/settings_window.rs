@@ -484,6 +484,14 @@ fn select_row<V: Clone + 'static>(
 }
 
 fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
+    let icon = match page {
+        Page::General => &crate::icons::SETTINGS,
+        Page::Proxy => &crate::icons::GLOBE,
+        Page::ApiKeys => &crate::icons::FILE_TEXT,
+        Page::Appearance => &crate::icons::SPARKLES,
+        Page::Tools => &crate::icons::TERMINAL,
+        Page::Language => &crate::icons::INFO,
+    };
     let b = row()
         .key(format!("page-{label}"))
         .role("button")
@@ -491,7 +499,9 @@ fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
         .h(28.0)
         .px(10.0)
         .center()
+        .gap(6.0)
         .radius(6.0)
+        .child(rune::icon(icon, 14.0).color(p.text))
         .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
     if selected {
         b.fill(p.selection).border(1.0, p.accent)

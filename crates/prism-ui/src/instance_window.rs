@@ -318,17 +318,35 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
             continue;
         }
         let selected = s.page == page;
+        // Upstream's page rows are icon+text; icons per page below.
+        let icon = match page {
+            Page::Log => &crate::icons::TERMINAL,
+            Page::Version => &crate::icons::PACKAGE,
+            Page::ManagedPack => &crate::icons::HARD_DRIVE,
+            Page::Mods => &crate::icons::PUZZLE,
+            Page::ResourcePacks => &crate::icons::LAYERS,
+            Page::ShaderPacks => &crate::icons::SPARKLES,
+            Page::Notes => &crate::icons::NOTE,
+            Page::Worlds => &crate::icons::GLOBE,
+            Page::Screenshots => &crate::icons::CAMERA,
+            Page::Settings => &crate::icons::SETTINGS,
+            Page::OtherLogs => &crate::icons::FILE_TEXT,
+        };
         page_list = page_list.child(
             row()
                 .key(format!("page-{}", label.replace(' ', "-")))
+                .role("button")
+                .label(*label)
                 .w_full()
                 .h(32.0)
                 .px(8.0)
                 .center_y()
+                .gap(8.0)
                 .radius(6.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut InstanceWin| s.page = page)
+                .child(rune::icon(icon, 18.0).color(p.text))
                 .child(text(locale.text(label)).font(type_::LABEL).color(p.text)),
         );
     }
