@@ -383,6 +383,7 @@ fn unique_dir_name(instances_dir: PathBuf, name: &str) -> PathBuf {
 }
 
 /// Read the loader component from an instance's mmc-pack.json.
+
 pub fn loader_of(inst: &Instance) -> crate::loaders::Loader {
     let pack_path = inst.root.join("mmc-pack.json");
     let Ok(text) = std::fs::read_to_string(&pack_path) else {
