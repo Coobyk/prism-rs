@@ -2,8 +2,10 @@
 
 mod accounts_window;
 mod atlauncher_cli;
+mod atlauncher_window;
 mod cli_launch;
 mod dialogs;
+mod ftb_window;
 mod i18n;
 mod instance_lock;
 mod instance_window;
@@ -23,6 +25,7 @@ mod worlds_page;
 #[cfg(target_os = "linux")]
 mod shortcut;
 mod state;
+mod technic_window;
 mod ui;
 
 use prism_core::launch::QuickPlayTarget;
