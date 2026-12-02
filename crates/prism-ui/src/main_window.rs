@@ -1,908 +1,499 @@
 //! Main window: the launcher shell.
 //!
 //! Layout mirrors PrismLauncher's `MainWindow.ui`:
-//! - top main toolbar (Add Instance | Folders, Settings, Help, Check Updates
-//!   | Accounts)
-//! - central instance view (grouped icon grid) with a right-side instance
-//!   toolbar (name, Launch, Kill, Edit, ...)
-//! - bottom news toolbar, status bar and a live console panel.
+//! - top main toolbar (Add Instance | Import | Folders, Settings, Help | Accounts)
+//! - central instance view (grouped icon grid) with a right-side instance toolbar
+//! - bottom news bar, status bar and a live console panel.
 
-use crate::dialogs::{CreateInstanceState, PromptState};
-use crate::state::{format_play_time, App, InstanceRunState};
-use crate::theme::{Button, Icon};
-use gpui_kit::base::{Disableable, InteractiveElementExt};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::*;
+use crate::state::{self, Shared, SharedHandle};
+use crate::ui::{self, Palette};
+use rune::tok::{self, type_};
+use rune::{AppSpec, col, el, row, text, text_input, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
 
-pub struct MainWindow {
-    pub(crate) app: gpui::Entity<App>,
-    pub create_dialog: Option<CreateInstanceState>,
-    pub prompt: Option<PromptState>,
-    pub quick_play: Option<crate::dialogs::QuickPlayState>,
-    pub icon_picker: Option<crate::dialogs::IconPickerDialog>,
-    pub(crate) console_open: bool,
-    console_filter: String,
+pub struct MainWin {
+    pub shared: SharedHandle,
+    pub console_open: bool,
+    pub console_filter: TextEdit,
+    pub cache: Option<ImageCache>,
+    pub dialog: Option<crate::dialogs::Dialog>,
+    pub last_revision: u64,
+    pub dark: bool,
 }
 
-impl MainWindow {
-    pub fn new(app: gpui::Entity<App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        // Kick off the version manifest + news fetches.
-        app.update(cx, |app, _| {
-            app.start_manifest_fetch();
-            app.start_news_fetch();
-        });
-        MainWindow {
-            app,
-            create_dialog: None,
-            prompt: None,
-            quick_play: None,
-            icon_picker: None,
+impl MainWin {
+    pub fn new(shared: SharedHandle) -> MainWin {
+        MainWin {
+            shared,
             console_open: false,
-            console_filter: String::new(),
+            console_filter: TextEdit::new(""),
+            cache: None,
+            dialog: None,
+            last_revision: 0,
+            dark: true,
         }
     }
 
-    fn poll_manifest(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |app, _| app.poll_manifest());
-        self.app.update(cx, |app, _| app.poll_news());
-    }
-
-
-    fn open_create_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.create_dialog = Some(CreateInstanceState::new(window, cx));
-        cx.notify();
-    }
-
-    fn close_create_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.create_dialog = None;
-        cx.notify();
-    }
-
-    // -- toolbar ------------------------------------------------------------
-
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let locale = self.app.read(cx).locale;
-        div()
-            .id("main-toolbar")
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .min_h(px(40.))
-            .py_1()
-            .bg(palette.panel)
-            .border_b_1()
-            .border_color(palette.border)
-            .child(
-                crate::theme::button("add-instance", Icon::New, locale.text("Add Instance"), cx)
-                    .on_click(cx.listener(Self::on_add_instance)),
+    fn poll(s: &mut MainWin, _clock: f64, tx: &mut Tx) -> bool {
+        let (revision, any_running, toast_expired) = {
+            let shared = state::lock(&s.shared);
+            (
+                shared.revision,
+                shared.any_running(),
+                shared
+                    .toast
+                    .as_ref()
+                    .map(|(_, at)| at.elapsed().as_secs() > 8)
+                    .unwrap_or(false),
             )
-            .child(
-                crate::theme::button("import-instance", Icon::Import, locale.text("Import"), cx)
-                    .on_click(cx.listener(Self::on_import)),
-            )
-            .child(
-                crate::theme::button("import-technic", Icon::Packages, locale.text("Technic Packs"), cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        crate::technic_window::open(this.app.clone(), cx.entity().downgrade(), cx);
-                    })),
-            )
-            .child(toolbar_separator(palette))
-            .child(
-                crate::theme::button("folders", Icon::Folder, locale.text("Folders"), cx)
-                    .on_click(cx.listener(Self::on_view_instances_folder)),
-            )
-            .child(
-                crate::theme::button("settings", Icon::Settings, locale.text("Settings"), cx)
-                    .on_click(cx.listener(Self::on_open_settings)),
-            )
-            .child(crate::help_menu::button(self.app.read(cx).paths.clone(), locale, cx))
-            .child(
-                crate::theme::button("check-updates", Icon::Update, locale.text("Check for Updates"), cx)
-                    .on_click(|_, _, _| {}),
-            )
-            .child(
-                crate::theme::button(
-                    "accounts",
-                    Icon::Accounts,
-                    self.accounts_button_label(cx),
-                    cx,
-                )
-                .on_click(cx.listener(Self::on_open_accounts)),
-            )
-    }
-
-    fn on_open_accounts(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let app = self.app.clone();
-        open_window(WindowOptions::default(), cx, |_window, cx| {
-            cx.new(|cx| crate::accounts_window::AccountsWindow::new(app.clone(), cx))
-        })
-        .ok();
-    }
-
-    fn on_open_settings(&mut self, _ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let app = self.app.clone();
-        let options = WindowOptions {
-            window_min_size: Some(gpui::Size {
-                width: px(560.),
-                height: px(420.),
-            }),
-            ..WindowOptions::default()
         };
-        open_window(options, cx, |window, cx| {
-            cx.new(|cx| crate::settings_window::SettingsWindow::new(app.clone(), window, cx))
-        })
-        .ok();
+        if toast_expired {
+            let mut shared = state::lock(&s.shared);
+            shared.toast = None;
+            shared.touch();
+        }
+        if any_running {
+            tx.wake_after(std::time::Duration::from_millis(250));
+        }
+        let changed = revision != s.last_revision || toast_expired;
+        s.last_revision = revision;
+        changed
     }
 
-    fn accounts_button_label(&self, cx: &Context<Self>) -> String {
-        let app = self.app.read(cx);
-        match app.accounts.active_account() {
+    fn setup(s: &mut MainWin, waker: Waker) {
+        s.cache = Some(ImageCache::new(waker.clone()));
+        state::lock(&s.shared).register_waker(waker);
+        Shared::start_manifest_fetch(&s.shared);
+        Shared::start_news_fetch(&s.shared);
+    }
+}
+
+pub fn spec(shared: SharedHandle) -> AppSpec<MainWin> {
+    AppSpec {
+        setup: Some(MainWin::setup),
+        poll: Some(MainWin::poll),
+        ..AppSpec::new("prism-rs", (1000.0, 640.0), move || unreachable!(), view)
+    }
+}
+
+/// The app boot uses `App::init`, so `spec` only carries the fn pointers.
+pub fn app(shared: SharedHandle) -> rune::App<MainWin> {
+    let mut spec = spec(shared.clone());
+    spec.init = || unreachable!();
+    rune::App::new(spec).init(move || MainWin::new(shared))
+}
+
+fn palette_for(s: &MainWin, cx: &Cx<MainWin>) -> Palette {
+    let paths = state::lock(&s.shared).paths.clone();
+    ui::palette(ui::system_dark(&paths, cx.system_dark()), &paths)
+}
+
+pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
+    let p = palette_for(s, cx);
+    let mut layer = Vec::new();
+    let body = col()
+        .key("main")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .child(toolbar(s, &p))
+        .child(
+            row()
+                .key("center")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(instance_grid(s, &p))
+                .child(instance_sidebar(s, &p)),
+        )
+        .child(console_panel(s, &p))
+        .child(news_bar(s, &p))
+        .child(status_bar(s, &p));
+
+    if let Some(dialog) = &s.dialog {
+        crate::dialogs::build(dialog, s, &p, &mut layer);
+    }
+    rune_kit::root(body, layer)
+}
+
+// -- toolbar ---------------------------------------------------------------
+
+fn toolbar(s: &MainWin, p: &Palette) -> El {
+    let locale = state::lock(&s.shared).locale;
+    let accounts_label = {
+        let shared = state::lock(&s.shared);
+        match shared.accounts.active_account() {
             Some(acc) => format!("👤 {}", acc.player_name),
-            None => self.app.read(cx).locale.text("Accounts").to_owned(),
+            None => locale.text("Accounts").to_owned(),
         }
-    }
-
-    fn on_add_instance(&mut self, _ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_create_dialog(window, cx);
-    }
-
-    fn on_import(&mut self, _ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt = Some(crate::dialogs::PromptState::new(
-            crate::dialogs::PromptKind::ImportPath,
-            String::new(),
-            String::new(),
-            window,
-            cx,
-        ));
-        cx.notify();
-    }
-
-    fn on_view_instances_folder(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.app.read(cx).paths.instances_dir();
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-    }
-
-    fn on_cycle_account(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.app.update(cx, |app, _cx| {
-            let notice = app.edit_accounts(|accounts| {
-                if accounts.accounts.is_empty() {
-                    accounts.add_offline("Player");
-                } else {
-                    let idx = accounts
-                        .active
-                        .as_deref()
-                        .and_then(|id| accounts.accounts.iter().position(|a| a.id == id))
-                        .map(|i| (i + 1) % accounts.accounts.len())
-                        .unwrap_or(0);
-                    accounts.active = Some(accounts.accounts[idx].id.clone());
-                }
-            });
-            if let Some(notice) = notice {
-                app.toast = Some((notice, std::time::Instant::now()));
-            }
-        });
-        cx.notify();
-    }
-
-    // -- instance grid ------------------------------------------------------
-
-    fn render_instance_grid(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let palette = crate::theme::Palette::get(cx);
-        let instances: Vec<(String, String, Option<String>)> = {
-            let app = self.app.read(cx);
-            app.instances
-                .instances
-                .iter()
-                .map(|i| (i.id.clone(), i.name.clone(), i.group.clone()))
-                .collect()
-        };
-
-        if instances.is_empty() {
-            return div()
-                .flex_1()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(palette.muted_text)
-                .child(self.app.read(cx).locale.text("Add an instance to get started"))
-                .into_any_element();
-        }
-
-        // Group instances, preserving group order then ungrouped.
-        let mut ordered: Vec<(String, Vec<usize>)> = Vec::new();
-        for (idx, (_, _, group)) in instances.iter().enumerate() {
-            let key = group.clone().unwrap_or_default();
-            match ordered.iter_mut().find(|(g, _)| *g == key) {
-                Some((_, list)) => list.push(idx),
-                None => ordered.push((key, vec![idx])),
-            }
-        }
-
-        let mut container = div()
-            .id("instance-list")
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .overflow_y_scroll();
-        for (group, indices) in ordered {
-            if !group.is_empty() {
-                container = container.child(
-                    div()
-                        .text_color(palette.secondary_text)
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(group.clone()),
-                );
-            }
-            let mut grid = div().flex().flex_wrap().gap_2().w_full();
-            for idx in indices {
-                let (id, name, _) = instances[idx].clone();
-                grid = grid.child(self.render_instance_tile(id, name, cx));
-            }
-            container = container.child(grid);
-        }
-        container.into_any_element()
-    }
-
-    fn render_instance_tile(&self, id: String, name: String, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let app = self.app.clone();
-        let selected = {
-            let app = app.read(cx);
-            app.selected.as_deref() == Some(id.as_str())
-        };
-        let running = app.read(cx).is_running(&id);
-        let horizon = app.read(cx).instances.get(&id).is_some_and(|inst| inst.is_horizon());
-        let icon = app.read(cx).instances.get(&id).and_then(|inst| app.read(cx).instance_icon_path(inst));
-        let tile_bg = if selected {
-            palette.selection
-        } else {
-            palette.panel
-        };
-        let id2 = id.clone();
-
-        div()
-            .id(SharedString::from(format!("tile-{id}")))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .p_2()
-            .w(px(110.))
-            .rounded_md()
-            .bg(tile_bg)
-            .hover(|s| s.bg(palette.hover))
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                let id = id.clone();
-                this.app.update(cx, |app, _| {
-                    app.selected = if app.selected.as_deref() == Some(id.as_str()) {
-                        None
-                    } else {
-                        Some(id.clone())
-                    };
-                });
-                cx.notify();
-            }))
-            .on_double_click(cx.listener(move |this, _event, _window, cx| {
-                let id = id2.clone();
-                this.app.update(cx, |app, cx| {
-                    app.selected = Some(id.clone());
-                    app.start_launch(&id, cx);
-                });
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .size(px(64.))
-                    .rounded_md()
-                    .bg(palette.success_bg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(28.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(palette.success)
-                    .children(icon.clone().map(|path| img(path).size(px(64.))))
-                    .child(if icon.is_some() {
-                        String::new()
-                    } else if running {
-                        "▶".to_string()
-                    } else {
-                        name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".to_string())
-                    }),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .max_w(px(100.))
-                    .text_ellipsis()
-                    .child(name),
-            )
-            .children(horizon.then(|| div().text_size(px(11.)).child("Horizon")))
-    }
-
-    // -- sidebar ------------------------------------------------------------
-
-    fn render_instance_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let app = self.app.read(cx);
-        let selected = app.selected.clone();
-        let locale = app.locale;
-        let name = selected
-            .as_deref()
-            .and_then(|id| app.instances.get(id))
-            .map(|i| i.name.clone())
-            .unwrap_or_default();
-        let enabled = selected.is_some();
-        let horizon = app.selected_instance().is_some_and(|inst| inst.is_horizon());
-        let is_running = selected
-            .as_deref()
-            .map(|id| app.is_running(id))
-            .unwrap_or(false);
-        let group = selected
-            .as_deref()
-            .and_then(|id| app.instances.get(id))
-            .and_then(|i| i.group.clone())
-            .unwrap_or_default();
-
-        let selected2 = selected.clone();
-        let _ = selected2;
-        let sidebar = div()
-            .id("instance-sidebar")
-            .w(px(232.))
-            .flex_shrink_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .bg(palette.panel)
-            .border_l_1()
-            .border_color(palette.border)
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_ellipsis()
-                    .child(if name.is_empty() { locale.text("No selection").to_owned() } else { name }),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(palette.muted_text)
-                    .child(if group.is_empty() { locale.text("No group").to_owned() } else { group }),
-            )
-            .child(div().w_full().h(px(1.)).my_1().bg(palette.strong_border))
-            .child(self.sidebar_button(cx, "rename", "Rename", enabled).on_click(cx.listener(Self::on_rename)))
-            .child(self.sidebar_button(cx, "change-icon", "Change Icon", enabled).on_click(cx.listener(|this, _, _, cx| {
-                if let Some(inst) = this.app.read(cx).selected_instance() {
-                    this.icon_picker = Some(crate::dialogs::IconPickerDialog::new(inst, &this.app.read(cx).paths.icons_dir()));
-                    cx.notify();
-                }
-            })))
-            .child(div().w_full().h(px(1.)).my_1().bg(palette.strong_border))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .child(
-                        self.sidebar_button(cx, "launch", "Launch", enabled && !is_running)
-                            .flex_1()
-                            .on_click(cx.listener(Self::on_launch))
-                            .rounded_r_none(),
-                    )
-                    .child(
-                        Button::new("launch-options")
-                            .label("▾")
-                            .accessibility_label(locale.text("Launch options"))
-                            .rounded_l_none()
-                            .disabled(!enabled || is_running)
-                            .dropdown_menu_with_anchor(Anchor::TopRight, {
-                                let app = self.app.clone();
-                                move |mut menu, _, cx| {
-                                    let settings = prism_core::settings::Settings::load(
-                                        &app.read(cx).paths.global_config(),
-                                    );
-                                    for tool in [
-                                        prism_core::tools::Tool::JProfiler,
-                                        prism_core::tools::Tool::JVisualVM,
-                                    ] {
-                                        let valid = !horizon && tool.check(&tool.path(&settings)).is_ok();
-                                        let app = app.clone();
-                                        let label = if valid {
-                                            locale.format("Launch with {0}", &[tool.name()])
-                                        } else {
-                                            locale.format(
-                                                "{0} — not set up; Settings → External Tools",
-                                                &[tool.name()],
-                                            )
-                                        };
-                                        menu =
-                                            menu.item(PopupMenuItem::new(label).disabled(!valid).on_click(
-                                                move |_, _, cx| {
-                                                    app.update(cx, |app, cx| {
-                                                        if let Some(id) = app.selected.clone() {
-                                                            app.start_launch_profiled(
-                                                                &id,
-                                                                None,
-                                                                Some(tool),
-                                                                cx,
-                                                            );
-                                                        }
-                                                    });
-                                                },
-                                            ));
-                                    }
-                                    menu
-                                }
-                            }),
-                    ),
-            )
-            .children((!horizon).then(|| {
-                self.sidebar_button(cx, "quick-play", "Quick Play…", enabled && !is_running)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let app = this.app.read(cx);
-                        if let Some(inst) = app
-                            .selected
-                            .as_ref()
-                            .and_then(|id| app.instances.get(id))
-                            .cloned()
-                        {
-                            this.quick_play =
-                                Some(crate::dialogs::QuickPlayState::new(&inst, window, cx));
-                            cx.notify();
-                        }
-                    }))
-            }))
-            .children((!horizon).then(|| {
-                self.sidebar_button(cx, "kill", "Kill", is_running)
-                    .on_click(cx.listener(Self::on_kill))
-            }))
-            .child(div().w_full().h(px(1.)).my_1().bg(palette.strong_border))
-            .child(
-                self.sidebar_button(cx, "edit", "Edit", enabled)
-                    .on_click(cx.listener(Self::on_edit)),
-            )
-            .child(
-                self.sidebar_button(cx, "change-group", "Change Group", enabled)
-                    .on_click(cx.listener(Self::on_change_group)),
-            )
-            .child(self.sidebar_button(cx, "view-folder", "View Folder", enabled).on_click(cx.listener(Self::on_view_folder)))
-            .child(
-                self.sidebar_button(cx, "export", "Export", enabled && !horizon)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(instance) = this.app.read(cx).selected_instance()
-                            .filter(|instance| !instance.is_horizon())
-                            .cloned()
-                        {
-                            let mut prompt = PromptState::new(
-                                crate::dialogs::PromptKind::Export,
-                                instance.id.clone(),
-                                String::new(),
-                                window,
-                                cx,
-                            );
-                            prompt.set_export_defaults(&instance, window, cx);
-                            this.prompt = Some(prompt);
-                            cx.notify();
-                        }
-                    })),
-            )
-            .child(self.sidebar_button(cx, "copy", "Copy", enabled && !horizon).on_click(cx.listener(|this, _, window, cx| {
-                if let Some(instance) = this.app.read(cx).selected_instance().filter(|i| !i.is_horizon()).cloned() {
-                    let prompt = PromptState::new(crate::dialogs::PromptKind::Copy, instance.id, format!("{} (Copy)", instance.name), window, cx);
-                    prompt.copy_group.as_ref().unwrap().update(cx, |input, cx| input.set_value(instance.group.unwrap_or_default(), window, cx));
-                    this.prompt = Some(prompt);
-                    cx.notify();
-                }
-            })))
-            .child(
-                self.sidebar_button(
-                    cx,
-                    "delete",
-                    if horizon { "Remove from Prism" } else { "Delete" },
-                    enabled && !(horizon && is_running),
-                )
-                    .on_click(cx.listener(Self::on_delete)),
-            );
-        #[cfg(target_os = "linux")]
-        let sidebar = sidebar.child(
-            self.sidebar_button(cx, "shortcut", "Create Shortcut", enabled)
-                .on_click(cx.listener(Self::on_create_shortcut)),
-        );
-        sidebar
-    }
-
-    fn sidebar_button(&self, cx: &gpui::App, id: &str, label: &'static str, enabled: bool) -> Button {
-        let label = self.app.read(cx).locale.text(label);
-        let key = match id {
-            "view-folder" => Icon::Folder,
-            "kill" => Icon::Kill,
-            "edit" => Icon::Edit,
-            "change-icon" => Icon::ChangeIcon,
-            "change-group" => Icon::Group,
-            "quick-play" | "launch" => Icon::Launch,
-            "rename" => Icon::Rename,
-            "export" => Icon::Export,
-            "copy" => Icon::Copy,
-            "delete" => Icon::Delete,
-            "shortcut" => Icon::Shortcut,
-            _ => {
-                return Button::new(SharedString::from(format!("sb-{id}")))
-                    .label(label)
-                    .disabled(!enabled)
-            }
-        };
-        let mut btn = crate::theme::button(
-            SharedString::from(format!("sb-{id}")),
-            key,
-            label,
-            cx,
-        );
-        if !enabled {
-            btn = btn.disabled(true);
-        }
-        btn
-    }
-
-    fn on_rename(&mut self, _ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.app.read(cx).selected.clone() else {
-            return;
-        };
-        let current = self
-            .app
-            .read(cx)
-            .instances
-            .get(&id)
-            .map(|i| i.name.clone())
-            .unwrap_or_default();
-        self.prompt = Some(crate::dialogs::PromptState::new(
-            crate::dialogs::PromptKind::Rename,
-            id,
-            current,
-            window,
-            cx,
-        ));
-        cx.notify();
-    }
-
-    fn on_change_group(&mut self, _ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.app.read(cx).selected.clone() else {
-            return;
-        };
-        let current = self
-            .app
-            .read(cx)
-            .instances
-            .get(&id)
-            .and_then(|i| i.group.clone())
-            .unwrap_or_default();
-        self.prompt = Some(crate::dialogs::PromptState::new(
-            crate::dialogs::PromptKind::ChangeGroup,
-            id,
-            current,
-            window,
-            cx,
-        ));
-        cx.notify();
-    }
-
-    fn on_launch(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.app.read(cx).selected.clone();
-        if let Some(id) = id {
-            self.console_open = true;
-            self.app.update(cx, |app, cx| app.start_launch(&id, cx));
-        }
-        cx.notify();
-    }
-
-    #[cfg(target_os = "linux")]
-    fn on_create_shortcut(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.app.update(cx, |app, _| {
-            let Some(instance) = app.selected_instance() else {
-                return;
-            };
-            let message = match crate::shortcut::create(&app.paths, instance) {
-                Ok(path) => app.locale.format("Created shortcut: {0}", &[&path.display().to_string()]),
-                Err(error) => app.locale.format("Could not create shortcut: {0}", &[&error.to_string()]),
-            };
-            app.toast = Some((message, std::time::Instant::now()));
-        });
-        cx.notify();
-    }
-
-    fn on_kill(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.app.read(cx).selected.clone();
-        if let Some(id) = id {
-            self.app.update(cx, |app, _cx| app.kill_instance(&id));
-        }
-        cx.notify();
-    }
-
-    fn on_edit(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.app.read(cx).selected.clone() else {
-            return;
-        };
-        let managed = self.app.read(cx).instances.get(&id)
-            .is_some_and(prism_core::managed_pack::ManagedPack::present);
-        let app = self.app.clone();
-        let options = WindowOptions {
-            window_min_size: Some(gpui::Size {
-                width: px(760.),
-                height: px(520.),
-            }),
-            ..WindowOptions::default()
-        };
-        open_window(options, cx, |_window, cx| {
-            cx.new(|_| crate::instance_window::InstanceWindow::new(app, id, managed))
-        })
-        .ok();
-    }
-
-    fn on_view_folder(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self
-            .app
-            .read(cx)
-            .selected_instance()
-            .and_then(|instance| {
-                if instance.is_horizon() {
-                    prism_core::Instance::load(&instance.root).map(|current| current.game_root())
-                } else {
-                    Some(instance.root.clone())
-                }
-            });
-        if let Some(dir) = dir {
+    };
+    row()
+        .key("main-toolbar")
+        .w_full()
+        .h(40.0)
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .fill(p.panel)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(ui::button("add-instance", locale.text("Add Instance"), p, true, |s: &mut MainWin| {
+            s.dialog = Some(crate::dialogs::Dialog::create_instance());
+        }))
+        .child(ui::button("import-instance", locale.text("Import"), p, true, |s: &mut MainWin| {
+            s.dialog = Some(crate::dialogs::Dialog::import_path());
+        }))
+        .child(ui::button("folders", locale.text("Folders"), p, true, |s: &mut MainWin| {
+            let dir = state::lock(&s.shared).paths.instances_dir();
             let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-        }
-    }
-
-    fn on_delete(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.app.read(cx).selected.clone();
-        self.app.update(cx, |app, _cx| {
-            if let Some(id) = id {
-                let Some(instance) = app.instances.get(&id) else { return };
-                let _lock = match crate::instance_lock::acquire(&app.paths, instance) {
-                    Ok(lock) => lock,
-                    Err(error) => {
-                        app.toast = Some((app.locale.format("Could not remove instance: {0}", &[&error.to_string()]), std::time::Instant::now()));
-                        return;
-                    }
-                };
-                let _ = prism_core::InstanceList::remove(&app.paths, &id);
-                if app.selected.as_deref() == Some(id.as_str()) {
-                    app.selected = None;
-                }
-                app.reload_instances();
-            }
-        });
-        cx.notify();
-    }
-
-    // -- console ------------------------------------------------------------
-
-    fn render_console(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let palette = crate::theme::Palette::get(cx);
-        let selected = self.app.read(cx).selected.clone();
-        let mut lines: Vec<String> = Vec::new();
-        let run_state = InstanceRunState::Idle;
-        if let Some(id) = &selected {
-            if let Some(running) = self.app.read(cx).running.get(id) {
-                if let Ok(log) = running.log.lock() {
-                    lines = log.clone();
-                }
-                let s = running.state.lock().map(|s| s.clone()).unwrap_or(InstanceRunState::Idle);
-                lines.push(format!("--- {s:?} ---"));
-            }
-        }
-        let _ = run_state;
-
-        div()
-            .flex()
-            .flex_col()
-            .h(px(220.))
-            .border_t_1()
-            .border_color(palette.border)
-            .bg(palette.base)
-            .text_color(palette.base_text)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .h(px(26.))
-                    .bg(palette.alternate)
-                    .text_color(palette.base_text)
-                    .child(div().text_size(px(12.)).child(self.app.read(cx).locale.text("Console")))
-                    .child(
-                        div()
-                            .id("console-close")
-                            .px_2()
-                            .text_size(px(12.))
-                            .on_click(cx.listener(|this, _ev, _window, cx| {
-                                this.console_open = false;
-                                cx.notify();
-                            }))
-                            .child("✕"),
-                    ),
-            )
-            .child(
-                div()
-                    .id("console-log")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .p_2()
-                    .font_family("monospace")
-                    .text_size(px(11.))
-                    .text_color(palette.base_text)
-                    .children(
-                        lines
-                            .iter()
-                            .rev()
-                            .take(500)
-                            .rev()
-                            .map(|l| div().child(l.clone()).into_any_element()),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    // -- bottom bars ---------------------------------------------------------
-
-    fn render_bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let locale = self.app.read(cx).locale;
-        let description = self.app.read(cx).status_description();
-        let total_played: u64 = self
-            .app
-            .read(cx)
-            .instances
-            .instances
-            .iter()
-            .map(|i| i.total_time_played)
-            .sum();
-        let latest_news = self
-            .app
-            .read(cx)
-            .news
-            .first()
-            .map(|n| n.title.clone())
-            .unwrap_or_else(|| locale.text("No news").to_owned());
-
-        div()
-            .flex()
-            .flex_col()
-            .border_t_1()
-            .border_color(palette.border)
-            .child(
-                // News toolbar
-                div()
-                    .id("news-bar")
-                    .flex()
-                    .items_center()
-                    .h(px(26.))
-                    .px_2()
-                    .gap_2()
-                    .bg(palette.panel)
-                    .text_size(px(12.))
-                    .text_color(palette.muted_text)
-                    .child(div().flex_shrink_0().child(locale.text("News")))
-                    .child(div().flex_1().min_w_0().truncate().child(latest_news))
-                    .child(div().flex_shrink_0().child(locale.text("More News…"))),
-            )
-            .child(
-                // Status bar
-                div()
-                    .flex()
-                    .items_center()
-                    .min_h(px(22.))
-                    .py_1()
-                    .px_2()
-                    .gap_4()
-                    .bg(palette.alternate)
-                    .text_color(palette.base_text)
-                    .text_size(px(11.))
-                    .text_color(palette.base_muted_text)
-                    .child(description)
-                    .child(div().flex_1())
-                    .child(div().flex_shrink_0().child(locale.format(
-                        "Total play time: {0}",
-                        &[&format_play_time(locale, total_played)],
-                    ))),
-            )
-    }
+        }))
+        .child(ui::button("settings", locale.text("Settings"), p, true, |s: &mut MainWin| {
+            crate::settings_window::open(&s.shared);
+        }))
+        .child(ui::button("accounts", accounts_label, p, true, |s: &mut MainWin| {
+            crate::accounts_window::open(&s.shared);
+        }))
 }
 
-impl Render for MainWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        self.poll_manifest(cx);
-        // Keep state fresh while instances run.
-        if self.app.read(cx).running.values().any(|r| {
-            matches!(
-                r.state.lock().map(|s| s.clone()).unwrap_or(InstanceRunState::Idle),
-                InstanceRunState::Preparing | InstanceRunState::Running
-            )
-        }) {
-            cx.spawn(async move |this, cx| {
-                let _ = cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
+// -- instance grid ----------------------------------------------------------
 
-        let console_open = self.console_open;
-        let create_dialog = self
-            .create_dialog
-            .as_mut()
-            .map(|d| d.render(&self.app.clone(), window, cx));
-        let prompt_dialog = self
-            .prompt
-            .as_ref()
-            .map(|p| p.render(window, cx));
+fn instance_grid(s: &MainWin, p: &Palette) -> El {
+    let shared = state::lock(&s.shared);
+    let instances: Vec<(String, String, Option<String>, bool)> = shared
+        .instances
+        .instances
+        .iter()
+        .map(|i| (i.id.clone(), i.name.clone(), i.group.clone(), i.is_horizon()))
+        .collect();
+    let selected = shared.selected.clone();
+    let icons: Vec<(String, Option<std::path::PathBuf>)> = shared
+        .instances
+        .instances
+        .iter()
+        .map(|i| (i.id.clone(), shared.instance_icon_path(i)))
+        .collect();
+    let running: Vec<String> = instances
+        .iter()
+        .map(|(id, ..)| id.clone())
+        .filter(|id| shared.is_running(id))
+        .collect();
+    let locale = shared.locale;
+    drop(shared);
 
-        let toast = self
-            .app
-            .read(cx)
-            .toast
-            .as_ref()
-            .filter(|(_, t)| t.elapsed().as_secs() < 5)
-            .map(|(msg, _)| {
-                div()
-                    .absolute()
-                    .bottom(px(56.))
-                    .left(px(16.))
-                    .px_3()
-                    .py_2()
-                    .bg(palette.success_bg)
-                    .rounded_md()
-                    .text_size(px(12.))
-                    .child(msg.clone())
-                    .into_any_element()
-            });
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(palette.window)
-            .text_color(palette.text)
-            .relative()
-            .child(self.render_toolbar(cx))
-            .children(crate::theme::catalog(cx).warnings.iter().map(|warning| {
-                div()
-                    .px_3()
-                    .py_1()
-                    .text_size(px(12.))
-                    .bg(palette.warning_bg)
-                    .text_color(palette.warning)
-                    .child(warning.clone())
-            }))
+    if instances.is_empty() {
+        return col()
+            .key("instance-list")
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .center()
             .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .min_h_0()
-                    .child(self.render_instance_grid(cx))
-                    .child(self.render_instance_sidebar(cx)),
-            )
-            .children(console_open.then(|| self.render_console(cx)))
-            .child(self.render_bottom_bar(cx))
-            .children(create_dialog)
-            .children(self.quick_play.as_ref().map(|dialog| dialog.render(cx)))
-            .children(self.icon_picker.as_ref().map(|dialog| dialog.render(cx)))
-            .children(prompt_dialog)
-            .children(toast)
+                text(locale.text("Add an instance to get started"))
+                    .font(type_::BODY)
+                    .color(p.muted_text),
+            );
     }
+
+    // Group instances, preserving group order then ungrouped.
+    let mut ordered: Vec<(String, Vec<usize>)> = Vec::new();
+    for (idx, (_, _, group, _)) in instances.iter().enumerate() {
+        let key = group.clone().unwrap_or_default();
+        match ordered.iter_mut().find(|(g, _)| *g == key) {
+            Some((_, list)) => list.push(idx),
+            None => ordered.push((key, vec![idx])),
+        }
+    }
+
+    let mut container = col()
+        .key("instance-list")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(12.0)
+        .padding(12.0)
+        .scroll(ScrollSpec::default());
+    for (group, indices) in ordered {
+        if !group.is_empty() {
+            container = container.child(
+                text(group.clone())
+                    .key(format!("group-{group}"))
+                    .font(type_::SECTION)
+                    .color(p.secondary_text),
+            );
+        }
+        let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(8.0);
+        for idx in indices {
+            let (id, name, _, horizon) = instances[idx].clone();
+            let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
+            let is_selected = selected.as_deref() == Some(id.as_str());
+            let is_running = running.contains(&id);
+            grid = grid.child(instance_tile(s, id, name, icon, horizon, is_selected, is_running, p));
+        }
+        container = container.child(grid);
+    }
+    container
 }
 
-fn toolbar_separator(palette: crate::theme::Palette) -> impl IntoElement {
-    div().w(px(1.)).h(px(24.)).mx_1().bg(palette.strong_border)
+fn instance_tile(
+    s: &MainWin,
+    id: String,
+    name: String,
+    icon_path: Option<std::path::PathBuf>,
+    horizon: bool,
+    selected: bool,
+    running: bool,
+    p: &Palette,
+) -> El {
+    let tile_bg = if selected { p.selection } else { p.panel };
+    let id_press = id.clone();
+    let id_double = id.clone();
+
+    // Icon: a 64pt image when the instance has one, otherwise a letter tile.
+    let icon_el = if let (Some(cache), Some(path)) = (&s.cache, &icon_path) {
+        if let Ok(bytes) = std::fs::read(path) {
+            let image = cache.load_scaled(bytes, 64.0, 2.0);
+            el().size(64.0, 64.0).radius(8.0).clip_soft(0.0).pixels(image.pixels())
+        } else {
+            letter_tile(&name, running, p)
+        }
+    } else {
+        letter_tile(&name, running, p)
+    };
+
+    let mut tile = col()
+        .key(format!("tile-{id}"))
+        .w(110.0)
+        .padding(8.0)
+        .gap(4.0)
+        .items_center()
+        .radius(8.0)
+        .fill(tile_bg)
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut MainWin| {
+            let mut shared = state::lock(&s.shared);
+            shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
+                None
+            } else {
+                Some(id_press.clone())
+            };
+            shared.touch();
+        })
+        .child(icon_el)
+        .child(
+            text(name.clone())
+                .key(format!("tile-name-{id}"))
+                .font(type_::LABEL)
+                .color(p.text)
+                .max_w(100.0)
+                .truncate(),
+        );
+    if horizon {
+        tile = tile.child(text("Horizon").font(type_::MONO_CAPTION).color(p.muted_text));
+    }
+    let _ = id_double;
+    tile
+}
+
+fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
+    let letter = if running {
+        "▶".to_string()
+    } else {
+        name.chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "?".to_string())
+    };
+    el().size(64.0, 64.0)
+        .radius(8.0)
+        .fill(p.success_bg)
+        .center()
+        .child(text(letter).font(rune::tok::type_::TITLE).color(p.success))
+}
+
+// -- sidebar ----------------------------------------------------------------
+
+fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
+    let shared = state::lock(&s.shared);
+    let locale = shared.locale;
+    let selected = shared.selected.clone();
+    let inst = selected
+        .as_deref()
+        .and_then(|id| shared.instances.get(id))
+        .cloned();
+    let enabled = inst.is_some();
+    let horizon = inst.as_ref().is_some_and(|i| i.is_horizon());
+    let is_running = selected
+        .as_deref()
+        .map(|id| shared.is_running(id))
+        .unwrap_or(false);
+    let name = inst.as_ref().map(|i| i.name.clone()).unwrap_or_default();
+    let group = inst.as_ref().and_then(|i| i.group.clone()).unwrap_or_default();
+    drop(shared);
+
+    let launch_id = selected.clone();
+    let kill_id = selected.clone();
+    let edit_id = selected.clone();
+    let folder_id = selected.clone();
+
+    let mut side = col()
+        .key("instance-sidebar")
+        .w(232.0)
+        .h_full()
+        .padding(8.0)
+        .gap(4.0)
+        .fill(p.panel)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
+        .scroll(ScrollSpec::default())
+        .child(
+            text(if name.is_empty() { locale.text("No selection").to_owned() } else { name })
+                .key("sidebar-name")
+                .font(type_::TITLE)
+                .color(p.text)
+                .truncate(),
+        )
+        .child(
+            text(if group.is_empty() { locale.text("No group").to_owned() } else { group })
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        )
+        .child(ui::h_separator(p))
+        .child(ui::sidebar_button("launch", locale.text("Launch"), p, enabled && !is_running, move |s: &mut MainWin| {
+            if let Some(id) = &launch_id {
+                Shared::start_launch(&s.shared, id);
+            }
+        }));
+    if !horizon {
+        let qp_id = selected.clone();
+        side = side.child(ui::sidebar_button("quick-play", locale.text("Quick Play…"), p, enabled && !is_running, move |s: &mut MainWin| {
+            if let Some(id) = &qp_id {
+                s.dialog = Some(crate::dialogs::Dialog::quick_play(id.clone()));
+            }
+        }));
+        side = side.child(ui::sidebar_button("kill", locale.text("Kill"), p, is_running, move |s: &mut MainWin| {
+            if let Some(id) = &kill_id {
+                state::lock(&s.shared).kill_instance(id);
+            }
+        }));
+    }
+    side = side
+        .child(ui::h_separator(p))
+        .child(ui::sidebar_button("edit", locale.text("Edit"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &edit_id {
+                crate::instance_window::open(&s.shared, id);
+            }
+        }))
+        .child(ui::sidebar_button("rename", locale.text("Rename"), p, enabled, move |s: &mut MainWin| {
+            let _ = s;
+        }))
+        .child(ui::sidebar_button("change-group", locale.text("Change Group"), p, enabled, move |s: &mut MainWin| {
+            let _ = s;
+        }))
+        .child(ui::sidebar_button("view-folder", locale.text("View Folder"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &folder_id {
+                let shared = state::lock(&s.shared);
+                if let Some(inst) = shared.instances.get(id) {
+                    let _ = std::process::Command::new("xdg-open").arg(inst.game_root()).spawn();
+                }
+            }
+        }));
+    side
+}
+
+// -- console ----------------------------------------------------------------
+
+fn console_panel(s: &MainWin, p: &Palette) -> El {
+    let shared = state::lock(&s.shared);
+    let locale = shared.locale;
+    let selected = shared.selected.clone();
+    let log_lines: Vec<String> = selected
+        .as_deref()
+        .and_then(|id| shared.running.get(id))
+        .map(|r| state::log_lock(&r.log).clone())
+        .unwrap_or_default();
+    drop(shared);
+
+    if !s.console_open {
+        return el().key("console-closed").h(0.0).w(0.0);
+    }
+    let filter = s.console_filter.text.clone();
+    let mut list = col().key("console-log").gap(1.0);
+    for line in log_lines.iter().rev().take(500).rev() {
+        if !filter.is_empty() && !line.to_lowercase().contains(&filter.to_lowercase()) {
+            continue;
+        }
+        list = list.child(
+            text(line.clone())
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text),
+        );
+    }
+    col()
+        .key("console")
+        .w_full()
+        .h(180.0)
+        .fill(p.base)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(
+            row()
+                .key("console-header")
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(locale.text("Minecraft Log")).font(type_::LABEL).color(p.text))
+                .child(
+                    text_input(&s.console_filter, type_::LABEL)
+                        .key("console-filter")
+                        .placeholder(locale.text("Filter"), p.muted_text)
+                        .on_edit(|s: &mut MainWin| &mut s.console_filter),
+                ),
+        )
+        .child(
+            list.scroll(ScrollSpec::stick_bottom())
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .px(8.0),
+        )
+}
+
+// -- news + status bars ------------------------------------------------------
+
+fn news_bar(s: &MainWin, p: &Palette) -> El {
+    let shared = state::lock(&s.shared);
+    let locale = shared.locale;
+    let headline = shared
+        .news
+        .first()
+        .map(|n| n.title.clone())
+        .unwrap_or_else(|| locale.text("News").to_owned());
+    drop(shared);
+    row()
+        .key("news-bar")
+        .w_full()
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .fill(p.panel)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(text(headline).font(type_::MONO_CAPTION).color(p.secondary_text).truncate())
+}
+
+fn status_bar(s: &MainWin, p: &Palette) -> El {
+    let shared = state::lock(&s.shared);
+    let description = shared.status_description();
+    let toast = shared.toast.as_ref().map(|(t, _)| t.clone());
+    drop(shared);
+    let mut bar = row()
+        .key("status-bar")
+        .w_full()
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .gap(8.0)
+        .fill(p.panel)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(text(description).font(type_::MONO_CAPTION).color(p.secondary_text).grow(1.0).truncate());
+    if let Some(toast) = toast {
+        bar = bar.child(text(toast).font(type_::MONO_CAPTION).color(p.warning).truncate());
+    }
+    bar
 }

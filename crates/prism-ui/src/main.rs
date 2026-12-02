@@ -1,30 +1,21 @@
-//! prism-rs: PrismLauncher rewritten in Rust with GPUI.
+//! prism-rs: PrismLauncher rewritten in Rust with Rune.
 
-mod about_dialog;
 mod accounts_window;
 mod atlauncher_cli;
-mod atlauncher_dialog;
 mod cli_launch;
 mod dialogs;
-mod ftb_page;
-mod help_menu;
 mod i18n;
 mod instance_lock;
 mod instance_window;
-mod instance_settings_page;
+mod logs_page;
 mod main_window;
 mod settings_window;
-mod external_tools_page;
-mod skins_dialog;
 #[cfg(target_os = "linux")]
 mod shortcut;
 mod state;
-mod technic_window;
-mod theme;
+mod ui;
 
-use gpui_kit::*;
 use prism_core::launch::QuickPlayTarget;
-use state::App;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -127,20 +118,8 @@ fn main() {
         std::process::exit(code);
     }
 
-    gpui_kit::application()
-        .with_assets(theme::Assets)
-        .run(|cx| {
-            gpui_kit::init(cx);
-
-            theme::init(cx);
-
-            let app = cx.new(|_| App::new());
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                theme::observe(window, cx);
-                cx.new(|cx| main_window::MainWindow::new(app.clone(), window, cx))
-            })
-            .expect("failed to open main window");
-        });
+    let shared = state::Shared::new().handle();
+    main_window::app(shared).run();
 }
 
 fn headless_instances() -> i32 {

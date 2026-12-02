@@ -1,6 +1,6 @@
 [package]
 name = "prism-ui"
-description = "prism-rs GUI, built with GPUI"
+description = "prism-rs GUI, built with Rune"
 version.workspace = true
 edition.workspace = true
 
@@ -13,7 +13,8 @@ prism-core = { workspace = true }
 fs2 = "0.4"
 serde_json = { workspace = true }
 sys-locale = "0.3"
-gpui-kit = { version = "0.8", features = ["assets"] }
+rune = { workspace = true }
+rune-kit = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["io-util", "rt"] }
 tracing = { workspace = true }
