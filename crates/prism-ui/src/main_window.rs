@@ -240,27 +240,23 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .child(ui::button("import-instance", locale.text("Import"), p, true, |s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::import_path());
         }))
-        .child(
-            ui::button("import-ftb", locale.text("Import FTB"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("FTB import is being ported")),
-        )
-        .child(
-            ui::button("import-technic", locale.text("Technic"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("Technic import is being ported")),
-        )
-        .child(
-            ui::button("import-atlauncher", locale.text("ATLauncher"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("ATLauncher import is being ported")),
-        )
+        .child(ui::button("import-ftb", locale.text("Import FTB"), p, true, |s: &mut MainWin| {
+            crate::ftb_window::open(&s.shared);
+        }))
+        .child(ui::button("import-technic", locale.text("Technic"), p, true, |s: &mut MainWin| {
+            crate::technic_window::open(&s.shared);
+        }))
+        .child(ui::button("import-atlauncher", locale.text("ATLauncher"), p, true, |s: &mut MainWin| {
+            crate::atlauncher_window::open(&s.shared);
+        }))
         .child(ui::v_separator(p).h(24.0))
         .child(ui::button("folders", locale.text("Folders"), p, true, |s: &mut MainWin| {
             let dir = state::lock(&s.shared).paths.instances_dir();
             let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
         }))
-        .child(
-            ui::button("skins", locale.text("Skins"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("Skins are being ported")),
-        )
+        .child(ui::button("skins", locale.text("Skins"), p, true, |s: &mut MainWin| {
+            crate::skins_window::open(&s.shared);
+        }))
         .child(
             ui::button("external-tools", locale.text("External Tools"), p, false, |_: &mut MainWin| {})
                 .help(locale.text("External tools are being ported")),
