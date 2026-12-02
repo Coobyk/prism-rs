@@ -298,7 +298,7 @@ mod tests {
         let first = &viewer.matches[0];
         assert_eq!(&viewer.lines[first.line][first.bytes.clone()], "error");
         assert_eq!(viewer.active, Some(0));
-        assert_eq!(viewer.step(true), Some(2));
+        assert_eq!(viewer.step(true), Some(1));
         assert_eq!(viewer.step(false), Some(0));
         viewer.set_query("missing".into());
         assert_eq!(viewer.active, None);
