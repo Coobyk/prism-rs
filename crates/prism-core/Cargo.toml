@@ -12,6 +12,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart", "socks", "system-proxy"] }
+semver = "1"
 regex = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "time"] }
 futures = "0.3"
