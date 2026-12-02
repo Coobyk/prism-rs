@@ -447,9 +447,14 @@ pub fn lock(handle: &SharedHandle) -> std::sync::MutexGuard<'_, Shared> {
     handle.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Wake all windows without needing mutable access.
+/// Wake all windows without needing mutable access. Also bumps the
+/// revision: window `poll` implementations treat a revision change as
+/// "redraw", and every async delivery through a task slot relies on this
+/// call for its result to become visible.
 pub fn wake(handle: &SharedHandle) {
-    lock(handle).wake_all();
+    let mut shared = lock(handle);
+    shared.touch();
+    shared.wake_all();
 }
 
 fn monitor_launch(
