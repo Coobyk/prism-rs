@@ -62,6 +62,11 @@ pub struct ListState {
     pub selected: Option<PathBuf>,
     /// Filter box below the list (upstream placement).
     pub filter: TextEdit,
+    /// One-line feedback under the counts (drop installs, errors).
+    pub status: Option<String>,
+    /// A file drag this page accepts is hovering it (drop highlight).
+    pub drop_over: bool,
+    install: Option<TaskSlot<Result<usize, String>>>,
     slot: Option<TaskSlot<Vec<LocalResource>>>,
 }
 
@@ -85,6 +90,28 @@ pub fn poll(st: &mut ListState, shared: &SharedHandle, instance_id: &str, rtype:
         st.loaded = true;
         st.dirty = false;
         st.resources = resources;
+        state::lock(shared).touch();
+    }
+    let installed = st
+        .install
+        .as_ref()
+        .and_then(|slot| slot_lock(slot).take());
+    if let Some(result) = installed {
+        st.install = None;
+        match result {
+            Ok(count) => {
+                st.status = Some(if count == 0 {
+                    "No new files installed.".into()
+                } else {
+                    format!(
+                        "Installed {count} file{}.",
+                        if count == 1 { "" } else { "s" }
+                    )
+                });
+                st.mark_dirty();
+            }
+            Err(error) => st.status = Some(format!("Install failed: {error}")),
+        }
         state::lock(shared).touch();
     }
     if st.slot.is_none() && !st.loading && (st.dirty || !st.loaded) {
@@ -130,6 +157,55 @@ pub fn toggle(st: &mut ListState, path: PathBuf, file_name: String, enabled: boo
 pub fn delete(st: &mut ListState, path: &Path) {
     let _ = std::fs::remove_file(path);
     st.mark_dirty();
+}
+
+/// Extensions each host page accepts on file drops (`.litemod` is a mod
+/// format; packs are jars/zips).
+fn accepted_extensions(host: Host) -> &'static [&'static str] {
+    match host {
+        Host::Mods => &["jar", "zip", "litemod"],
+        Host::ResourcePacks | Host::ShaderPacks => &["jar", "zip"],
+    }
+}
+
+/// Copy dropped files into the page's resource folder off the UI thread,
+/// then let `poll` report the result and rescan.
+fn install_dropped(s: &mut InstanceWin, host: Host, rtype: ResourceType, files: Vec<PathBuf>) {
+    let files: Vec<PathBuf> = files.into_iter().filter(|path| path.is_file()).collect();
+    if files.is_empty() {
+        return;
+    }
+    let folder = {
+        let shared = state::lock(&s.shared);
+        shared
+            .instances
+            .get(&s.instance_id)
+            .map(|inst| inst.game_root().join(rtype.folder()))
+    };
+    let Some(folder) = folder else {
+        host.list_mut(s).status = Some("The instance no longer exists.".into());
+        return;
+    };
+    let st = host.list_mut(s);
+    if st.install.is_some() {
+        st.status = Some("An install is already in progress.".into());
+        return;
+    }
+    let slot = task_slot();
+    st.install = Some(slot.clone());
+    st.status = None;
+    let runtime = state::lock(&s.shared).runtime.clone();
+    let handle = s.shared.clone();
+    runtime.spawn(async move {
+        let target = folder.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            prism_core::resources::install_files(&target, &files)
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
+        *slot_lock(&slot) = Some(result.map_err(|error| error.to_string()));
+        state::wake(&handle);
+    });
 }
 
 /// Does `r` survive the filter box query? Matches file name, display title
@@ -283,6 +359,16 @@ pub fn view(
                 .pt(8.0),
         );
     }
+    if let Some(status) = &st.status {
+        central = central.child(
+            text(status.clone())
+                .key("resource-status")
+                .font(type_::LABEL)
+                .color(p.secondary_text)
+                .px(12.0)
+                .pt(8.0),
+        );
+    }
 
     // Counts label at the top of the central content (upstream placement).
     if st.loaded {
@@ -362,11 +448,20 @@ pub fn view(
             ),
     );
 
+    let drop_over = st.drop_over;
     row()
         .key("resources-page")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .border(2.0, if drop_over { p.accent } else { rune::Color::TRANSPARENT })
+        .accepts_extensions(accepted_extensions(host))
+        .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut rune::Tx| {
+            host.list_mut(s).drop_over = over;
+        })
+        .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
+            install_dropped(s, host, rtype, files.to_vec());
+        })
         .child(central)
         .child(ui::action_strip("resources-strip", p, strip_top, strip_bottom))
 }

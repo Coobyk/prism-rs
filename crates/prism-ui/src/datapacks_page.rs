@@ -53,6 +53,8 @@ pub struct State {
     pub install_status: String,
     /// `(project_id, success, message)` drained by `poll`.
     pub install_load: Option<TaskSlot<(String, bool, String)>>,
+    /// A file drag the packs pane accepts is hovering it (drop highlight).
+    pub drop_over: bool,
 }
 
 pub struct RemoveConfirm {
@@ -102,6 +104,7 @@ fn select(s: &mut InstanceWin, name: String) {
     dp.remove_confirm = None;
     dp.install_status.clear();
     dp.search_results = None;
+    dp.drop_over = false;
 }
 
 fn start_worlds_load(s: &mut InstanceWin) {
@@ -652,6 +655,54 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .child(text("Add ZIP…").font(type_::LABEL).color(if running || busy { p.muted_text } else { p.text })),
         );
         packs_panel = packs_panel.child(toolbar);
+
+        // Dropping datapack .zip files installs them into this world's
+        // datapacks folder, like the "Add ZIP…" button.
+        let drop_name = world_name.clone();
+        let drop_world = world.clone();
+        let drop_revision = dp.revision;
+        packs_panel = packs_panel
+            .border(
+                1.0,
+                if dp.drop_over {
+                    p.accent
+                } else {
+                    rune::Color::TRANSPARENT
+                },
+            )
+            .accepts_extensions(&["zip"])
+            .accepts_drag(|s: &InstanceWin, _paths: &[PathBuf]| {
+                let dp = &s.worlds.datapacks;
+                dp.selected.is_some()
+                    && !dp.busy
+                    && !state::lock(&s.shared).is_running(&s.instance_id)
+            })
+            .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut Tx| {
+                s.worlds.datapacks.drop_over = over;
+            })
+            .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut Tx| {
+                let paths: Vec<PathBuf> = files.to_vec();
+                if paths.is_empty() {
+                    return;
+                }
+                let n = drop_name.clone();
+                let w = drop_world.clone();
+                let r = drop_revision;
+                datapack_action(s, &n, r, w, move |world| {
+                    let mut first_error = None;
+                    for path in &paths {
+                        if let Err(error) = world.add_zip(path) {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                        }
+                    }
+                    match first_error {
+                        Some(error) => Err(error),
+                        None => Ok(()),
+                    }
+                });
+            });
 
         // Paste-path fallback row.
         packs_panel = packs_panel.child(

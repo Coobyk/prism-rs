@@ -13,9 +13,9 @@ use prism_core::launch::QuickPlayTarget;
 use prism_core::tools::Tool;
 use prism_core::worlds::{RenameOutcome, World, WorldDetails};
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, ScrollSpec, TextEdit};
+use rune::{col, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[path = "datapacks_page.rs"]
 pub mod datapacks_page;
@@ -92,6 +92,8 @@ pub struct State {
     /// Selected world folder name; the action strip's Join/Rename/Copy/
     /// Delete/Copy Seed act on it, like upstream's worlds list.
     pub selected: Option<String>,
+    /// A file drag the worlds section accepts is hovering it.
+    pub drop_over: bool,
     pub datapacks: datapacks_page::State,
 }
 
@@ -228,6 +230,97 @@ fn mcedit_world(s: &mut InstanceWin, world: World) {
     });
 }
 
+/// Validate the instance/running state, take the instance lock, then import
+/// each source (world `.zip` or folder) into `saves/` off the UI thread.
+/// Shares the `action` slot with the rename/copy/delete flow so `poll`
+/// reports the outcome and refreshes the list.
+fn start_world_import(s: &mut InstanceWin, sources: Vec<PathBuf>) {
+    if sources.is_empty() || s.worlds.busy {
+        return;
+    }
+    let guard = (|| {
+        let inst = current_instance(s)?;
+        if inst.is_horizon() {
+            return Err(io::Error::other("World import is only for Java instances"));
+        }
+        let shared = state::lock(&s.shared);
+        if shared.is_running(&s.instance_id) {
+            return Err(io::Error::other("Stop Minecraft before importing worlds"));
+        }
+        let lock = crate::instance_lock::acquire(&shared.paths, &inst)?;
+        Ok((shared.runtime.clone(), lock, inst.game_root()))
+    })();
+    let (runtime, lock, game_root) = match guard {
+        Ok(guard) => guard,
+        Err(error) => {
+            s.worlds.status = Some(format!("Import failed: {error}"));
+            return;
+        }
+    };
+    s.worlds.busy = true;
+    s.worlds.action_label = "Import".into();
+    s.worlds.status = Some("Importing world…".into());
+    let slot = state::task_slot::<Result<String, String>>();
+    s.worlds.action = Some(slot.clone());
+    let handle = s.shared.clone();
+    runtime.handle().spawn_blocking(move || {
+        let _lock = lock;
+        let mut imported = Vec::new();
+        let mut errors = Vec::new();
+        for source in &sources {
+            match prism_core::worlds::import(&game_root, source) {
+                Ok(name) => imported.push(name),
+                Err(error) => {
+                    errors.push(format!("{}: {error}", source.display()));
+                }
+            }
+        }
+        let result = if imported.is_empty() {
+            Err(errors.join("; "))
+        } else {
+            let mut message = format!(
+                "Imported {} world{}.",
+                imported.len(),
+                if imported.len() == 1 { "" } else { "s" }
+            );
+            if !errors.is_empty() {
+                message.push_str(&format!(" Failed: {}", errors.join("; ")));
+            }
+            Ok(message)
+        };
+        *state::slot_lock(&slot) = Some(result);
+        state::wake(&handle);
+    });
+}
+
+/// Per-file acceptance for world drops: a `.zip` file or a folder holding
+/// `level.dat` at its root (mirroring `worlds::import`'s sources).
+fn world_drop_accepts(path: &Path) -> bool {
+    if path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        return true;
+    }
+    path.is_dir() && path.join("level.dat").is_file()
+}
+
+/// Whole-drag gate: only highlight/accept while an import could actually run
+/// (Java instance, not running, no action in flight).
+fn worlds_drop_ready(s: &InstanceWin) -> bool {
+    if s.worlds.busy || s.worlds.section != Section::Worlds {
+        return false;
+    }
+    let shared = state::lock(&s.shared);
+    !shared.is_running(&s.instance_id)
+        && shared
+            .instances
+            .get(&s.instance_id)
+            .is_some_and(|inst| !inst.is_horizon() && inst.root.join("instance.cfg").is_file())
+}
+
 fn show_world_dialog(s: &mut InstanceWin, action: WorldAction, target: World, name: String) {
     let input = match action {
         WorldAction::Delete => None,
@@ -340,6 +433,7 @@ pub fn poll(s: &mut InstanceWin) {
         s.worlds.dialog = None;
         s.worlds.status = None;
         s.worlds.selected = None;
+        s.worlds.drop_over = false;
     }
 
     let refresh_result = s
@@ -589,7 +683,28 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     let running = shared.is_running(&s.instance_id);
     drop(shared);
 
-    let mut root = col().key("worlds-body").grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    let mut root = col()
+        .key("worlds-body")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .border(
+            2.0,
+            if s.worlds.drop_over {
+                p.accent
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
+        .accepts_files(world_drop_accepts)
+        .accepts_drag(|s: &InstanceWin, _paths: &[PathBuf]| worlds_drop_ready(s))
+        .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut rune::Tx| {
+            s.worlds.drop_over = over;
+        })
+        .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
+            start_world_import(s, files.to_vec());
+        });
     if inst.is_none() {
         return root.child(
             text("The instance no longer exists.")
@@ -634,9 +749,25 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     let idle = !running && !busy;
 
     // -- right-hand action strip (upstream layout) ----------------------------
-    // RUNE-PORT: upstream's leading "Add" imports a world from a zip/folder;
-    // the port has no world import yet, so the strip starts at Join.
+    // The leading "Add" imports world zips (upstream `actionAdd`); world
+    // folders and zips also install by dropping them on the page.
     let mut strip_top: Vec<El> = Vec::new();
+    strip_top.push(ui::icon_strip_button_tx("add-world", &crate::icons::PLUS, "Add", p, idle, |_s: &mut InstanceWin, tx: &mut rune::Tx| {
+        let options = FileDialogOptions {
+            title: "Import World — select world .zip files".into(),
+            ..Default::default()
+        }
+        .filter("World zip", &["zip"]);
+        tx.open_files(options, move |s: &mut InstanceWin, result: rune::FileDialogFilesResult, _tx: &mut rune::Tx| {
+            match result {
+                Ok(Some(paths)) => start_world_import(s, paths),
+                Ok(None) => {}
+                Err(error) => {
+                    s.worlds.status = Some(format!("Could not open file dialog: {error}"));
+                }
+            }
+        });
+    }));
     {
         let folder = sel_folder.clone().unwrap_or_default();
         let world = sel_world.clone();
