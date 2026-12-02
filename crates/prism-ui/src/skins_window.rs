@@ -345,7 +345,7 @@ impl SkinsWin {
         self.busy = true;
         let (path, id, urls, cached_capes) = {
             let shared = state::lock(&self.shared);
-            let urls = shared
+            let urls: Vec<String> = shared
                 .skins
                 .as_ref()
                 .map(|l| l.list().iter().filter_map(|s| s.url.clone()).collect())
@@ -396,7 +396,7 @@ impl SkinsWin {
                         }
                     }
                 }
-                Ok::<_, String>((profile, download, capes))
+                Ok::<_, String>(ProfileLoad { profile, download, capes })
             }
             .await;
             *state::slot_lock(&slot) = Some(result);
