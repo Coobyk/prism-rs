@@ -49,6 +49,18 @@ pub struct ModVersion {
     #[serde(default)]
     pub date_published: String,
     pub files: Vec<ModFile>,
+    #[serde(default)]
+    pub dependencies: Vec<ModrinthDependency>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModrinthDependency {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub version_id: Option<String>,
+    #[serde(default)]
+    pub dependency_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +75,7 @@ pub struct ModFile {
 
 pub struct ModrinthApi {
     http: reqwest::Client,
+    base_url: String,
 }
 
 pub struct StagedDataPack {
@@ -83,7 +96,7 @@ impl ModrinthApi {
     ) -> Result<std::collections::BTreeMap<String, ModVersion>, PlatformError> {
         Ok(self
             .http
-            .post(format!("{API_BASE}/version_files"))
+            .post(format!("{}/version_files", self.base_url))
             .json(&serde_json::json!({"hashes": hashes, "algorithm": "sha1"}))
             .send()
             .await?
@@ -98,11 +111,23 @@ impl ModrinthApi {
                 .user_agent(format!("prism-rs/{}", env!("CARGO_PKG_VERSION")))
                 .build()
                 .unwrap(),
+            base_url: API_BASE.to_string(),
         }
     }
 
     pub fn with_client(http: reqwest::Client) -> Self {
-        ModrinthApi { http }
+        ModrinthApi {
+            http,
+            base_url: API_BASE.to_string(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_endpoint(base_url: String) -> Self {
+        ModrinthApi {
+            base_url,
+            ..Self::new()
+        }
     }
 
     /// Search projects of one resource type.
@@ -113,14 +138,17 @@ impl ModrinthApi {
         game_version: Option<&str>,
         limit: u32,
     ) -> Result<SearchResponse, PlatformError> {
-        let mut facets = vec![[format!("project_type:{}", project_type.modrinth_project_type())]];
+        let mut facets = vec![[format!(
+            "project_type:{}",
+            project_type.modrinth_project_type()
+        )]];
         if let Some(gv) = game_version {
             facets.push([format!("versions:{gv}")]);
         }
         let facets = serde_json::to_string(&facets)?;
         Ok(self
             .http
-            .get(format!("{API_BASE}/search"))
+            .get(format!("{}/search", self.base_url))
             .query(&[("query", query), ("facets", facets.as_str())])
             .query(&[("limit", limit)])
             .send()
@@ -137,7 +165,7 @@ impl ModrinthApi {
         loaders: &[&str],
         game_versions: &[&str],
     ) -> Result<Vec<ModVersion>, PlatformError> {
-        let mut url = reqwest::Url::parse(API_BASE).expect("valid Modrinth base URL");
+        let mut url = reqwest::Url::parse(&self.base_url).expect("valid Modrinth base URL");
         url.path_segments_mut()
             .expect("Modrinth base URL has a path")
             .extend(["project", project_id_or_slug, "version"]);
@@ -152,22 +180,33 @@ impl ModrinthApi {
     }
 
     pub(super) async fn version(&self, id: &str) -> Result<ModVersion, PlatformError> {
-        let mut url = reqwest::Url::parse(API_BASE).expect("valid Modrinth base URL");
+        let mut url = reqwest::Url::parse(&self.base_url).expect("valid Modrinth base URL");
         url.path_segments_mut()
             .expect("Modrinth base URL has a path")
             .extend(["version", id]);
-        Ok(self.http.get(url).send().await?.error_for_status()?.json().await?)
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     /// Pick the primary file of a version.
     pub fn primary_file<'a>(&self, version: &'a ModVersion) -> Option<&'a ModFile> {
-        version.files.iter().find(|f| f.primary).or_else(|| version.files.first())
+        version
+            .files
+            .iter()
+            .find(|f| f.primary)
+            .or_else(|| version.files.first())
     }
 
     /// Download and install one file into the instance.
     pub async fn install_file(
         &self,
-        downloader: &Arc<Downloader>,
+        downloader: &Downloader,
         game_root: &Path,
         file: &ModFile,
         resource_type: ResourceType,
@@ -183,7 +222,7 @@ impl ModrinthApi {
     /// Install the first compatible version returned by Modrinth.
     pub async fn install_compatible(
         &self,
-        downloader: &Arc<Downloader>,
+        downloader: &Downloader,
         game_root: &Path,
         project: &SearchResult,
         resource_type: ResourceType,
@@ -197,13 +236,18 @@ impl ModrinthApi {
             return Err(PlatformError::Request("wrong project type".into()));
         }
         let loaders: Vec<_> = modrinth_loader(resource_type, loader).into_iter().collect();
-        let versions = self.versions(&project.project_id, &loaders, &[mc_version]).await?;
+        let versions = self
+            .versions(&project.project_id, &loaders, &[mc_version])
+            .await?;
         let version = versions.first().ok_or_else(|| {
             PlatformError::Request(format!("no compatible version for Minecraft {mc_version}"))
         })?;
-        let file = self.primary_file(version)
+        let file = self
+            .primary_file(version)
             .ok_or_else(|| PlatformError::Request("version has no downloadable file".into()))?;
-        let path = self.install_file(downloader, game_root, file, resource_type).await?;
+        let path = self
+            .install_file(downloader, game_root, file, resource_type)
+            .await?;
         if resource_type == ResourceType::Mod {
             super::updates::record_modrinth(game_root, &project.title, version, file);
         }
@@ -212,38 +256,58 @@ impl ModrinthApi {
 
     pub async fn download_datapack(
         &self,
-        downloader: &Arc<Downloader>,
+        downloader: &Downloader,
         project: &SearchResult,
         mc_version: &str,
     ) -> Result<StagedDataPack, PlatformError> {
         if !is_datapack_project(project) {
             return Err(PlatformError::Request("wrong project type".into()));
         }
-        let versions = self.versions(&project.project_id, &["datapack"], &[mc_version]).await?;
+        let versions = self
+            .versions(&project.project_id, &["datapack"], &[mc_version])
+            .await?;
         let file = datapack_file(&versions, mc_version).ok_or_else(|| {
-            PlatformError::Request(format!("no compatible data pack ZIP for Minecraft {mc_version}"))
+            PlatformError::Request(format!(
+                "no compatible data pack ZIP for Minecraft {mc_version}"
+            ))
         })?;
         let directory = tempfile::tempdir()?;
         let request = install_request(directory.path(), file, ResourceType::DataPack)?;
         let path = downloader.download(&request).await?;
-        Ok(StagedDataPack { _directory: directory, path })
+        Ok(StagedDataPack {
+            _directory: directory,
+            path,
+        })
     }
 }
 
 fn is_datapack_project(project: &SearchResult) -> bool {
     project.project_type == "datapack"
-        || (project.project_type == "mod" && project.categories.iter().any(|category| category == "datapack"))
+        || (project.project_type == "mod"
+            && project
+                .categories
+                .iter()
+                .any(|category| category == "datapack"))
 }
 
 fn datapack_file<'a>(versions: &'a [ModVersion], mc_version: &str) -> Option<&'a ModFile> {
-    versions.iter()
+    versions
+        .iter()
         .filter(|version| {
             version.loaders.iter().any(|loader| loader == "datapack")
-                && version.game_versions.iter().any(|version| version == mc_version)
+                && version
+                    .game_versions
+                    .iter()
+                    .any(|version| version == mc_version)
         })
         .find_map(|version| {
-            let mut zips = version.files.iter().filter(|file| file.filename.ends_with(".zip"));
-            zips.clone().find(|file| file.primary).or_else(|| zips.next())
+            let mut zips = version
+                .files
+                .iter()
+                .filter(|file| file.filename.ends_with(".zip"));
+            zips.clone()
+                .find(|file| file.primary)
+                .or_else(|| zips.next())
         })
 }
 
@@ -253,7 +317,10 @@ impl Default for ModrinthApi {
     }
 }
 
-pub(super) fn modrinth_loader(resource_type: ResourceType, loader: &Loader) -> Option<&'static str> {
+pub(super) fn modrinth_loader(
+    resource_type: ResourceType,
+    loader: &Loader,
+) -> Option<&'static str> {
     if resource_type != ResourceType::Mod {
         return None;
     }
@@ -366,9 +433,7 @@ impl MrpackIndex {
             }
             requests.push(req);
         }
-        downloader
-            .download_all(requests, 8, |_| {})
-            .await?;
+        downloader.download_all(requests, 8, |_| {}).await?;
         Ok(())
     }
 }
@@ -379,7 +444,9 @@ mod tests {
 
     #[test]
     fn minecraft_mod_loaders_do_not_filter_pack_versions() {
-        let forge = Loader::Forge { version: "47.4.0".into() };
+        let forge = Loader::Forge {
+            version: "47.4.0".into(),
+        };
         assert_eq!(modrinth_loader(ResourceType::Mod, &forge), Some("forge"));
         assert_eq!(modrinth_loader(ResourceType::ResourcePack, &forge), None);
         assert_eq!(modrinth_loader(ResourceType::ShaderPack, &forge), None);
@@ -391,7 +458,8 @@ mod tests {
             "slug": "terralith", "title": "Terralith", "description": "",
             "project_id": "8oi3bsk5", "project_type": "mod",
             "categories": ["datapack", "fabric", "forge", "worldgen"]
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(is_datapack_project(&hit));
         hit.categories.clear();
         assert!(!is_datapack_project(&hit));
@@ -411,7 +479,10 @@ mod tests {
             version("datapack", "1.20.1", "wrong-format.jar"),
             version("datapack", "1.20.1", "datapack.zip"),
         ];
-        assert_eq!(datapack_file(&versions, "1.20.1").unwrap().filename, "datapack.zip");
+        assert_eq!(
+            datapack_file(&versions, "1.20.1").unwrap().filename,
+            "datapack.zip"
+        );
         assert!(datapack_file(&versions, "1.19").is_none());
     }
 
@@ -434,10 +505,22 @@ mod tests {
             assert_eq!(request.sha1.as_deref(), Some("abc"));
         }
 
-        for name in ["", ".", "..", "/pack.zip", "../pack.zip", "..\\pack.zip", "C:pack.zip", "pack.zip/"] {
+        for name in [
+            "",
+            ".",
+            "..",
+            "/pack.zip",
+            "../pack.zip",
+            "..\\pack.zip",
+            "C:pack.zip",
+            "pack.zip/",
+        ] {
             let mut file = file.clone();
             file.filename = name.into();
-            assert!(install_request(root, &file, ResourceType::ResourcePack).is_err(), "{name:?}");
+            assert!(
+                install_request(root, &file, ResourceType::ResourcePack).is_err(),
+                "{name:?}"
+            );
         }
     }
 
@@ -461,7 +544,10 @@ mod tests {
         let index = MrpackIndex::parse(&json).unwrap();
         assert_eq!(index.name, "Test Pack");
         assert_eq!(index.minecraft_version(), Some("1.20.1"));
-        assert_eq!(index.loader().map(|(k, _)| k), Some("fabric-loader".to_string()));
+        assert_eq!(
+            index.loader().map(|(k, _)| k),
+            Some("fabric-loader".to_string())
+        );
         assert_eq!(index.files.len(), 1);
     }
 }

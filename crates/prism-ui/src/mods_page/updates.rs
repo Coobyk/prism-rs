@@ -3,16 +3,16 @@
 //! `render_mod_updates`. Renders inside the Mods page as a sub-view.
 
 use crate::instance_window::InstanceWin;
-use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
+use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
 use crate::ui::Palette;
 use prism_core::loaders::Loader;
 use prism_core::modplatform::updates::{self, ModUpdate, UpdateReport};
 use rune::tok::type_;
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{col, row, text, El, ScrollSpec};
 use std::path::PathBuf;
 
 type CheckSlot = TaskSlot<Result<UpdateReport, String>>;
-type ApplySlot = TaskSlot<Result<(), String>>;
+type ApplySlot = TaskSlot<Result<prism_core::modplatform::dependencies::DependencyReport, String>>;
 
 /// Update-check state; `Some` in `mods_page::State` shows the updates view.
 #[derive(Default)]
@@ -110,9 +110,14 @@ pub fn apply(st: &mut State, shared: &SharedHandle, instance_id: &str, update: M
     let slot = task_slot();
     st.apply_slot = Some(slot.clone());
     let handle = shared.clone();
+    let mc_version = target.1.clone();
+    let loader_kind = target.2.clone();
     runtime.spawn(async move {
         let _lock = lock;
-        let result = update.apply(&downloader).await.map_err(|e| e.to_string());
+        let result = update
+            .apply_with_dependencies(&downloader, &mc_version, &loader_kind)
+            .await
+            .map_err(|e| e.to_string());
         *slot_lock(&slot) = Some(result);
         state::wake(&handle);
     });
@@ -161,9 +166,19 @@ pub fn poll(st: &mut State, shared: &SharedHandle) {
                 return;
             };
             st.status = match result {
-                Ok(()) => {
-                    st.report.updates.retain(|row| row.installed_filename() != filename);
-                    format!("Updated {title}.")
+                Ok(report) => {
+                    st.report
+                        .updates
+                        .retain(|row| row.installed_filename() != filename);
+                    let mut status = format!("Updated {title}.");
+                    let summary = report.summary();
+                    if !summary.is_empty() {
+                        status.push_str(&format!(" Dependencies: {summary}."));
+                    }
+                    if let Some(warning) = report.warnings.first() {
+                        status.push_str(&format!(" First dependency warning: {warning}"));
+                    }
+                    status
                 }
                 Err(error) => format!("Could not update {title}: {error}"),
             };
@@ -240,7 +255,12 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
                         .key(format!("update-text-{filename}"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .child(text(update.title.clone()).font(type_::BODY).color(p.text).truncate())
+                        .child(
+                            text(update.title.clone())
+                                .font(type_::BODY)
+                                .color(p.text)
+                                .truncate(),
+                        )
                         .child(
                             text(format!(
                                 "{} → {} · {}",
@@ -277,11 +297,7 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
         );
     }
     for warning in &st.report.warnings {
-        list = list.child(
-            text(warning.clone())
-                .font(type_::LABEL)
-                .color(p.warning),
-        );
+        list = list.child(text(warning.clone()).font(type_::LABEL).color(p.warning));
     }
 
     col()

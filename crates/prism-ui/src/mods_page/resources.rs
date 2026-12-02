@@ -6,7 +6,7 @@
 use crate::instance_window::InstanceWin;
 use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
 use crate::ui::{self, Palette};
-use prism_core::modplatform::{LocalResource, ResourceType};
+use prism_core::modplatform::{metadata_overrides, LocalResource, ResourceType};
 use rune::tok::type_;
 use rune::{El, ScrollSpec, Tx, col, row, text, text_input, TextEdit};
 use std::path::{Path, PathBuf};
@@ -62,7 +62,86 @@ pub struct ListState {
     pub selected: Option<PathBuf>,
     /// Filter box below the list (upstream placement).
     pub filter: TextEdit,
+    /// In-page metadata editor for the selected mod (Mods host only).
+    pub edit: Option<EditState>,
     slot: Option<TaskSlot<Vec<LocalResource>>>,
+}
+
+/// State for the small per-mod metadata override dialog.
+pub struct EditState {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub name: TextEdit,
+    pub version: TextEdit,
+    pub website: TextEdit,
+    pub status: String,
+}
+
+impl EditState {
+    fn open(resource: &LocalResource) -> EditState {
+        EditState {
+            path: resource.path.clone(),
+            file_name: resource.file_name.clone(),
+            name: TextEdit::new(resource.title.clone().unwrap_or_default()),
+            version: TextEdit::new(resource.version.clone().unwrap_or_default()),
+            website: TextEdit::new(resource.homepage.clone().unwrap_or_default()),
+            status: String::new(),
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+}
+
+fn open_edit(st: &mut ListState, resource: &LocalResource) {
+    st.edit = Some(EditState::open(resource));
+}
+
+fn save_edit(s: &mut InstanceWin, host: Host) {
+    let st = host.list_mut(s);
+    let Some((folder, file_name, name, version, website)) = st.edit.as_ref().map(|edit| {
+        (
+            edit.folder(),
+            edit.file_name.clone(),
+            edit.name.text.clone(),
+            edit.version.text.clone(),
+            edit.website.text.clone(),
+        )
+    }) else {
+        return;
+    };
+    match metadata_overrides::save(&folder, &file_name, &name, &version, &website) {
+        Ok(()) => {
+            st.edit = None;
+            st.toggle_error = None;
+            st.mark_dirty();
+        }
+        Err(error) => {
+            if let Some(edit) = st.edit.as_mut() {
+                edit.status = format!("Could not save metadata: {error}");
+            }
+        }
+    }
+}
+
+fn reset_edit(s: &mut InstanceWin, host: Host) {
+    let st = host.list_mut(s);
+    let Some((folder, file_name)) = st.edit.as_ref().map(|edit| (edit.folder(), edit.file_name.clone())) else {
+        return;
+    };
+    match metadata_overrides::clear(&folder, &file_name) {
+        Ok(()) => {
+            st.edit = None;
+            st.toggle_error = None;
+            st.mark_dirty();
+        }
+        Err(error) => {
+            if let Some(edit) = st.edit.as_mut() {
+                edit.status = format!("Could not reset metadata: {error}");
+            }
+        }
+    }
 }
 
 impl ListState {
@@ -106,7 +185,11 @@ pub fn poll(st: &mut ListState, shared: &SharedHandle, instance_id: &str, rtype:
         let handle = shared.clone();
         runtime.spawn(async move {
             let resources = tokio::task::spawn_blocking(move || {
-                prism_core::resources::scan_folder(&folder, rtype)
+                let mut resources = prism_core::resources::scan_folder(&folder, rtype);
+                if rtype == ResourceType::Mod {
+                    metadata_overrides::apply(&mut resources, &folder);
+                }
+                resources
             })
             .await
             .unwrap_or_default();
@@ -204,6 +287,15 @@ pub fn view(
     }
     if !strip_top.is_empty() {
         strip_top.push(ui::strip_separator(p));
+    }
+    if matches!(host, Host::Mods) {
+        let edit_resource = selected.cloned();
+        strip_top.push(ui::icon_strip_button("resource-edit", &crate::icons::PENCIL, "Edit", p, has_sel, move |s: &mut InstanceWin| {
+            if let Some(resource) = &edit_resource {
+                open_edit(host.list_mut(s), resource);
+                s.mods.export = None;
+            }
+        }));
     }
     {
         let path = sel_path.clone();
@@ -362,13 +454,102 @@ pub fn view(
             ),
     );
 
-    row()
+    let body = row()
         .key("resources-page")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(central)
-        .child(ui::action_strip("resources-strip", p, strip_top, strip_bottom))
+        .child(ui::action_strip("resources-strip", p, strip_top, strip_bottom));
+    if matches!(host, Host::Mods) {
+        if let Some(card) = edit_dialog(s, p, host) {
+            return rune_kit::root(
+                body,
+                vec![ui::modal_backdrop::<InstanceWin>(card, p, 440.0, move |s: &mut InstanceWin| {
+                    host.list_mut(s).edit = None;
+                })],
+            );
+        }
+    }
+    body
+}
+
+fn edit_dialog(s: &InstanceWin, p: &Palette, host: Host) -> Option<El> {
+    let edit = host.list(s).edit.as_ref()?;
+    let mut content = col()
+        .key("resource-edit-dialog")
+        .gap(8.0)
+        .child(
+            text(format!("Edit Mod — {}", edit.file_name))
+                .font(type_::TITLE)
+                .color(p.text)
+                .truncate(),
+        )
+        .child(
+            text("Overrides are stored in mods/.index-overrides.json for this instance.")
+                .font(type_::LABEL)
+                .color(p.secondary_text)
+                .wrap(),
+        );
+
+    for (key, label, value) in [
+        ("resource-edit-name", "Display name", &edit.name),
+        ("resource-edit-version", "Version", &edit.version),
+        ("resource-edit-website", "Website", &edit.website),
+    ] {
+        content = content.child(
+            col()
+                .key(format!("{key}-field"))
+                .gap(3.0)
+                .child(text(label).font(type_::LABEL).color(p.secondary_text))
+                .child(
+                    text_input(value, type_::BODY)
+                        .key(key)
+                        .single_line()
+                        .w_full()
+                        .h(30.0)
+                        .px(6.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .on_edit(move |s: &mut InstanceWin| {
+                            let Some(edit) = host.list_mut(s).edit.as_mut() else {
+                                unreachable!("metadata editor closed while editing")
+                            };
+                            match key {
+                                "resource-edit-name" => &mut edit.name,
+                                "resource-edit-version" => &mut edit.version,
+                                _ => &mut edit.website,
+                            }
+                        }),
+                ),
+        );
+    }
+
+    if !edit.status.is_empty() {
+        content = content.child(
+            text(edit.status.clone())
+                .font(type_::LABEL)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+
+    Some(content.child(
+        row()
+            .key("resource-edit-actions")
+            .w_full()
+            .gap(8.0)
+            .justify_end()
+            .child(ui::button("resource-edit-reset", "Reset", p, true, move |s: &mut InstanceWin| {
+                reset_edit(s, host);
+            }))
+            .child(ui::button("resource-edit-cancel", "Cancel", p, true, move |s: &mut InstanceWin| {
+                host.list_mut(s).edit = None;
+            }))
+            .child(ui::button("resource-edit-save", "Save", p, true, move |s: &mut InstanceWin| {
+                save_edit(s, host);
+            })),
+    ))
 }
 
 fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource, selected: bool) -> El {
@@ -379,12 +560,16 @@ fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource, select
     } else {
         format!("{display_title} (disabled)")
     };
-    let subtitle = format!(
+    let mut subtitle = format!(
         "{} {} {}",
         r.file_name,
         r.version.clone().unwrap_or_default(),
         r.loader.clone().unwrap_or_default()
     );
+    if let Some(homepage) = &r.homepage {
+        subtitle.push_str(" · ");
+        subtitle.push_str(homepage);
+    }
 
     let select_path = r.path.clone();
 

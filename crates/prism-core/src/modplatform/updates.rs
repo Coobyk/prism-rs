@@ -9,7 +9,7 @@ use futures::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -173,26 +173,62 @@ fn read_index(mods: &Path) -> BTreeMap<String, Vec<IndexedMod>> {
     result
 }
 
+/// Provider project ids currently represented by the instance's `.index`
+/// metadata. Dependency resolution uses these to avoid reinstalling mods that
+/// are already managed locally even when their file names differ.
+pub(crate) fn indexed_projects(game_root: &Path) -> (HashSet<String>, HashSet<i64>) {
+    let mut modrinth = HashSet::new();
+    let mut curseforge = HashSet::new();
+    for entries in read_index(&game_root.join("mods")).into_values() {
+        for entry in entries {
+            if let Some(id) = &entry.index.update.modrinth {
+                modrinth.insert(id.project.clone());
+            }
+            if let Some(id) = &entry.index.update.curseforge {
+                curseforge.insert(id.project);
+            }
+        }
+    }
+    (modrinth, curseforge)
+}
+
 pub(crate) struct ModListMetadata {
     pub name: String,
     pub homepage: Option<String>,
 }
 
 pub(crate) fn mod_list_metadata(mods: &Path) -> BTreeMap<String, ModListMetadata> {
-    read_index(mods).into_iter().filter_map(|(filename, entries)| {
-        let [entry] = entries.as_slice() else { return None };
-        let index = &entry.index;
-        let homepage = if let Some(provider) = &index.update.modrinth {
-            let mut url = reqwest::Url::parse("https://modrinth.com/mod/").unwrap();
-            url.path_segments_mut().unwrap().pop_if_empty().push(&provider.project);
-            Some(url.to_string())
-        } else if let Some(provider) = &index.update.curseforge {
-            Some(format!("https://www.curseforge.com/projects/{}", provider.project))
-        } else {
-            None
-        };
-        Some((filename, ModListMetadata { name: index.name.clone(), homepage }))
-    }).collect()
+    read_index(mods)
+        .into_iter()
+        .filter_map(|(filename, entries)| {
+            let [entry] = entries.as_slice() else {
+                return None;
+            };
+            let index = &entry.index;
+            let homepage = if let Some(provider) = &index.update.modrinth {
+                let mut url = reqwest::Url::parse("https://modrinth.com/mod/").unwrap();
+                url.path_segments_mut()
+                    .unwrap()
+                    .pop_if_empty()
+                    .push(&provider.project);
+                Some(url.to_string())
+            } else if let Some(provider) = &index.update.curseforge {
+                Some(format!(
+                    "https://www.curseforge.com/projects/{}",
+                    provider.project
+                ))
+            } else {
+                None
+            };
+            Some((
+                filename,
+                ModListMetadata {
+                    name: index.name.clone(),
+                    homepage,
+                },
+            ))
+        })
+        .collect()
 }
 
 fn save_index(path: &Path, index: &Index, previous: Option<&str>) -> Result<(), PlatformError> {
@@ -611,6 +647,72 @@ pub async fn check(
 impl ModUpdate {
     pub fn installed_filename(&self) -> &str {
         &self.old_name
+    }
+
+    /// Apply the update, then resolve required dependencies of the new file
+    /// for the instance target. Dependency failures are reported as warnings
+    /// rather than making the already-successful update look failed.
+    pub async fn apply_with_dependencies(
+        &self,
+        downloader: &Downloader,
+        mc_version: &str,
+        loader: &Loader,
+    ) -> Result<super::dependencies::DependencyReport, PlatformError> {
+        self.apply(downloader).await?;
+        let mut report = super::dependencies::DependencyReport::default();
+        let Some(game_root) = self
+            .index_path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+        else {
+            report
+                .warnings
+                .push("Could not locate the instance root for dependency resolution.".into());
+            return Ok(report);
+        };
+        match self.provider {
+            "Modrinth" => {
+                if let Some(id) = &self.new_index.update.modrinth {
+                    let api = ModrinthApi::with_client(downloader.client());
+                    match api.version(&id.version).await {
+                        Ok(version) => {
+                            report = super::dependencies::resolve_modrinth_dependencies(
+                                &api,
+                                downloader,
+                                game_root,
+                                mc_version,
+                                loader,
+                                &id.project,
+                                &version,
+                            )
+                            .await;
+                        }
+                        Err(error) => report.warnings.push(format!(
+                            "Could not load the updated version's dependency metadata: {error}"
+                        )),
+                    }
+                }
+            }
+            "CurseForge" => {
+                if let Some(id) = &self.new_index.update.curseforge {
+                    let api = FlameApi::new();
+                    match api.file(id.project, id.file).await {
+                        Ok(file) => {
+                            report = super::dependencies::resolve_curseforge_dependencies(
+                                &api, downloader, game_root, mc_version, loader, id.project, &file,
+                            )
+                            .await;
+                        }
+                        Err(error) => report.warnings.push(format!(
+                            "Could not load the updated file's dependency metadata: {error}"
+                        )),
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(report)
     }
 
     pub async fn apply(&self, downloader: &Downloader) -> Result<(), PlatformError> {
