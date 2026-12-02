@@ -34,9 +34,12 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(b) = s.shader_packs.browser.as_ref() {
         return browser::view(s, p, Host::ShaderPacks, b);
     }
-    let actions = vec![ui::button(
+    // RUNE-PORT: shader packs only have a Modrinth browser (no update check
+    // or list export exists for them), so the strip's top group is a single
+    // download action.
+    let actions = vec![ui::strip_button(
         "browse-shaderpacks",
-        "Browse Modrinth",
+        "Download Shader Packs",
         p,
         true,
         |s: &mut InstanceWin| {
@@ -45,5 +48,5 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             )));
         },
     )];
-    resources::view(s, p, Host::ShaderPacks, ResourceType::ShaderPack, actions)
+    resources::view(s, p, Host::ShaderPacks, ResourceType::ShaderPack, actions, Vec::new())
 }

@@ -3,11 +3,10 @@
 //! confirmation. Each dialog is a small state machine owned by the window
 //! state; `build` renders it into the overlay layer.
 //!
-//! RUNE-PORT: the legacy ATLauncher pack browser and the FTB Modpacks /
-//! FTB App Import windows have no Rune port yet, so the create/import
-//! dialogs omit their entry points. The "Add Icon" button uses Rune's
-//! `tx.open_file`, which needs the `native-file-dialog` feature; without it
-//! the callback reports an error in the dialog.
+//! The create-instance dialog embeds compact ATLauncher, FTB and Technic
+//! browsers. The icon picker's "Add Icon" button uses Rune's `tx.open_file`,
+//! which needs the `native-file-dialog` feature; without it the callback
+//! reports an error in the dialog.
 
 mod create;
 mod delete;
@@ -85,11 +84,33 @@ impl Dialog {
 }
 
 pub fn build(dialog: &Dialog, s: &MainWin, p: &Palette, layer: &mut Vec<El>) {
+    // The create-instance wizard owns a nested icon picker. It needs a second
+    // top-level overlay so clicks outside the picker do not close the wizard.
+    if let Dialog::CreateInstance(d) = dialog {
+        let Some((content, width)) = create::view(d, s, p) else {
+            return;
+        };
+        layer.push(ui::modal_backdrop::<MainWin>(content, p, width, close_dialog));
+        if let Some(picker) = create::nested_icon_picker(d) {
+            layer.push(
+                rune::col()
+                    .key("wizard-icon-picker-layer")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .child(ui::modal_backdrop::<MainWin>(
+                        icon_picker::view(picker, s, p),
+                        p,
+                        560.0,
+                        icon_picker::close_active,
+                    )),
+            );
+        }
+        return;
+    }
+
     let (content, width) = match dialog {
-        Dialog::CreateInstance(d) => match create::view(d, s, p) {
-            Some(view) => view,
-            None => return,
-        },
+        Dialog::CreateInstance(_) => unreachable!("create-instance dialog handled above"),
         Dialog::ImportPath(d) => (import::view(d, s, p), 440.0),
         Dialog::Prompt(d) => (prompt::view(d, s, p), prompt::width(d)),
         Dialog::QuickPlay(d) => (quick_play::view(d, s, p), 440.0),

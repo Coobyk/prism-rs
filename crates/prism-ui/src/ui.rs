@@ -172,6 +172,106 @@ pub fn sidebar_button<S: 'static>(
     b
 }
 
+/// A full-width, left-aligned text button for the right-hand action strip
+/// of the instance management pages (upstream PrismLauncher's page strip:
+/// vertical text buttons, no card chrome beyond hover/press feedback).
+pub fn strip_button<S: 'static>(
+    key: &'static str,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .h(26.0)
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text }).truncate());
+    if enabled {
+        b = b.fill(p.panel)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel);
+    }
+    b
+}
+
+/// `strip_button` variant whose handler also receives the frame's `Tx`
+/// (file dialogs, clipboard, opening folders).
+pub fn strip_button_tx<S: 'static>(
+    key: &'static str,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .h(26.0)
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text }).truncate());
+    if enabled {
+        b = b.fill(p.panel)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press_tx(on_press);
+    } else {
+        b = b.fill(p.panel);
+    }
+    b
+}
+
+/// A horizontal separator inside an action strip.
+pub fn strip_separator(p: &Palette) -> El {
+    el().w_full().h(1.0).my(3.0).fill(p.strong_border)
+}
+
+/// The right-hand action strip container of the instance management pages:
+/// a fixed-width full-height column holding `top` actions (top-aligned, in a
+/// scroll region so long strips survive small windows) with `bottom` actions
+/// pinned to the strip's lower end, matching upstream PrismLauncher's
+/// expanding-spacer layout.
+pub fn action_strip(key: &'static str, p: &Palette, top: Vec<El>, bottom: Vec<El>) -> El {
+    let mut upper = col().key(format!("{key}-top")).w_full().gap(2.0);
+    for action in top {
+        upper = upper.child(action);
+    }
+    let mut lower = col().key(format!("{key}-bottom")).w_full().gap(2.0).pt(4.0);
+    for action in bottom {
+        lower = lower.child(action);
+    }
+    col()
+        .key(key)
+        .w(170.0)
+        .h_full()
+        .min_h(0.0)
+        .padding(8.0)
+        .fill(p.panel)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
+        .child(
+            upper
+                .scroll(rune::ScrollSpec::default())
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full(),
+        )
+        .child(lower)
+}
+
 /// A horizontal 1pt separator.
 pub fn h_separator(p: &Palette) -> El {
     el().w_full().h(1.0).fill(p.strong_border)

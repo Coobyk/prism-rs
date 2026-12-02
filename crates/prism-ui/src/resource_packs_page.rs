@@ -34,9 +34,12 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(b) = s.resource_packs.browser.as_ref() {
         return browser::view(s, p, Host::ResourcePacks, b);
     }
-    let actions = vec![ui::button(
+    // RUNE-PORT: resource packs only have a Modrinth browser (no update
+    // check or list export exists for them), so the strip's top group is a
+    // single download action.
+    let actions = vec![ui::strip_button(
         "browse-resourcepacks",
-        "Browse Modrinth",
+        "Download Resource Packs",
         p,
         true,
         |s: &mut InstanceWin| {
@@ -45,5 +48,5 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             )));
         },
     )];
-    resources::view(s, p, Host::ResourcePacks, ResourceType::ResourcePack, actions)
+    resources::view(s, p, Host::ResourcePacks, ResourceType::ResourcePack, actions, Vec::new())
 }

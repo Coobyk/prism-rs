@@ -10,8 +10,18 @@ use prism_core::icons::{self, Icon};
 use rune::tok::type_;
 use rune::{col, row, text, El, FileDialogOptions, ScrollSpec};
 
+use super::create;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum IconPickerTarget {
+    /// Change the icon of an existing instance id.
+    Instance(String),
+    /// Choose the icon stored in the new-instance wizard.
+    NewInstance,
+}
+
 pub struct IconPicker {
-    target: String,
+    target: IconPickerTarget,
     initial: String,
     selected: String,
     icons: Vec<Icon>,
@@ -22,7 +32,7 @@ pub struct IconPicker {
 impl IconPicker {
     pub fn new(inst: &prism_core::Instance, dir: &std::path::Path) -> IconPicker {
         let mut picker = IconPicker {
-            target: inst.id.clone(),
+            target: IconPickerTarget::Instance(inst.id.clone()),
             initial: inst
                 .name
                 .chars()
@@ -30,6 +40,23 @@ impl IconPicker {
                 .map(|c| c.to_uppercase().to_string())
                 .unwrap_or_else(|| "?".into()),
             selected: inst.icon_key.clone(),
+            icons: Vec::new(),
+            error: None,
+        };
+        match scan_icons(dir) {
+            Ok(icons) => picker.icons = icons,
+            Err(e) => picker.error = Some(e.to_string()),
+        }
+        picker
+    }
+
+    /// Picker nested inside the create-instance wizard. Confirming it stores
+    /// the key in the wizard rather than writing an existing instance.
+    pub fn new_instance(initial: String, selected: String, dir: &std::path::Path) -> IconPicker {
+        let mut picker = IconPicker {
+            target: IconPickerTarget::NewInstance,
+            initial,
+            selected,
             icons: Vec::new(),
             error: None,
         };
@@ -77,6 +104,28 @@ pub(crate) fn icon_file(dir: &std::path::Path, key: &str) -> Option<std::path::P
         .find(|p| p.is_file())
 }
 
+/// The active picker is either the standalone dialog or the nested picker
+/// stored inside the create-instance wizard.
+fn active_picker_mut(s: &mut MainWin) -> Option<&mut IconPicker> {
+    match s.dialog.as_mut() {
+        Some(Dialog::IconPicker(picker)) => Some(picker),
+        Some(Dialog::CreateInstance(d)) => create::icon_picker_mut(d),
+        _ => None,
+    }
+}
+
+/// Close the active picker. In the wizard this closes only the nested picker;
+/// as a standalone dialog it closes the dialog itself.
+pub(crate) fn close_active(s: &mut MainWin) {
+    if matches!(s.dialog.as_ref(), Some(Dialog::IconPicker(_))) {
+        s.dialog = None;
+        return;
+    }
+    if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
+        create::close_icon_picker(d);
+    }
+}
+
 pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
     let mut tiles: Vec<(String, Option<std::path::PathBuf>)> = vec![("default".to_string(), None)];
     tiles.extend(d.icons.iter().map(|i| (i.key.clone(), Some(i.path.clone()))));
@@ -98,12 +147,12 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                 .role("button")
                 .label(key.clone())
                 .on_press(move |s: &mut MainWin| {
-                    if let Some(Dialog::IconPicker(d)) = s.dialog.as_mut() {
+                    if let Some(d) = active_picker_mut(s) {
                         d.selected = key_press.clone();
                     }
                 })
                 .on_double_press(move |s: &mut MainWin| {
-                    if let Some(Dialog::IconPicker(d)) = s.dialog.as_mut() {
+                    if let Some(d) = active_picker_mut(s) {
                         d.selected = key_double.clone();
                     }
                     confirm_icon(s);
@@ -144,13 +193,13 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                     p,
                     d.selected != "default",
                     |s: &mut MainWin| {
-                        let Some(Dialog::IconPicker(d)) = s.dialog.as_mut() else {
+                        let dir = state::lock(&s.shared).paths.icons_dir();
+                        let Some(d) = active_picker_mut(s) else {
                             return;
                         };
                         if d.selected == "default" {
                             return;
                         }
-                        let dir = state::lock(&s.shared).paths.icons_dir();
                         match icons::remove_icon(&dir, &d.selected) {
                             Ok(()) => {
                                 d.selected = "default".into();
@@ -178,7 +227,7 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                 .w_full()
                 .gap(8.0)
                 .justify_end()
-                .child(ui::button("icon-cancel", "Cancel", p, true, dialogs::close_dialog))
+                .child(ui::button("icon-cancel", "Cancel", p, true, close_active))
                 .child(ui::button("icon-ok", "OK", p, true, confirm_icon)),
         )
 }
@@ -205,20 +254,18 @@ fn add_icon_button(p: &Palette) -> El {
             }
             .filter("Images", icons::EXTENSIONS);
             tx.open_file(options, |s: &mut MainWin, result, _tx| {
-                let Some(Dialog::IconPicker(d)) = s.dialog.as_mut() else {
+                let dir = state::lock(&s.shared).paths.icons_dir();
+                let Some(d) = active_picker_mut(s) else {
                     return;
                 };
                 match result {
-                    Ok(Some(path)) => {
-                        let dir = state::lock(&s.shared).paths.icons_dir();
-                        match icons::add_icon(&dir, &path) {
-                            Ok(key) => {
-                                d.selected = key;
-                                d.reload(&dir);
-                            }
-                            Err(e) => d.error = Some(e.to_string()),
+                    Ok(Some(path)) => match icons::add_icon(&dir, &path) {
+                        Ok(key) => {
+                            d.selected = key;
+                            d.reload(&dir);
                         }
-                    }
+                        Err(e) => d.error = Some(e.to_string()),
+                    },
                     Ok(None) => {}
                     Err(e) => d.error = Some(e.to_string()),
                 }
@@ -256,12 +303,22 @@ fn icon_tile(key: &str, path: Option<&std::path::Path>, initial: &str, s: &MainW
 }
 
 fn confirm_icon(s: &mut MainWin) {
-    let (target, key) = {
-        let Some(Dialog::IconPicker(d)) = s.dialog.as_ref() else {
-            return;
-        };
-        (d.target.clone(), d.selected.clone())
+    let Some((target, key)) = active_picker_mut(s)
+        .map(|picker| (picker.target.clone(), picker.selected.clone()))
+    else {
+        return;
     };
+
+    if target == IconPickerTarget::NewInstance {
+        if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
+            create::confirm_icon_picker(d, key);
+        }
+        return;
+    }
+    let IconPickerTarget::Instance(target) = target else {
+        return;
+    };
+
     let mut shared = state::lock(&s.shared);
     let result = match shared
         .instances
@@ -290,7 +347,7 @@ fn confirm_icon(s: &mut MainWin) {
         }
         Err(e) => {
             drop(shared);
-            if let Some(Dialog::IconPicker(d)) = s.dialog.as_mut() {
+            if let Some(d) = active_picker_mut(s) {
                 d.error = Some(e);
             }
         }

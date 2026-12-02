@@ -414,37 +414,39 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         .and_then(|sel| page.tiles.iter().find(|tile| &tile.file == sel))
         .is_some_and(|tile| tile.thumb.is_some());
 
-    let mut toolbar = row()
-        .key("shots-toolbar")
-        .w_full()
-        .px(8.0)
-        .py(4.0)
-        .gap(8.0)
-        .center_y()
-        .flex_wrap()
-        .child(ui::button("refresh-screenshots", "Refresh", p, !actions_disabled, |s: &mut InstanceWin| {
-            s.screenshots.status.clear();
-            start_load(s, None);
-        }));
-    for (action, label) in [
-        (ShotAction::Rename, "Rename"),
-        (ShotAction::Delete, "Delete"),
-        (ShotAction::Upload, "Upload to Imgur"),
+    // -- right-hand action strip (upstream PrismLauncher layout) -------------
+    // Selection actions keep the toolbar's availability rules; Refresh stays
+    // at the bottom (the port has no file watcher, unlike upstream).
+    let mut strip_top: Vec<El> = Vec::new();
+    for (action, label, key) in [
+        (ShotAction::Upload, "Upload", "screenshot-upload"),
+        (ShotAction::Delete, "Delete", "screenshot-delete"),
+        (ShotAction::Rename, "Rename", "screenshot-rename"),
     ] {
-        let needs_sel = selected;
         let needs_thumb = action == ShotAction::Upload && !has_thumb;
-        toolbar = toolbar.child(ui::button(
-            match action {
-                ShotAction::Rename => "screenshot-rename",
-                ShotAction::Delete => "screenshot-delete",
-                ShotAction::Upload => "screenshot-upload",
-            },
+        strip_top.push(ui::strip_button(
+            key,
             label,
             p,
-            !actions_disabled && needs_sel && !needs_thumb,
+            !actions_disabled && selected && !needs_thumb,
             move |s: &mut InstanceWin| open_dialog(s, action),
         ));
     }
+    let shots_dir = page.root.as_ref().map(|root| root.join("screenshots"));
+    let view_dir = shots_dir.clone();
+    let strip_bottom: Vec<El> = vec![
+        ui::strip_button("refresh-screenshots", "Refresh", p, !actions_disabled, |s: &mut InstanceWin| {
+            s.screenshots.status.clear();
+            start_load(s, None);
+        }),
+        ui::strip_button_tx("view-screenshots-folder", "View Folder", p, shots_dir.is_some(), move |s: &mut InstanceWin, tx: &mut Tx| {
+            if let Some(dir) = view_dir.clone() {
+                if let Err(error) = tx.open_path(&dir) {
+                    s.screenshots.status = format!("Could not open {}: {error}", dir.display());
+                }
+            }
+        }),
+    ];
 
     // Thumbnail grid.
     let mut grid = row().key("shots-grid").w_full().flex_wrap().gap(12.0);
@@ -582,8 +584,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .fill(p.panel)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
                 .child(text(root_label).font(type_::TITLE).color(p.text).truncate()),
-        )
-        .child(toolbar);
+        );
     if !page.status.is_empty() {
         content = content.child(
             text(page.status.clone())
@@ -614,6 +615,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(pane) = preview_pane {
         body = body.child(pane);
     }
+    body = body.child(ui::action_strip("screenshots-strip", p, strip_top, strip_bottom));
     content = content.child(body);
 
     if let Some(dialog) = &page.dialog {

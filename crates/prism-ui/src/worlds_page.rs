@@ -89,6 +89,9 @@ pub struct State {
     pub was_running: bool,
     /// Instance root the current list was loaded for; changes reset the page.
     pub instance_root: Option<PathBuf>,
+    /// Selected world folder name; the action strip's Join/Rename/Copy/
+    /// Delete/Copy Seed act on it, like upstream's worlds list.
+    pub selected: Option<String>,
     pub datapacks: datapacks_page::State,
 }
 
@@ -336,6 +339,7 @@ pub fn poll(s: &mut InstanceWin) {
         s.worlds.list = None;
         s.worlds.dialog = None;
         s.worlds.status = None;
+        s.worlds.selected = None;
     }
 
     let refresh_result = s
@@ -387,40 +391,6 @@ pub fn poll(s: &mut InstanceWin) {
 }
 
 // -- view --------------------------------------------------------------------
-
-fn button<S: 'static>(
-    key: String,
-    label: impl Into<String>,
-    p: &Palette,
-    enabled: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let label = label.into();
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .h(26.0)
-        .px(8.0)
-        .center()
-        .radius(6.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
-    if enabled {
-        b = b
-            .fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(on_press);
-    } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
-    }
-    b
-}
 
 fn section_tabs(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El {
     let worlds_active = s.worlds.section == Section::Worlds;
@@ -480,8 +450,7 @@ fn details_label(details: &WorldDetails) -> String {
 fn world_row(
     index: usize,
     row_data: &WorldRow,
-    running: bool,
-    busy: bool,
+    selected: bool,
     p: &Palette,
 ) -> El {
     let folder = row_data.folder().to_string();
@@ -523,63 +492,27 @@ fn world_row(
             );
     }
 
-    let join_folder = folder.clone();
-    let join_target = world.clone();
-    let mut buttons = row().key(format!("world-buttons-{index}")).gap(4.0).flex_wrap().justify_end()
-        .child(button(
-            format!("join-world-{index}"),
-            "Join",
-            p,
-            !running && !busy,
-            move |s: &mut InstanceWin| join_world(s, join_folder.clone(), join_target.clone()),
-        ));
-
-    if let Some(world) = world {
-        let mcedit_target = world.clone();
-        buttons = buttons.child(button(
-            format!("mcedit-world-{index}"),
-            "MCEdit",
-            p,
-            !running && !busy,
-            move |s: &mut InstanceWin| mcedit_world(s, mcedit_target.clone()),
-        ));
-        let open_world = world.clone();
-        buttons = buttons.child(button(
-            format!("open-world-{index}"),
-            "Open Folder",
-            p,
-            true,
-            move |s: &mut InstanceWin| open_world_folder(s, Some(open_world.clone())),
-        ));
-        let details_ok = details.is_some();
-        for action in [WorldAction::Rename, WorldAction::Copy, WorldAction::Delete] {
-            let target = world.clone();
-            let dialog_name = name.clone();
-            buttons = buttons.child(button(
-                format!("{}-{index}", action.label()),
-                action.label(),
-                p,
-                !running
-                    && !busy
-                    && (details_ok || matches!(action, WorldAction::Delete)),
-                move |s: &mut InstanceWin| {
-                    show_world_dialog(s, action, target.clone(), dialog_name.clone())
-                },
-            ));
-        }
-    }
-
+    // Rows are click-to-select; the actions the per-row buttons had live in
+    // the right-hand strip now (upstream layout). The per-world "Open
+    // Folder" button was dropped — the strip's "View Folder" opens the
+    // saves folder one level up.
+    let select_folder = folder.clone();
     row()
         .key(format!("world-row-{index}"))
+        .role("button")
+        .label(name.clone())
         .w_full()
         .items_center()
         .gap(8.0)
         .px(12.0)
         .py(8.0)
-        .fill(p.panel)
+        .fill(if selected { p.selection } else { p.panel })
+        .hover_fill(p.hover)
         .radius(8.0)
+        .on_press(move |s: &mut InstanceWin| {
+            s.worlds.selected = Some(select_folder.clone());
+        })
         .child(description)
-        .child(buttons)
 }
 
 fn world_dialog(_s: &InstanceWin, dialog: &WorldDialog, running: bool, p: &Palette) -> El {
@@ -656,7 +589,7 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     let running = shared.is_running(&s.instance_id);
     drop(shared);
 
-    let mut root = col().key("worlds-body").w_full().h_full().min_h(0.0);
+    let mut root = col().key("worlds-body").grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if inst.is_none() {
         return root.child(
             text("The instance no longer exists.")
@@ -675,22 +608,96 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     };
 
     let busy = s.worlds.busy;
+
+    // Resolve the selection against the loaded rows; the strip's actions act
+    // on it (upstream's selection-driven action strip).
+    let sel_row = s
+        .worlds
+        .selected
+        .as_ref()
+        .and_then(|sel| list.rows.iter().find(|row| row.folder() == sel.as_str()));
+    let (sel_world, sel_details_ok, sel_seed) = match sel_row {
+        Some(WorldRow::Java { world, details }) => (
+            Some(world.clone()),
+            details.is_ok(),
+            details.as_ref().ok().and_then(|d| d.seed.map(|seed| seed.to_string())),
+        ),
+        _ => (None, false, None),
+    };
+    let sel_folder = sel_row.map(|row| row.folder().to_string());
+    let sel_name = sel_row.map(|row| match row {
+        WorldRow::Java { details, .. } => details
+            .as_ref()
+            .map_or_else(|_| row.folder().to_string(), |d| d.display_name.clone()),
+        WorldRow::Horizon(folder) => folder.clone(),
+    });
+    let idle = !running && !busy;
+
+    // -- right-hand action strip (upstream layout) ----------------------------
+    // RUNE-PORT: upstream's leading "Add" imports a world from a zip/folder;
+    // the port has no world import yet, so the strip starts at Join.
+    let mut strip_top: Vec<El> = Vec::new();
+    {
+        let folder = sel_folder.clone().unwrap_or_default();
+        let world = sel_world.clone();
+        strip_top.push(ui::strip_button("join-world", "Join", p, idle && sel_row.is_some(), move |s: &mut InstanceWin| {
+            join_world(s, folder.clone(), world.clone());
+        }));
+    }
+    {
+        let world = sel_world.clone();
+        strip_top.push(ui::strip_button("mcedit-world", "MCEdit", p, idle && sel_world.is_some(), move |s: &mut InstanceWin| {
+            if let Some(world) = world.clone() {
+                mcedit_world(s, world);
+            }
+        }));
+    }
+    for (action, key) in [
+        (WorldAction::Rename, "rename-world"),
+        (WorldAction::Copy, "copy-world"),
+        (WorldAction::Delete, "delete-world"),
+    ] {
+        let world = sel_world.clone();
+        let name = sel_name.clone().unwrap_or_default();
+        let enabled = idle && sel_world.is_some() && (sel_details_ok || matches!(action, WorldAction::Delete));
+        strip_top.push(ui::strip_button(key, action.label(), p, enabled, move |s: &mut InstanceWin| {
+            if let Some(target) = world.clone() {
+                show_world_dialog(s, action, target, name.clone());
+            }
+        }));
+    }
+    strip_top.push(ui::strip_button("worlds-datapacks", locale.text("Data Packs"), p, true, |s: &mut InstanceWin| {
+        s.worlds.section = Section::DataPacks;
+    }));
+    strip_top.push(ui::strip_separator(p));
+    {
+        let seed = sel_seed.clone();
+        strip_top.push(ui::strip_button_tx("copy-seed", "Copy Seed", p, sel_seed.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+            if let Some(seed) = seed.clone() {
+                tx.copy(seed);
+                s.worlds.status = Some("Seed copied to clipboard.".into());
+            }
+        }));
+    }
+
+    let strip_bottom: Vec<El> = vec![
+        ui::strip_button("refresh-worlds", locale.text("Refresh"), p, !busy, |s: &mut InstanceWin| {
+            s.worlds.status = None;
+            start_refresh(s);
+        }),
+        ui::strip_button("view-saves", locale.text("View Folder"), p, true, |s: &mut InstanceWin| {
+            open_world_folder(s, None);
+        }),
+    ];
+
     root = root.child(
         row()
-            .key("worlds-toolbar")
+            .key("worlds-caption")
             .w_full()
             .px(12.0)
             .py(8.0)
             .gap(8.0)
             .center_y()
-            .child(ui::button("refresh-worlds", locale.text("Refresh"), p, !busy, |s: &mut InstanceWin| {
-                s.worlds.status = None;
-                start_refresh(s);
-            }))
-            .child(ui::button("view-saves", locale.text("View Saves Folder"), p, true, |s: &mut InstanceWin| {
-                open_world_folder(s, None);
-            }))
-            .child(rune::el().grow(1.0))
             .child(
                 text(list.game_root.join("saves").display().to_string())
                     .font(type_::MONO_CAPTION)
@@ -718,14 +725,23 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
         );
     }
     for (index, row_data) in list.rows.iter().enumerate() {
-        rows = rows.child(world_row(index, row_data, running, busy, p));
+        let row_selected = s.worlds.selected.as_deref() == Some(row_data.folder());
+        rows = rows.child(world_row(index, row_data, row_selected, p));
     }
-    root.child(
+    root = root.child(
         rows.scroll(ScrollSpec::default())
             .grow(1.0)
             .min_h(0.0)
             .w_full(),
-    )
+    );
+
+    row()
+        .key("worlds-body-strip-layout")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(root)
+        .child(ui::action_strip("worlds-strip", p, strip_top, strip_bottom))
 }
 
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
