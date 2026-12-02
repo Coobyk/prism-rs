@@ -1,0 +1,110 @@
+//! Delete-instance confirmation. The legacy sidebar deleted immediately;
+//! the port asks first since deletion is destructive (the instance is moved
+//! to the `.trash` folder, and Horizon instances are only unlinked).
+
+use crate::dialogs::{self, Dialog};
+use crate::main_window::MainWin;
+use crate::state;
+use crate::ui::{self, Palette};
+use rune::tok::type_;
+use rune::{col, row, text, El};
+
+pub struct DeleteInstance {
+    id: String,
+    name: String,
+    horizon: bool,
+}
+
+#[allow(dead_code)] // Opened by the instance-window port.
+impl DeleteInstance {
+    pub fn new(inst: &prism_core::Instance) -> DeleteInstance {
+        DeleteInstance {
+            id: inst.id.clone(),
+            name: inst.name.clone(),
+            horizon: inst.is_horizon(),
+        }
+    }
+}
+
+pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
+    let message = if d.horizon {
+        format!(
+            "Remove \"{}\" from Prism? The Horizon game folder is left in place.",
+            d.name
+        )
+    } else {
+        format!(
+            "Delete \"{}\"? The instance is moved to the trash folder and can be restored manually.",
+            d.name
+        )
+    };
+    col()
+        .key("delete-dialog")
+        .gap(12.0)
+        .child(dialogs::dialog_title(
+            if d.horizon { "Remove Instance" } else { "Delete Instance" },
+            p,
+        ))
+        .child(text(message).font(type_::BODY).color(p.text))
+        .child(
+            row()
+                .key("delete-buttons")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(ui::button("delete-cancel", "Cancel", p, true, dialogs::close_dialog))
+                .child(ui::button("delete-confirm", if d.horizon { "Remove" } else { "Delete" }, p, true, confirm_delete)),
+        )
+}
+
+fn confirm_delete(s: &mut MainWin) {
+    let id = {
+        let Some(Dialog::DeleteInstance(d)) = s.dialog.as_ref() else {
+            return;
+        };
+        d.id.clone()
+    };
+    let mut shared = state::lock(&s.shared);
+    let Some(inst) = shared.instances.get(&id).cloned() else {
+        drop(shared);
+        s.dialog = None;
+        return;
+    };
+    let lock = match crate::instance_lock::acquire(&shared.paths, &inst) {
+        Ok(lock) => lock,
+        Err(error) => {
+            shared.toast = Some((
+                shared
+                    .locale
+                    .format("Could not remove instance: {0}", &[&error.to_string()]),
+                std::time::Instant::now(),
+            ));
+            shared.touch();
+            shared.wake_all();
+            drop(shared);
+            s.dialog = None;
+            return;
+        }
+    };
+    let _lock = lock;
+    match prism_core::InstanceList::remove(&shared.paths, &id) {
+        Ok(_) => {
+            if shared.selected.as_deref() == Some(id.as_str()) {
+                shared.selected = None;
+            }
+            shared.reload_instances();
+            shared.touch();
+            shared.wake_all();
+        }
+        Err(error) => {
+            shared.toast = Some((
+                format!("Could not remove instance: {error}"),
+                std::time::Instant::now(),
+            ));
+            shared.touch();
+            shared.wake_all();
+        }
+    }
+    drop(shared);
+    s.dialog = None;
+}
