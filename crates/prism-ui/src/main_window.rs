@@ -8,6 +8,7 @@
 //! - bottom news bar, status bar and a live console panel.
 
 mod about;
+mod accounts;
 mod folders;
 mod help;
 mod prompts;
@@ -38,6 +39,8 @@ pub struct MainWin {
     pub collapsed_groups: std::collections::HashSet<String>,
     /// The cat toggle (upstream `TheCat` setting); visual state only.
     pub cat_on: bool,
+    /// Export-format dropdown state.
+    pub export_options_open: bool,
     /// Launch-options (profiler) dropdown state and the last computed
     /// per-tool validity, keyed by the selected instance id.
     pub launch_options_open: bool,
@@ -67,6 +70,7 @@ impl MainWin {
             accounts_open: false,
             collapsed_groups: std::collections::HashSet::new(),
             cat_on: false,
+            export_options_open: false,
             launch_options_open: false,
             launch_tools: None,
             news_index: 0,
@@ -148,6 +152,7 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
     let mut layer = Vec::new();
 
     let launch_options = launch_options_menu(s, &p, &kit, &mut layer);
+    let export_options = export_options_menu(s, &p, &kit, &mut layer);
     let toolbar_el = toolbar(s, &p, &kit, &mut layer);
 
     let mut body = col()
@@ -176,7 +181,7 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .child(instance_grid(s, &p))
-                .child(instance_sidebar(s, &p, launch_options)),
+                .child(instance_sidebar(s, &p, launch_options, export_options)),
         )
         .child(console_panel(s, &p))
         .child(news_bar(s, &p))
@@ -303,34 +308,7 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         .key("instance-list")
         .grow(1.0)
         .min_w(0.0)
-        .h_full()
-        .child(
-            row()
-                .key("instance-search")
-                .w_full()
-                .h(36.0)
-                .px(12.0)
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text_input(&s.search, type_::BODY)
-                        .key("instance-filter")
-                        .label(locale.text("Search instances"))
-                        .placeholder(locale.text("Search instances"), p.muted_text)
-                        .single_line()
-                        .w(260.0)
-                        .h(28.0)
-                        .px(8.0)
-                        .border(1.0, p.border)
-                        .radius(6.0)
-                        .on_edit(|s: &mut MainWin| &mut s.search),
-                )
-                .child(
-                    text(format!("{}", instances.len()))
-                        .font(type_::MONO_CAPTION)
-                        .color(p.muted_text),
-                ),
-        );
+        .h_full();
 
     if instances.is_empty() {
         return column.child(
@@ -342,11 +320,11 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
                 .center()
                 .child(
                     text(if filter.is_empty() {
-                        locale.text("Add an instance to get started").to_owned()
+                        locale.text("Welcome!\nClick \"Add Instance\" to get started.").to_owned()
                     } else {
                         locale.text("No instances match the filter").to_owned()
                     })
-                    .font(type_::BODY)
+                    .font(type_::TITLE)
                     .color(p.muted_text),
                 ),
         );
@@ -371,15 +349,38 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         .padding(12.0)
         .scroll(ScrollSpec::default());
     for (group, indices) in ordered {
-        if !group.is_empty() {
-            container = container.child(
-                text(group.clone())
-                    .key(format!("group-{group}"))
-                    .font(type_::SECTION)
-                    .color(p.secondary_text),
-            );
+        let label = if group.is_empty() { locale.text("Ungrouped").to_owned() } else { group.clone() };
+        let collapsed = s.collapsed_groups.contains(&group);
+        let g2 = group.clone();
+        container = container.child(
+            row()
+                .key(format!("group-{group}"))
+                .role("button")
+                .label(label.clone())
+                .w_full()
+                .h(24.0)
+                .px(4.0)
+                .gap(6.0)
+                .center_y()
+                .radius(4.0)
+                .hover_fill(p.hover)
+                .on_press(move |s: &mut MainWin| {
+                    if !s.collapsed_groups.remove(&g2) {
+                        s.collapsed_groups.insert(g2.clone());
+                    }
+                })
+                .child(
+                    text(if collapsed { "▸" } else { "▾" })
+                        .font(type_::LABEL)
+                        .color(p.secondary_text),
+                )
+                .child(text(label).font(type_::SECTION).color(p.secondary_text))
+                .child(el().grow(1.0).h(1.0).fill(p.border)),
+        );
+        if collapsed {
+            continue;
         }
-        let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(8.0);
+        let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(5.0);
         for idx in indices {
             let (id, name, _, horizon) = instances[idx].clone();
             let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
@@ -412,9 +413,9 @@ fn instance_tile(
     // legacy green fallback.
     let icon_el = match (&s.cache, &icon_path) {
         (Some(cache), Some(path)) => {
-            let image = cache.file(path, 64.0, 2.0);
+            let image = cache.file(path, 48.0, 2.0);
             el()
-                .size(64.0, 64.0)
+                .size(48.0, 48.0)
                 .radius(8.0)
                 .clip_soft(0.0)
                 .fill(p.panel)
@@ -425,8 +426,8 @@ fn instance_tile(
 
     let mut tile = col()
         .key(format!("tile-{id}"))
-        .w(110.0)
-        .padding(8.0)
+        .w(100.0)
+        .padding(5.0)
         .gap(4.0)
         .items_center()
         .radius(8.0)
@@ -455,8 +456,7 @@ fn instance_tile(
                 .key(format!("tile-name-{id}"))
                 .font(type_::LABEL)
                 .color(p.text)
-                .max_w(100.0)
-                .truncate(),
+                .max_w(90.0),
         );
     if horizon {
         tile = tile.child(text("Horizon").font(type_::MONO_CAPTION).color(p.muted_text));
@@ -473,7 +473,7 @@ fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string())
     };
-    el().size(64.0, 64.0)
+    el().size(48.0, 48.0)
         .radius(8.0)
         .fill(p.success_bg)
         .center()
@@ -482,7 +482,7 @@ fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
 
 // -- sidebar ----------------------------------------------------------------
 
-fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
+fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options: El) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
     let selected = shared.selected.clone();
@@ -497,70 +497,103 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
         .map(|id| shared.is_running(id))
         .unwrap_or(false);
     let name = inst.as_ref().map(|i| i.name.clone()).unwrap_or_default();
-    let group = inst.as_ref().and_then(|i| i.group.clone()).unwrap_or_default();
+    let icon_path = inst.as_ref().and_then(|i| shared.instance_icon_path(i));
     drop(shared);
 
-    let launch_id = selected.clone();
-    let kill_id = selected.clone();
     let edit_id = selected.clone();
     let folder_id = selected.clone();
-    let rename_id = selected.clone();
     let icon_id = selected.clone();
     let group_id = selected.clone();
     let export_id = selected.clone();
     let copy_id = selected.clone();
     let delete_id = selected.clone();
     let shortcut_id = selected.clone();
+    let rename_id = selected.clone();
+
+    // -- info header: big clickable instance icon + name, per upstream ------
+    let big_icon = {
+        let inner: El = match (&s.cache, &icon_path) {
+            (Some(cache), Some(path)) => {
+                let image = cache.file(path, 80.0, 2.0);
+                el().size(80.0, 80.0).center().pixels(image.pixels())
+            }
+            _ => letter_tile(&name, is_running, p),
+        };
+        row()
+            .key("sidebar-icon")
+            .role("button")
+            .label(locale.text("Change Icon"))
+            .w_full()
+            .h(88.0)
+            .center()
+            .radius(8.0)
+            .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
+            .hover_fill(p.hover)
+            .on_press(move |s: &mut MainWin| {
+                if let Some(id) = &icon_id {
+                    let (inst, icons_dir) = {
+                        let shared = state::lock(&s.shared);
+                        (shared.instances.get(id).cloned(), shared.paths.icons_dir())
+                    };
+                    if let Some(inst) = inst {
+                        s.dialog = Some(crate::dialogs::Dialog::icon_picker(&inst, &icons_dir));
+                    }
+                }
+            })
+            .child(inner)
+    };
+
+    let name_label = {
+        let rename_id2 = rename_id.clone();
+        row()
+            .key("sidebar-name")
+            .role("button")
+            .label(locale.text("Rename"))
+            .w_full()
+            .h(24.0)
+            .center()
+            .radius(4.0)
+            .hover_fill(p.hover)
+            .on_press(move |s: &mut MainWin| {
+                if let Some(id) = &rename_id2 {
+                    let current = {
+                        let shared = state::lock(&s.shared);
+                        shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                    };
+                    if !current.is_empty() {
+                        s.prompt = Some(prompts::Prompt::rename(id.clone(), current));
+                    }
+                }
+            })
+            .child(
+                text(if name.is_empty() { locale.text("No Instance Selected").to_owned() } else { name.clone() })
+                    .font(type_::LABEL)
+                    .color(if enabled { p.text } else { p.muted_text })
+                    .truncate(),
+            )
+    };
 
     let mut side = col()
         .key("instance-sidebar")
-        .w(232.0)
+        .w(190.0)
         .h_full()
-        .padding(8.0)
-        .gap(4.0)
+        .padding(6.0)
+        .gap(3.0)
         .fill(p.panel)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
         .scroll(ScrollSpec::default())
-        .child(
-            text(if name.is_empty() { locale.text("No selection").to_owned() } else { name })
-                .key("sidebar-name")
-                .font(type_::TITLE)
-                .color(p.text)
-                .truncate(),
-        )
-        .child(
-            text(if group.is_empty() { locale.text("No group").to_owned() } else { group })
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text),
-        )
-        .child(ui::h_separator(p))
-        .child(ui::sidebar_button("rename", locale.text("Rename"), p, enabled, move |s: &mut MainWin| {
-            if let Some(id) = &rename_id {
-                let current = {
-                    let shared = state::lock(&s.shared);
-                    shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
-                };
-                s.prompt = Some(prompts::Prompt::rename(id.clone(), current));
-            }
-        }))
-        .child(ui::sidebar_button("change-icon", locale.text("Change Icon"), p, enabled, move |s: &mut MainWin| {
-            if let Some(id) = &icon_id {
-                let (inst, icons_dir) = {
-                    let shared = state::lock(&s.shared);
-                    (shared.instances.get(id).cloned(), shared.paths.icons_dir())
-                };
-                if let Some(inst) = inst {
-                    s.dialog = Some(crate::dialogs::Dialog::icon_picker(&inst, &icons_dir));
-                }
-            }
-        }));
+        .child(big_icon)
+        .child(name_label)
+        .child(ui::h_separator(p));
 
-    side = side.child(ui::h_separator(p)).child(
+    // Launch split button + Kill
+    side = side.child(
         row()
             .key("launch-row")
             .w_full()
             .gap(0.0)
-            .child(
+            .child({
+                let launch_id = selected.clone();
                 row()
                     .key("launch")
                     .role("button")
@@ -586,24 +619,19 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
                         text(locale.text("Launch"))
                             .font(type_::LABEL)
                             .color(if enabled && !is_running { p.text } else { p.muted_text }),
-                    ),
-            )
+                    )
+            })
             .child(launch_options),
     );
-
-    if !horizon {
-        let qp_id = selected.clone();
-        side = side.child(ui::sidebar_button("quick-play", locale.text("Quick Play…"), p, enabled && !is_running, move |s: &mut MainWin| {
-            if let Some(id) = &qp_id {
-                s.dialog = Some(crate::dialogs::Dialog::quick_play(id.clone()));
-            }
-        }));
-        side = side.child(ui::sidebar_button("kill", locale.text("Kill"), p, is_running, move |s: &mut MainWin| {
+    side = side.child({
+        let kill_id = selected.clone();
+        ui::sidebar_button("kill", locale.text("Kill"), p, is_running, move |s: &mut MainWin| {
             if let Some(id) = &kill_id {
                 state::lock(&s.shared).kill_instance(id);
             }
-        }));
-    }
+        })
+    });
+
     side = side
         .child(ui::h_separator(p))
         .child(ui::sidebar_button("edit", locale.text("Edit"), p, enabled, move |s: &mut MainWin| {
@@ -620,7 +648,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
                 s.prompt = Some(prompts::Prompt::change_group(id.clone(), current));
             }
         }))
-        .child(ui::sidebar_button("view-folder", locale.text("View Folder"), p, enabled, move |s: &mut MainWin| {
+        .child(ui::sidebar_button("view-folder", locale.text("Folder"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &folder_id {
                 let shared = state::lock(&s.shared);
                 if let Some(inst) = shared.instances.get(id) {
@@ -628,26 +656,55 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
                 }
             }
         }));
+
+    // Export split button: main action = Prism zip, dropdown = format choice.
     if !horizon {
-        side = side
-            .child(ui::sidebar_button("export", locale.text("Export"), p, enabled, move |s: &mut MainWin| {
-                if let Some(id) = &export_id {
-                    let name = {
-                        let shared = state::lock(&s.shared);
-                        shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
-                    };
-                    s.prompt = Some(prompts::Prompt::export(id.clone(), name));
-                }
-            }))
-            .child(ui::sidebar_button("copy", locale.text("Copy"), p, enabled, move |s: &mut MainWin| {
-                if let Some(id) = &copy_id {
-                    let name = {
-                        let shared = state::lock(&s.shared);
-                        shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
-                    };
-                    s.prompt = Some(prompts::Prompt::copy(id.clone(), name));
-                }
-            }));
+        side = side.child(
+            row()
+                .key("export-row")
+                .w_full()
+                .gap(0.0)
+                .child({
+                    let export_id2 = export_id.clone();
+                    row()
+                        .key("export")
+                        .role("button")
+                        .label(locale.text("Export"))
+                        .grow(1.0)
+                        .h(28.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
+                        .border(1.0, p.border)
+                        .hover_fill(p.hover)
+                        .press_fill(p.press)
+                        .on_press(move |s: &mut MainWin| {
+                            if let Some(id) = &export_id2 {
+                                let name = {
+                                    let shared = state::lock(&s.shared);
+                                    shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                                };
+                                s.prompt = Some(prompts::Prompt::export(id.clone(), name));
+                            }
+                        })
+                        .child(
+                            text(locale.text("Export"))
+                                .font(type_::LABEL)
+                                .color(if enabled { p.text } else { p.muted_text }),
+                        )
+                })
+                .child(export_options),
+        );
+        side = side.child(ui::sidebar_button("copy", locale.text("Copy"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &copy_id {
+                let name = {
+                    let shared = state::lock(&s.shared);
+                    shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                };
+                s.prompt = Some(prompts::Prompt::copy(id.clone(), name));
+            }
+        }));
     }
     side = side.child(ui::sidebar_button(
         "delete",
@@ -681,6 +738,59 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
         }));
     }
     side
+}
+
+/// Export-format dropdown trigger + menu, following the launch-options
+/// pattern: the trigger is the split-button arrow, the menu surface is
+/// pushed into `layer` positioned against it.
+fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -> El {
+    use prompts::ExportFormat;
+    let locale = state::lock(&s.shared).locale;
+    let enabled = state::lock(&s.shared).selected.is_some();
+    let trigger = row()
+        .key("export-options")
+        .role("button")
+        .label(locale.text("Export format"))
+        .w(24.0)
+        .h(28.0)
+        .center()
+        .radius(6.0)
+        .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_press(move |s: &mut MainWin| {
+            if enabled {
+                s.export_options_open = !s.export_options_open;
+            }
+        })
+        .child(text("▾").font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+
+    let formats = [
+        (ExportFormat::Prism, "Prism Launcher (zip)"),
+        (ExportFormat::Modrinth, "Modrinth (mrpack)"),
+        (ExportFormat::CurseForge, "CurseForge (zip)"),
+    ];
+    let mut menu = rune_kit::Menu::new("export-options-menu")
+        .trigger(trigger)
+        .open(s.export_options_open)
+        .placement(rune_kit::Placement::BottomEnd)
+        .on_close(|s: &mut MainWin| s.export_options_open = false);
+    for (format, label) in formats {
+        menu = menu.item(rune_kit::MenuItem::new(label).on_select(move |s: &mut MainWin| {
+            s.export_options_open = false;
+            if let Some(id) = state::lock(&s.shared).selected.clone() {
+                let name = {
+                    let shared = state::lock(&s.shared);
+                    shared.instances.get(&id).map(|i| i.name.clone()).unwrap_or_default()
+                };
+                let mut prompt = prompts::Prompt::export(id.clone(), name);
+                prompt.export_format = format;
+                s.prompt = Some(prompt);
+            }
+        }));
+    }
+    menu.build(kit, layer)
 }
 
 /// Delete the selected instance (moves it to the trash folder, like legacy).
@@ -893,145 +1003,77 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
 fn news_bar(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
-    let count = shared.news.len();
-    let index = if count == 0 { 0 } else { s.news_index % count };
-    let entry = shared.news.get(index).cloned();
-    let dismissed = s.news_dismissed;
+    let entry = shared.news.first().cloned();
+    let loading = shared.news.is_empty();
     drop(shared);
 
-    if dismissed {
-        return row()
-            .key("news-bar")
-            .w_full()
-            .h(24.0)
-            .px(8.0)
-            .center_y()
-            .gap(8.0)
-            .fill(p.panel)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
-            .child(
-                row()
-                    .key("news-show")
-                    .role("button")
-                    .label(locale.text("Show news"))
-                    .px(8.0)
-                    .h(20.0)
-                    .center_y()
-                    .radius(4.0)
-                    .hover_fill(p.hover)
-                    .on_press(|s: &mut MainWin| s.news_dismissed = false)
-                    .child(text(locale.text("Show")).font(type_::MONO_CAPTION).color(p.text)),
-            );
-    }
-
-    let Some(entry) = entry else {
-        return row()
-            .key("news-bar")
-            .w_full()
-            .h(24.0)
-            .px(8.0)
-            .center_y()
-            .gap(8.0)
-            .fill(p.panel)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
-            .child(text(locale.text("No news")).font(type_::MONO_CAPTION).color(p.secondary_text));
+    // Upstream layout: expanding headline button (icon + newest title) with
+    // the "More News" action pinned to the right. No rotation controls.
+    let (headline, live) = match &entry {
+        Some(e) => (e.title.clone(), true),
+        None if loading => (locale.text("Loading news...").to_owned(), false),
+        None => (locale.text("No news available.").to_owned(), false),
     };
-
-    let link = entry.link.clone();
-    let title = entry.title.clone();
-    let mut bar = row()
+    let link = entry.as_ref().map(|e| e.link.clone());
+    row()
         .key("news-bar")
         .w_full()
-        .h(24.0)
-        .px(8.0)
+        .h(26.0)
+        .px(6.0)
         .center_y()
         .gap(6.0)
         .fill(p.panel)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-        .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
-        .child(
-            row()
-                .key("news-prev")
-                .role("button")
-                .label(locale.text("Previous news"))
-                .w(20.0)
-                .h(20.0)
-                .center()
-                .radius(4.0)
-                .hover_fill(p.hover)
-                .on_press(move |s: &mut MainWin| {
-                    if count > 0 {
-                        s.news_index = (s.news_index + count - 1) % count;
-                    }
-                })
-                .child(text("‹").font(type_::BODY).color(p.text)),
-        )
         .child(
             row()
                 .key("news-title")
-                .role("link")
-                .label(title.clone())
+                .role("button")
+                .label(headline.clone())
                 .grow(1.0)
-                .min_w(0.0)
-                .h(20.0)
+                .h(22.0)
+                .px(6.0)
+                .gap(6.0)
                 .center_y()
-                .hover_fill(p.hover)
-                .on_press(move |_: &mut MainWin| open_url(&link))
+                .radius(4.0)
+                .hover_fill(if live { p.hover } else { rune::Color::TRANSPARENT })
+                .on_press(move |_s: &mut MainWin| {
+                    if let Some(link) = &link {
+                        let _ = std::process::Command::new("xdg-open").arg(link).spawn();
+                    }
+                })
+                .child(text("📰").font(type_::LABEL))
                 .child(
-                    text(title)
-                        .font(type_::MONO_CAPTION)
-                        .color(p.secondary_text)
+                    text(headline)
+                        .font(type_::LABEL)
+                        .color(if live { p.text } else { p.muted_text })
                         .truncate(),
                 ),
         )
         .child(
-            text(format!("{} / {}", index + 1, count.max(1)))
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text),
-        )
-        .child(
             row()
-                .key("news-next")
+                .key("news-more")
                 .role("button")
-                .label(locale.text("Next news"))
-                .w(20.0)
-                .h(20.0)
-                .center()
+                .label(locale.text("More News"))
+                .h(22.0)
+                .px(8.0)
+                .center_y()
+                .gap(4.0)
                 .radius(4.0)
+                .border(1.0, p.border)
+                .fill(p.panel)
                 .hover_fill(p.hover)
-                .on_press(move |s: &mut MainWin| {
-                    if count > 0 {
-                        s.news_index = (s.news_index + 1) % count;
-                    }
+                .on_press(|_s: &mut MainWin| {
+                    let _ = std::process::Command::new("xdg-open").arg("https://prismlauncher.org/news/").spawn();
                 })
-                .child(text("›").font(type_::BODY).color(p.text)),
-        );
-    bar = bar.child(
-        row()
-            .key("news-dismiss")
-            .role("button")
-            .label(locale.text("Hide news"))
-            .w(20.0)
-            .h(20.0)
-            .center()
-            .radius(4.0)
-            .hover_fill(p.hover)
-            .on_press(|s: &mut MainWin| s.news_dismissed = true)
-            .child(text("✕").font(type_::MONO_CAPTION).color(p.muted_text)),
-    );
-    bar
+                .child(text("📰").font(type_::LABEL))
+                .child(text(locale.text("More News")).font(type_::LABEL).color(p.text)),
+        )
 }
 
 fn status_bar(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let description = shared.status_description();
     let total_played: u64 = shared.instances.instances.iter().map(|i| i.total_time_played).sum();
-    let account_label = match shared.accounts.active_account() {
-        Some(acc) => format!("👤 {}", acc.player_name),
-        None => shared.locale.text("Accounts").to_owned(),
-    };
     let running_count = shared
         .running
         .values()
@@ -1070,9 +1112,8 @@ fn status_bar(s: &MainWin, p: &Palette) -> El {
         );
     }
     bar.child(
-        text(locale.format("Total play time: {0}", &[&state::format_play_time(locale, total_played)]))
+        text(locale.format("Total playtime: {0}", &[&state::format_play_time(locale, total_played)]))
             .font(type_::MONO_CAPTION)
             .color(p.muted_text),
     )
-    .child(text(account_label).font(type_::MONO_CAPTION).color(p.muted_text))
 }

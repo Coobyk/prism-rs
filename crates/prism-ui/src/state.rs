@@ -80,6 +80,31 @@ pub struct Shared {
     pub revision: u64,
 }
 
+
+/// The instance's Minecraft component version from mmc-pack.json, cached
+/// per instance root so callers can use it in frame-rate code paths.
+fn minecraft_version_of(inst: &prism_core::instance::Instance) -> Option<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Option<String>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let root = inst.root.clone();
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&root).cloned()) {
+        return hit;
+    }
+    let text = std::fs::read_to_string(root.join("mmc-pack.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let version = json["components"]
+        .as_array()?
+        .iter()
+        .find(|c| c["uid"].as_str() == Some("net.minecraft"))
+        .and_then(|c| c["version"].as_str())
+        .map(str::to_owned);
+    if let Ok(mut c) = cache.lock() {
+        c.insert(root, version.clone());
+    }
+    version
+}
+
 impl Shared {
     pub fn new() -> Shared {
         let paths = Paths::new();
@@ -215,12 +240,18 @@ impl Shared {
         match self.selected_instance() {
             Some(inst) => {
                 let played = format_play_time(self.locale, inst.total_time_played);
+                let mc = minecraft_version_of(inst)
+                    .map(|v| self.locale.format("Minecraft {0}", &[v.as_str()]))
+                    .unwrap_or_else(|| inst.name.clone());
                 match self.run_state(&inst.id) {
-                    InstanceRunState::Preparing => self.locale.format("{0} • Preparing…", &[&inst.name]),
-                    InstanceRunState::Running => self.locale.format("{0} • Running", &[&inst.name]),
-                    InstanceRunState::Crashed(e) => self.locale.format("{0} • Crashed: {1}", &[&inst.name, &e]),
-                    InstanceRunState::Finished => self.locale.format("{0} • Finished", &[&inst.name]),
-                    InstanceRunState::Idle => self.locale.format("Name: {0} • Play time: {1}", &[&inst.name, &played]),
+                    InstanceRunState::Preparing => self.locale.format("{0} • Preparing…", &[&mc]),
+                    InstanceRunState::Running => self.locale.format("{0} • Running", &[&mc]),
+                    InstanceRunState::Crashed(e) => self.locale.format("{0} • Crashed: {1}", &[&mc, &e]),
+                    InstanceRunState::Finished => self.locale.format("{0} • Finished", &[&mc]),
+                    InstanceRunState::Idle if inst.total_time_played > 0 => {
+                        self.locale.format("{0}, total played for {1}", &[&mc, &played])
+                    }
+                    InstanceRunState::Idle => mc,
                 }
             }
             None => self.locale.text("No instance selected").to_owned(),

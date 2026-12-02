@@ -33,13 +33,12 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         .open(s.accounts_open)
         .on_close(|s: &mut MainWin| s.accounts_open = false);
     if entries.is_empty() {
-        menu = menu.item(MenuItem::new(locale.text("No accounts added").to_owned()).enabled(false));
+        menu = menu.item(MenuItem::new(locale.text("No accounts added").to_owned()));
     } else {
         for (id, name) in &entries {
             let id2 = id.clone();
             let checked = active.as_deref() == Some(id.as_str());
-            let label = if checked { format!("✓ {name}") } else { format!("  {name}") };
-            menu = menu.item(MenuItem::new(label).on_select(move |s: &mut MainWin| {
+            menu = menu.item(MenuItem::new(name.clone()).checked(checked).on_select(move |s: &mut MainWin| {
                 s.accounts_open = false;
                 let id3 = id2.clone();
                 state::lock(&s.shared).edit_accounts(|accounts| {

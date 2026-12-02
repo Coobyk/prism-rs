@@ -109,6 +109,20 @@ struct RefreshPack {
     check_version: Option<String>,
 }
 
+/// The row the user selected in the component/archive list; the action
+/// strip's selection-dependent buttons (Change Version, Move, Remove,
+/// Customize, Edit, Revert) act on it, like upstream's component list.
+#[derive(Clone, PartialEq)]
+enum VersionSelection {
+    /// Component uid; the empty uid is the synthetic "Minecraft default"
+    /// LWJGL row shown when the pack has no LWJGL component.
+    Component(String),
+    /// Index into `pack.archives()` plus the archive's name, so a rescan or
+    /// reorder that shifts indices invalidates the selection instead of
+    /// silently pointing at a different archive.
+    Archive(usize, String),
+}
+
 #[derive(Default)]
 pub struct State {
     pack: Option<Pack>,
@@ -120,6 +134,12 @@ pub struct State {
     customize_reason: Option<String>,
     confirmation: Option<(String, ComponentAction)>,
     component_labels: BTreeMap<String, ComponentLabels>,
+    selected: Option<VersionSelection>,
+    /// Whether the strip's "Install Loader" expander shows the per-loader
+    /// buttons (Fabric/Quilt/Forge/NeoForge).
+    loaders_expanded: bool,
+    /// Filter box below the component list (upstream placement).
+    filter: TextEdit,
     /// Set when the page has been visited since the last load; poll starts a
     /// refresh when it sees the Version page with this cleared.
     fresh: bool,
@@ -221,6 +241,7 @@ pub fn poll(s: &mut InstanceWin) {
         // and coming back to Version reloads the pack.
         s.version.dialog = None;
         s.version.confirmation = None;
+        s.version.selected = None;
         s.version.fresh = false;
     } else if !s.version.fresh && !s.version.busy {
         s.version.fresh = true;
@@ -749,9 +770,30 @@ fn button_tx<S: 'static>(
     b
 }
 
-fn component_row(name: &str, subtitle: &str, version: &str, custom: bool, reason: Option<&str>, p: &Palette) -> El {
+/// What the strip's "Remove" button targets for the current selection.
+#[derive(Clone)]
+enum RemoveOp {
+    /// The installed loader component (legacy `Edit::RemoveLoader` flow).
+    Loader,
+    /// A custom component without metadata backup (ComponentAction::Remove).
+    Component(String),
+    /// A launch archive by `pack.archives()` index.
+    Archive(usize),
+}
+
+fn component_row(
+    key: String,
+    uid: &str,
+    name: &str,
+    subtitle: &str,
+    version: &str,
+    custom: bool,
+    reason: Option<&str>,
+    selected: bool,
+    p: &Palette,
+) -> El {
     let mut info = col()
-        .key("component-info")
+        .key(format!("{key}-info"))
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
@@ -774,27 +816,43 @@ fn component_row(name: &str, subtitle: &str, version: &str, custom: bool, reason
     if let Some(reason) = reason {
         info = info.child(text(reason.to_owned()).font(type_::MONO_CAPTION).color(p.secondary_text).truncate());
     }
+    let select_uid = uid.to_owned();
     row()
+        .key(key)
+        .role("button")
+        .label(format!("{name} {version}"))
         .w_full()
         .items_center()
         .gap(8.0)
         .px(12.0)
         .py(8.0)
         .radius(6.0)
-        .fill(p.panel)
+        .fill(if selected { p.selection } else { p.panel })
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut InstanceWin| {
+            s.version.selected = Some(VersionSelection::Component(select_uid.clone()));
+        })
         .child(info)
         .child(text(version.to_owned()).font(type_::LABEL).color(p.accent))
 }
 
-fn archive_row(name: &str, p: &Palette) -> El {
+fn archive_row(key: String, index: usize, name: &str, selected: bool, p: &Palette) -> El {
+    let select_name = name.to_owned();
     row()
+        .key(key)
+        .role("button")
+        .label(name.to_owned())
         .w_full()
         .items_center()
         .gap(8.0)
         .px(12.0)
         .py(8.0)
         .radius(6.0)
-        .fill(p.panel)
+        .fill(if selected { p.selection } else { p.panel })
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut InstanceWin| {
+            s.version.selected = Some(VersionSelection::Archive(index, select_name.clone()));
+        })
         .child(text(name.to_owned()).font(type_::LABEL).color(p.text).grow(1.0).min_w(0.0).truncate())
 }
 
@@ -802,18 +860,96 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let st = &s.version;
     let running = state::lock(&s.shared).is_running(&s.instance_id);
     let blocked = st.busy || st.dialog.is_some() || running;
+    let filter_query = st.filter.text.trim().to_lowercase();
+    let (game_root, libraries_dir) = {
+        let shared = state::lock(&s.shared);
+        (
+            shared.instances.get(&s.instance_id).map(|inst| inst.game_root()),
+            shared.paths.libraries_dir(),
+        )
+    };
+
+    // Resolve the current selection into strip operations, replicating the
+    // availability logic the per-row buttons had before the strip layout.
+    let mut change_edit: Option<Edit> = None;
+    let mut customize_uid: Option<String> = None;
+    let mut edit_uid: Option<String> = None;
+    let mut revert_uid: Option<String> = None;
+    let mut remove_op: Option<RemoveOp> = None;
+    let mut move_up: Option<(usize, String)> = None;
+    let mut move_down: Option<(usize, String)> = None;
+    if let Some(pack) = st.pack.as_ref() {
+        match st.selected.as_ref() {
+            Some(VersionSelection::Component(uid)) => {
+                let uid = uid.as_str();
+                let kind = [
+                    LoaderKind::Fabric,
+                    LoaderKind::Quilt,
+                    LoaderKind::Forge,
+                    LoaderKind::NeoForge,
+                ]
+                .into_iter()
+                .find(|kind| kind.loader(String::new()).uid() == uid);
+                let lwjgl = uid.is_empty() || matches!(uid, LWJGL | LWJGL3);
+                let exists = (uid.is_empty() && pack.lwjgl().is_none())
+                    || pack.components().any(|(component, _)| component == uid);
+                if exists {
+                    change_edit = if uid == MINECRAFT {
+                        Some(Edit::Minecraft)
+                    } else if lwjgl {
+                        Some(Edit::Lwjgl)
+                    } else {
+                        kind.map(Edit::SetLoader)
+                    };
+                    let custom = pack.is_custom(uid);
+                    let reason = if uid == MINECRAFT {
+                        st.customize_reason.clone()
+                    } else {
+                        Some("Equivalent component JSON unavailable".into())
+                    };
+                    if !custom && !lwjgl && reason.is_none() {
+                        customize_uid = Some(uid.to_owned());
+                    }
+                    if custom {
+                        edit_uid = Some(uid.to_owned());
+                    }
+                    if custom && pack.has_meta(uid) {
+                        revert_uid = Some(uid.to_owned());
+                    }
+                    remove_op = if custom && !pack.has_meta(uid) {
+                        Some(RemoveOp::Component(uid.to_owned()))
+                    } else if !custom && kind.is_some() {
+                        Some(RemoveOp::Loader)
+                    } else {
+                        None
+                    };
+                }
+            }
+            Some(VersionSelection::Archive(index, name)) => {
+                let index = *index;
+                if let Some(entry) = pack.archives().get(index).filter(|entry| entry.name == *name) {
+                    remove_op = Some(RemoveOp::Archive(index));
+                    let same_kind: Vec<usize> = pack
+                        .archives()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, other)| other.kind == entry.kind)
+                        .map(|(position, _)| position)
+                        .collect();
+                    let position = same_kind.iter().position(|other| *other == index).unwrap_or(0);
+                    if position > 0 {
+                        move_up = Some((index, name.clone()));
+                    }
+                    if position + 1 < same_kind.len() {
+                        move_down = Some((index, name.clone()));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
 
     let mut list = col().key("version-list").padding(12.0).gap(8.0).w_full();
-    list = list.child(button(
-        "version-refresh",
-        "Reload",
-        p,
-        !(st.busy || st.dialog.is_some()),
-        |s: &mut InstanceWin| {
-            s.version.message.clear();
-            start_refresh(s);
-        },
-    ));
     if st.busy {
         list = list.child(text("Working…").font(type_::BODY).color(p.secondary_text));
     }
@@ -863,216 +999,224 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             } else {
                 Some("Equivalent component JSON unavailable".into())
             };
-            let mut controls = component_row(
+            // Selection-dependent actions moved to the right-hand strip;
+            // rows are click-to-select like upstream's component list.
+            if !filter_query.is_empty() {
+                let haystack = format!("{name} {subtitle} {version}").to_lowercase();
+                if !haystack.contains(&filter_query) {
+                    continue;
+                }
+            }
+            let selected = st.selected.as_ref() == Some(&VersionSelection::Component(uid.to_owned()));
+            list = list.child(component_row(
+                format!("component-row-{index}"),
+                uid,
                 name,
                 subtitle,
                 version,
                 custom,
                 (!custom && !lwjgl).then_some(reason.as_deref()).flatten(),
+                selected,
                 p,
-            );
-            let edit = if uid == MINECRAFT {
-                Some(Edit::Minecraft)
-            } else if lwjgl {
-                Some(Edit::Lwjgl)
-            } else {
-                kind.map(Edit::SetLoader)
-            };
-            if let Some(edit) = edit {
-                controls = controls.child(button(
-                    format!("component-change-{index}"),
-                    "Change",
-                    p,
-                    !blocked,
-                    move |s: &mut InstanceWin| edit_version(s, edit),
-                ));
-            }
-            if custom {
-                let edit_uid = uid.to_owned();
-                controls = controls.child(button(
-                    format!("component-edit-{index}"),
-                    "Edit",
-                    p,
-                    !blocked,
-                    move |s: &mut InstanceWin| component_editor::open(s, Some(edit_uid.clone())),
-                ));
-                let meta = pack.has_meta(uid);
-                let action_uid = uid.to_owned();
-                controls = controls.child(button(
-                    format!("component-remove-{index}"),
-                    if meta { "Revert" } else { "Remove" },
-                    p,
-                    !blocked,
-                    move |s: &mut InstanceWin| {
-                        component_action(
-                            s,
-                            action_uid.clone(),
-                            if meta { ComponentAction::Revert } else { ComponentAction::Remove },
-                        )
-                    },
-                ));
-            } else if !lwjgl {
-                let uid_owned = uid.to_owned();
-                let customize_reason = reason.clone();
-                controls = controls.child(button(
-                    format!("component-customize-{index}"),
-                    "Customize",
-                    p,
-                    !blocked && customize_reason.is_none(),
-                    move |s: &mut InstanceWin| {
-                        component_action(s, uid_owned.clone(), ComponentAction::Customize)
-                    },
-                ));
-                if kind.is_some() {
-                    controls = controls.child(button(
-                        format!("loader-remove-{index}"),
-                        "Remove",
-                        p,
-                        !blocked,
-                        |s: &mut InstanceWin| edit_version(s, Edit::RemoveLoader),
-                    ));
-                }
-            }
-            list = list.child(controls);
+            ));
         }
 
-        // Component file actions.
-        list = list.child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .mt(8.0)
-                // RUNE-PORT: legacy used GPUI's `prompt_for_paths`; Rune file
-                // dialogs go through `tx.open_files`/`tx.open_file` and need
-                // the `native-file-dialog` feature for a real picker — without
-                // it the answer callback reports an error into `message`.
-                .child(button_tx("component-import", "Import components", p, !blocked, |s, tx| {
-                    pick_import(
-                        s,
-                        ComponentFile::Json,
-                        rune::FileDialogOptions {
-                            title: "Import component JSON files".into(),
-                            ..Default::default()
-                        }
-                        .filter("Component JSON", &["json"]),
-                        true,
-                        tx,
-                    )
-                }))
-                .child(button("component-empty", "Add empty", p, !blocked, |s: &mut InstanceWin| {
-                    component_editor::open(s, None)
-                }))
-                .child(button_tx("component-client", "Replace Minecraft.jar", p, !blocked, |s, tx| {
-                    pick_import(
-                        s,
-                        ComponentFile::ClientJar,
-                        rune::FileDialogOptions {
-                            title: "Replace Minecraft.jar — select a trusted JAR".into(),
-                            ..Default::default()
-                        }
-                        .filter("JAR", &["jar"]),
-                        false,
-                        tx,
-                    )
-                }))
-                .child(button_tx("component-agents", "Add agents", p, !blocked, |s, tx| {
-                    pick_import(
-                        s,
-                        ComponentFile::Agent,
-                        rune::FileDialogOptions {
-                            title: "Add trusted Java agents".into(),
-                            ..Default::default()
-                        }
-                        .filter("JAR", &["jar"]),
-                        true,
-                        tx,
-                    )
-                })),
-        );
-
-        // Loader picker row.
-        list = list.child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .child(button("version-fabric", "Fabric", p, !blocked, |s: &mut InstanceWin| {
-                    edit_version(s, Edit::SetLoader(LoaderKind::Fabric))
-                }))
-                .child(button("version-quilt", "Quilt", p, !blocked, |s: &mut InstanceWin| {
-                    edit_version(s, Edit::SetLoader(LoaderKind::Quilt))
-                }))
-                .child(button("version-forge", "Forge", p, !blocked, |s: &mut InstanceWin| {
-                    edit_version(s, Edit::SetLoader(LoaderKind::Forge))
-                }))
-                .child(button("version-neoforge", "NeoForge", p, !blocked, |s: &mut InstanceWin| {
-                    edit_version(s, Edit::SetLoader(LoaderKind::NeoForge))
-                })),
-        );
-
-        // Launch archives: jar mods then extra classpath.
-        for (kind, title, button_label, detail) in [
-            (ArchiveKind::JarMod, "Jar mods", "Add jar mod", "Later jar mods override earlier ones."),
-            (ArchiveKind::Classpath, "Extra classpath", "Add classpath JAR", "JARs are appended in the order shown."),
+        // Launch archives: jar mods then extra classpath. Rows are
+        // click-to-select; the strip's Move Up/Down/Remove act on the
+        // selection (upstream style). Adding jar mods is the strip's
+        // "Add to Minecraft.jar"; upstream has no classpath concept, so the
+        // classpath section keeps its inline add button.
+        for (kind, title, detail) in [
+            (ArchiveKind::JarMod, "Jar mods", "Later jar mods override earlier ones."),
+            (ArchiveKind::Classpath, "Extra classpath", "JARs are appended in the order shown."),
         ] {
             list = list.child(text(title).font(type_::SECTION).color(p.text));
             list = list.child(
                 text(detail).font(type_::BODY).color(p.secondary_text),
             );
-            list = list.child(button(
-                match kind {
-                    ArchiveKind::JarMod => "version-add-mod",
-                    ArchiveKind::Classpath => "version-add-cp",
-                },
-                button_label,
-                p,
-                !blocked,
-                move |s: &mut InstanceWin| edit_version(s, Edit::Add(kind)),
-            ));
+            if kind == ArchiveKind::Classpath {
+                list = list.child(button(
+                    "version-add-cp",
+                    "Add classpath JAR",
+                    p,
+                    !blocked,
+                    move |s: &mut InstanceWin| edit_version(s, Edit::Add(kind)),
+                ));
+            }
             let entries: Vec<(usize, &prism_core::version_components::Archive)> = pack
                 .archives()
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| entry.kind == kind)
                 .collect();
-            for (position, &(index, entry)) in entries.iter().enumerate() {
-                let mut controls = archive_row(&entry.name, p);
-                let up_disabled = position == 0;
-                let down_disabled = position + 1 == entries.len();
-                controls = controls
-                    .child(button(
-                        format!("archive-up-{index}"),
-                        "Up",
-                        p,
-                        !blocked && !up_disabled,
-                        move |s: &mut InstanceWin| apply_version(s, Edit::Move(index, -1), String::new()),
-                    ))
-                    .child(button(
-                        format!("archive-down-{index}"),
-                        "Down",
-                        p,
-                        !blocked && !down_disabled,
-                        move |s: &mut InstanceWin| apply_version(s, Edit::Move(index, 1), String::new()),
-                    ))
-                    .child(button(
-                        format!("archive-remove-{index}"),
-                        "Remove",
-                        p,
-                        !blocked,
-                        move |s: &mut InstanceWin| edit_version(s, Edit::Remove(index)),
-                    ));
-                list = list.child(controls);
+            for &(index, entry) in entries.iter() {
+                if !filter_query.is_empty() && !entry.name.to_lowercase().contains(&filter_query) {
+                    continue;
+                }
+                let selected = st.selected.as_ref()
+                    == Some(&VersionSelection::Archive(index, entry.name.clone()));
+                list = list.child(archive_row(
+                    format!("archive-row-{index}"),
+                    index,
+                    &entry.name,
+                    selected,
+                    p,
+                ));
             }
         }
     }
 
-    let body = col()
-        .key("version-page")
-        .w_full()
+    // -- right-hand action strip (upstream PrismLauncher layout) ------------
+    let can_change = !blocked && change_edit.is_some();
+    let can_up = !blocked && move_up.is_some();
+    let can_down = !blocked && move_down.is_some();
+    let can_remove = !blocked && remove_op.is_some();
+    let can_customize = !blocked && customize_uid.is_some();
+    let can_edit = !blocked && edit_uid.is_some();
+    let can_revert = !blocked && revert_uid.is_some();
+    let can_reload = !(st.busy || st.dialog.is_some());
+
+    let mut strip_top: Vec<El> = Vec::new();
+    strip_top.push(ui::strip_button("version-change", "Change Version", p, can_change, move |s: &mut InstanceWin| {
+        if let Some(edit) = change_edit {
+            edit_version(s, edit);
+        }
+    }));
+    strip_top.push(ui::strip_button("version-move-up", "Move Up", p, can_up, move |s: &mut InstanceWin| {
+        if let Some((index, name)) = move_up.clone() {
+            apply_version(s, Edit::Move(index, -1), String::new());
+            // Keep the moved archive selected so repeated clicks keep moving it.
+            s.version.selected = Some(VersionSelection::Archive(index - 1, name));
+        }
+    }));
+    strip_top.push(ui::strip_button("version-move-down", "Move Down", p, can_down, move |s: &mut InstanceWin| {
+        if let Some((index, name)) = move_down.clone() {
+            apply_version(s, Edit::Move(index, 1), String::new());
+            s.version.selected = Some(VersionSelection::Archive(index + 1, name));
+        }
+    }));
+    strip_top.push(ui::strip_button("version-remove", "Remove", p, can_remove, move |s: &mut InstanceWin| {
+        match remove_op.clone() {
+            Some(RemoveOp::Loader) => edit_version(s, Edit::RemoveLoader),
+            Some(RemoveOp::Component(uid)) => component_action(s, uid, ComponentAction::Remove),
+            Some(RemoveOp::Archive(index)) => edit_version(s, Edit::Remove(index)),
+            None => {}
+        }
+    }));
+    strip_top.push(ui::strip_separator(p));
+    strip_top.push(ui::strip_button("version-customize", "Customize", p, can_customize, move |s: &mut InstanceWin| {
+        if let Some(uid) = customize_uid.clone() {
+            component_action(s, uid, ComponentAction::Customize);
+        }
+    }));
+    strip_top.push(ui::strip_button("version-edit", "Edit", p, can_edit, move |s: &mut InstanceWin| {
+        if let Some(uid) = edit_uid.clone() {
+            component_editor::open(s, Some(uid));
+        }
+    }));
+    strip_top.push(ui::strip_button("version-revert", "Revert", p, can_revert, move |s: &mut InstanceWin| {
+        if let Some(uid) = revert_uid.clone() {
+            component_action(s, uid, ComponentAction::Revert);
+        }
+    }));
+    strip_top.push(ui::strip_separator(p));
+    // Upstream folds the loaders under a single "Install Loader" action; the
+    // port keeps the four per-loader dialogs behind an expander row.
+    strip_top.push(ui::strip_button("install-loader", "Install Loader", p, !blocked, |s: &mut InstanceWin| {
+        s.version.loaders_expanded = !s.version.loaders_expanded;
+    }));
+    if st.loaders_expanded {
+        for (kind, key) in [
+            (LoaderKind::Fabric, "version-fabric"),
+            (LoaderKind::Quilt, "version-quilt"),
+            (LoaderKind::Forge, "version-forge"),
+            (LoaderKind::NeoForge, "version-neoforge"),
+        ] {
+            strip_top.push(ui::strip_button(key, kind.name(), p, !blocked, move |s: &mut InstanceWin| {
+                edit_version(s, Edit::SetLoader(kind))
+            }));
+        }
+    }
+    strip_top.push(ui::strip_button("version-add-mcjar", "Add to Minecraft.jar", p, !blocked, |s: &mut InstanceWin| {
+        edit_version(s, Edit::Add(ArchiveKind::JarMod))
+    }));
+    // RUNE-PORT: legacy used GPUI's `prompt_for_paths`; Rune file dialogs go
+    // through `tx.open_files`/`tx.open_file` and need the `native-file-dialog`
+    // feature for a real picker — without it the answer callback reports an
+    // error into `message`.
+    strip_top.push(ui::strip_button_tx("component-client", "Replace Minecraft.jar", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::ClientJar,
+            rune::FileDialogOptions {
+                title: "Replace Minecraft.jar — select a trusted JAR".into(),
+                ..Default::default()
+            }
+            .filter("JAR", &["jar"]),
+            false,
+            tx,
+        )
+    }));
+    strip_top.push(ui::strip_button_tx("component-agents", "Add Agents", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::Agent,
+            rune::FileDialogOptions {
+                title: "Add trusted Java agents".into(),
+                ..Default::default()
+            }
+            .filter("JAR", &["jar"]),
+            true,
+            tx,
+        )
+    }));
+    strip_top.push(ui::strip_button("component-empty", "Add Empty", p, !blocked, |s: &mut InstanceWin| {
+        component_editor::open(s, None)
+    }));
+    strip_top.push(ui::strip_button_tx("component-import", "Import Components", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::Json,
+            rune::FileDialogOptions {
+                title: "Import component JSON files".into(),
+                ..Default::default()
+            }
+            .filter("Component JSON", &["json"]),
+            true,
+            tx,
+        )
+    }));
+    strip_top.push(ui::strip_separator(p));
+    let minecraft_root = game_root.clone();
+    strip_top.push(ui::strip_button_tx("open-minecraft", "Open .minecraft", p, game_root.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        if let Some(root) = minecraft_root.clone() {
+            if let Err(error) = tx.open_path(&root) {
+                s.version.message = format!("Could not open {}: {error}", root.display());
+            }
+        }
+    }));
+    strip_top.push(ui::strip_button_tx("open-libraries", "Open libraries", p, true, move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        if let Err(error) = tx.open_path(&libraries_dir) {
+            s.version.message = format!("Could not open {}: {error}", libraries_dir.display());
+        }
+    }));
+
+    // RUNE-PORT: upstream's bottom-most "Download all" re-downloads every
+    // component artifact; prism-core has no equivalent operation, so the
+    // strip ends at Reload.
+    let strip_bottom: Vec<El> = vec![
+        ui::strip_button("version-refresh", "Reload", p, can_reload, |s: &mut InstanceWin| {
+            s.version.message.clear();
+            start_refresh(s);
+        }),
+    ];
+
+    let central = col()
+        .key("version-central")
+        .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(p.window)
         .child(
             row()
                 .key("version-header")
@@ -1084,7 +1228,36 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
                 .child(text("Installed components and launch archives").font(type_::TITLE).color(p.text)),
         )
-        .child(list.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0).w_full());
+        .child(list.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0).w_full())
+        .child(
+            row()
+                .key("version-filter-row")
+                .w_full()
+                .px(12.0)
+                .py(6.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+                .child(
+                    text_input(&st.filter, type_::BODY)
+                        .key("version-filter")
+                        .single_line()
+                        .w_full()
+                        .h(26.0)
+                        .px(6.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .placeholder("Filter components", p.muted_text)
+                        .on_edit(|s: &mut InstanceWin| &mut s.version.filter),
+                ),
+        );
+
+    let body = row()
+        .key("version-page")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(p.window)
+        .child(central)
+        .child(ui::action_strip("version-strip", p, strip_top, strip_bottom));
 
     let mut layer = Vec::new();
     if let Some(dialog) = st.dialog.as_ref() {

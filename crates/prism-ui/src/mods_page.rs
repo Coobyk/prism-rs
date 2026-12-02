@@ -23,6 +23,9 @@ pub struct State {
     pub browser: Option<Browser>,
     pub updates: Option<updates::State>,
     pub export: Option<modlist::State>,
+    /// Whether the strip's "Download Mods" expander shows the provider
+    /// choices (Modrinth / CurseForge).
+    pub download_expanded: bool,
 }
 
 pub fn poll(s: &mut InstanceWin) {
@@ -41,29 +44,40 @@ pub fn poll(s: &mut InstanceWin) {
     }
 }
 
-/// Toolbar buttons specific to the Mods page (legacy header actions plus the
-/// Modrinth browser entry that was a sidebar page in GPUI).
-fn mod_actions(s: &InstanceWin, p: &Palette) -> Vec<El> {
+/// Strip actions specific to the Mods page, split the way
+/// `resources::view` arranges them: top actions (download/update) before the
+/// Remove/Enable/Disable group, post actions (export) after it. Upstream
+/// folds the providers under a single "Download Mods" action; the port keeps
+/// both providers behind an expander row.
+fn strip_actions(s: &InstanceWin, p: &Palette) -> (Vec<El>, Vec<El>) {
     let updates_busy = s.mods.updates.as_ref().is_some_and(|u| u.busy);
-    vec![
-        ui::button("browse-modrinth", "Browse Modrinth", p, true, |s: &mut InstanceWin| {
+    let mut top = vec![
+        ui::strip_button("download-mods", "Download Mods", p, true, |s: &mut InstanceWin| {
+            s.mods.download_expanded = !s.mods.download_expanded;
+        }),
+    ];
+    if s.mods.download_expanded {
+        top.push(ui::strip_button("browse-modrinth", "Modrinth", p, true, |s: &mut InstanceWin| {
             s.mods.browser = Some(Browser::new(Provider::Modrinth(ResourceType::Mod)));
-        }),
-        ui::button("browse-curseforge", "Browse CurseForge", p, true, |s: &mut InstanceWin| {
+        }));
+        top.push(ui::strip_button("browse-curseforge", "CurseForge", p, true, |s: &mut InstanceWin| {
             s.mods.browser = Some(Browser::new(Provider::CurseForge));
-        }),
-        ui::button("check-mod-updates", "Check for Updates", p, !updates_busy, |s: &mut InstanceWin| {
-            s.mods.updates = Some(updates::State::default());
-            let shared = s.shared.clone();
-            let id = s.instance_id.clone();
-            if let Some(u) = s.mods.updates.as_mut() {
-                updates::start_check(u, &shared, &id);
-            }
-        }),
-        ui::button("export-mod-list", "Export Mod List", p, true, |s: &mut InstanceWin| {
+        }));
+    }
+    top.push(ui::strip_button("check-mod-updates", "Check for Updates", p, !updates_busy, |s: &mut InstanceWin| {
+        s.mods.updates = Some(updates::State::default());
+        let shared = s.shared.clone();
+        let id = s.instance_id.clone();
+        if let Some(u) = s.mods.updates.as_mut() {
+            updates::start_check(u, &shared, &id);
+        }
+    }));
+    let post = vec![
+        ui::strip_button("export-mod-list", "Export List", p, true, |s: &mut InstanceWin| {
             modlist::open(s);
         }),
-    ]
+    ];
+    (top, post)
 }
 
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
@@ -73,7 +87,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(u) = s.mods.updates.as_ref() {
         return updates::view(s, p, u);
     }
-    let body = resources::view(s, p, Host::Mods, ResourceType::Mod, mod_actions(s, p));
+    let (top, post) = strip_actions(s, p);
+    let body = resources::view(s, p, Host::Mods, ResourceType::Mod, top, post);
     if s.mods.export.is_some() {
         let mut layer = Vec::new();
         if let Some(card) = modlist::view(s, p) {
