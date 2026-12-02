@@ -392,18 +392,28 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         .gap(12.0)
         .fill(p.window)
         .child(
-            col()
-                .gap(2.0)
-                .child(text(if s.local { "FTB App Import" } else { "FTB Modpacks" }).font(TITLE).color(p.text))
+            row()
+                .key("ftb-header")
+                .w_full()
+                .center_y()
                 .child(
-                    text(if s.local {
-                        "Bring your worlds, settings and playtime into Prism."
-                    } else {
-                        "Discover your next adventure. Install a pack directly from Feed The Beast."
-                    })
-                    .font(SUBTITLE)
-                    .color(p.muted_text),
-                ),
+                    col()
+                        .gap(2.0)
+                        .grow(1.0)
+                        .child(text(if s.local { "FTB App Import" } else { "FTB Modpacks" }).font(TITLE).color(p.text))
+                        .child(
+                            text(if s.local {
+                                "Bring your worlds, settings and playtime into Prism."
+                            } else {
+                                "Discover your next adventure. Install a pack directly from Feed The Beast."
+                            })
+                            .font(SUBTITLE)
+                            .color(p.muted_text),
+                        ),
+                )
+                .child(ui::button("ftb-app-import", "FTB App Import", &p, !s.local, |s: &mut FtbWin| {
+                    open_app_import(&s.shared);
+                })),
         );
 
     if s.local {

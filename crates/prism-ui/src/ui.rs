@@ -5,13 +5,12 @@
 //! built on top of Rune's `tok` theme. Every window builds the palette once
 //! per view pass from the shared settings; theme switching re-runs the view.
 
-use rune::tok::{self, Theme};
+use rune::tok;
 use rune::{Color, El, col, row, text};
 
 /// Semantic colors used across the launcher UI.
 #[derive(Clone, Copy)]
 pub struct Palette {
-    pub tok: Theme,
     pub window: Color,
     pub panel: Color,
     pub base: Color,
@@ -48,7 +47,6 @@ fn rgb_opt(hex: u32) -> Option<Color> {
 pub fn palette(dark: bool, paths: &prism_core::Paths) -> Palette {
     let t = tok::theme(dark);
     let mut p = Palette {
-        tok: t,
         window: t.bg,
         panel: t.card,
         base: t.bg,

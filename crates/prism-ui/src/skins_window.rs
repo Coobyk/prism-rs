@@ -86,7 +86,7 @@ impl SkinsWin {
                 None
             }
         };
-        let mut no_cape = Pixels::new();
+        let no_cape = Pixels::new();
         no_cape.set(20, 32, previews::no_cape_icon().into_raw());
         let mut this = SkinsWin {
             shared,

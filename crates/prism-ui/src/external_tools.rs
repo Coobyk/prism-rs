@@ -219,7 +219,7 @@ pub fn view(s: &ExternalToolsWin, cx: &mut Cx<ExternalToolsWin>) -> El {
         );
     }
 
-    let dirty = s
+    let _dirty = s
         .fields
         .iter()
         .zip(&s.saved_paths)
