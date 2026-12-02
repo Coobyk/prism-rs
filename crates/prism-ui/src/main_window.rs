@@ -257,10 +257,9 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .child(ui::button("skins", locale.text("Skins"), p, true, |s: &mut MainWin| {
             crate::skins_window::open(&s.shared);
         }))
-        .child(
-            ui::button("external-tools", locale.text("External Tools"), p, false, |_: &mut MainWin| {})
-                .help(locale.text("External tools are being ported")),
-        )
+        .child(ui::button("external-tools", locale.text("External Tools"), p, true, |s: &mut MainWin| {
+            crate::external_tools::open(&s.shared);
+        }))
         .child(ui::button("settings", locale.text("Settings"), p, true, |s: &mut MainWin| {
             crate::settings_window::open(&s.shared);
         }))

@@ -5,6 +5,7 @@ mod atlauncher_cli;
 mod atlauncher_window;
 mod cli_launch;
 mod dialogs;
+mod external_tools;
 mod ftb_window;
 mod i18n;
 mod instance_lock;
