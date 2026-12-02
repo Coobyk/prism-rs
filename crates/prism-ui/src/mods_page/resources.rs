@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 pub trait ListHost: Copy + 'static {
     fn list<'a>(self, s: &'a InstanceWin) -> &'a ListState;
     fn list_mut<'a>(self, s: &'a mut InstanceWin) -> &'a mut ListState;
+    fn supports_metadata_edit(self) -> bool {
+        false
+    }
 }
 
 /// Which browsable instance-window page slot a shared helper should
@@ -45,6 +48,10 @@ impl ListHost for Host {
             Host::ResourcePacks => &mut s.resource_packs.list,
             Host::ShaderPacks => &mut s.shader_packs.list,
         }
+    }
+
+    fn supports_metadata_edit(self) -> bool {
+        matches!(self, Host::Mods)
     }
 }
 
@@ -317,7 +324,7 @@ pub fn view<H: ListHost>(
     if !strip_top.is_empty() {
         strip_top.push(ui::strip_separator(p));
     }
-    if matches!(host, Host::Mods) {
+    if host.supports_metadata_edit() {
         let edit_resource = selected.cloned();
         strip_top.push(ui::icon_strip_button("resource-edit", &crate::icons::PENCIL, "Edit", p, has_sel, move |s: &mut InstanceWin| {
             if let Some(resource) = &edit_resource {
