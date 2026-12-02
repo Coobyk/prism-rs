@@ -180,7 +180,7 @@ pub fn view(d: &Prompt, s: &MainWin, p: &Palette) -> El {
                     _ => unreachable!(),
                 }),
             ))
-            .child(copy_options(d, s.dark, p));
+            .child(copy_options(d, p));
     }
 
     if d.kind == PromptKind::Export {
@@ -193,8 +193,8 @@ pub fn view(d: &Prompt, s: &MainWin, p: &Palette) -> El {
     content.child(dialogs::buttons("OK", true, confirm_prompt, p))
 }
 
-fn copy_options(d: &Prompt, dark: bool, p: &Palette) -> El {
-    let kit = rune_kit::Kit::neutral(dark);
+fn copy_options(d: &Prompt, p: &Palette) -> El {
+    let kit = rune_kit::Kit::neutral(p.window.luminance() < 0.5);
     let mut list = col().key("prompt-copy-options").gap(2.0);
     for (index, label) in COPY_FLAGS.iter().enumerate() {
         let checked = d.copy_flags[index];
