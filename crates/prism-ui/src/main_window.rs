@@ -1,23 +1,48 @@
 //! Main window: the launcher shell.
 //!
 //! Layout mirrors PrismLauncher's `MainWindow.ui`:
-//! - top main toolbar (Add Instance | Import | Folders, Settings, Help | Accounts)
-//! - central instance view (grouped icon grid) with a right-side instance toolbar
+//! - top main toolbar (Add Instance | Import | pack imports, Folders, Skins,
+//!   Tools, Settings, Help | Check for Updates | Accounts)
+//! - central instance view (grouped icon grid + search) with a right-side
+//!   instance toolbar (Launch, Kill, Edit, Copy, Export, ...)
 //! - bottom news bar, status bar and a live console panel.
+
+mod about;
+mod help;
+mod icon_picker;
+mod prompts;
 
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
-use rune::tok::{self, type_};
-use rune::{AppSpec, col, el, row, text, text_input, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
+use rune::tok::type_;
+use rune::{col, el, row, text, text_input, AppSpec, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
 
 pub struct MainWin {
     pub shared: SharedHandle,
     pub console_open: bool,
     pub console_filter: TextEdit,
+    /// Instance grid search filter.
+    pub search: TextEdit,
     pub cache: Option<ImageCache>,
     pub dialog: Option<crate::dialogs::Dialog>,
+    /// One-field/multi-field prompts owned by this window (rename, group,
+    /// copy, export, cache clearing).
+    pub prompt: Option<prompts::Prompt>,
+    pub icon_picker: Option<icon_picker::IconPicker>,
+    /// Help dropdown menu state.
+    pub help_open: bool,
+    /// Launch-options (profiler) dropdown state and the last computed
+    /// per-tool validity, keyed by the selected instance id.
+    pub launch_options_open: bool,
+    pub launch_tools: Option<(String, bool, bool)>,
+    /// News bar rotation state.
+    pub news_index: usize,
+    pub news_dismissed: bool,
+    /// About dialog: `Some(tab)` while open.
+    pub about_tab: Option<usize>,
+    /// Theme catalog warnings shown under the toolbar (loaded once).
+    pub warnings: Vec<String>,
     pub last_revision: u64,
-    pub dark: bool,
 }
 
 impl MainWin {
@@ -26,10 +51,19 @@ impl MainWin {
             shared,
             console_open: false,
             console_filter: TextEdit::new(""),
+            search: TextEdit::new(""),
             cache: None,
             dialog: None,
+            prompt: None,
+            icon_picker: None,
+            help_open: false,
+            launch_options_open: false,
+            launch_tools: None,
+            news_index: 0,
+            news_dismissed: false,
+            about_tab: None,
+            warnings: Vec::new(),
             last_revision: 0,
-            dark: true,
         }
     }
 
@@ -61,13 +95,17 @@ impl MainWin {
 
     fn setup(s: &mut MainWin, waker: Waker) {
         s.cache = Some(ImageCache::new(waker.clone()));
-        state::lock(&s.shared).register_waker(waker);
+        {
+            let mut shared = state::lock(&s.shared);
+            shared.register_waker(waker);
+            s.warnings = prism_core::themes::ThemeCatalog::load(&shared.paths).warnings;
+        }
         Shared::start_manifest_fetch(&s.shared);
         Shared::start_news_fetch(&s.shared);
     }
 }
 
-pub fn spec(shared: SharedHandle) -> AppSpec<MainWin> {
+pub fn spec(_shared: SharedHandle) -> AppSpec<MainWin> {
     AppSpec {
         setup: Some(MainWin::setup),
         poll: Some(MainWin::poll),
@@ -82,20 +120,45 @@ pub fn app(shared: SharedHandle) -> rune::App<MainWin> {
     rune::App::new(spec).init(move || MainWin::new(shared))
 }
 
-fn palette_for(s: &MainWin, cx: &Cx<MainWin>) -> Palette {
+fn theme(s: &MainWin, cx: &Cx<MainWin>) -> (bool, Palette) {
     let paths = state::lock(&s.shared).paths.clone();
-    ui::palette(ui::system_dark(&paths, cx.system_dark()), &paths)
+    let dark = ui::system_dark(&paths, cx.system_dark());
+    (dark, ui::palette(dark, &paths))
+}
+
+/// Open a URL in the system browser. RUNE-PORT: GPUI's `cx.open_url` maps to
+/// `xdg-open`, matching the folder buttons already in this window.
+fn open_url(url: &str) {
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
-    let p = palette_for(s, cx);
+    let (dark, p) = theme(s, cx);
+    let kit = rune_kit::Kit::neutral(dark);
     let mut layer = Vec::new();
-    let body = col()
+
+    let launch_options = launch_options_menu(s, &p, &kit, &mut layer);
+    let toolbar_el = toolbar(s, &p, &kit, &mut layer);
+
+    let mut body = col()
         .key("main")
         .w_full()
         .h_full()
         .fill(p.window)
-        .child(toolbar(s, &p))
+        .child(toolbar_el);
+    for warning in &s.warnings {
+        body = body.child(
+            text(warning.clone())
+                .key(format!("warning-{warning}"))
+                .font(type_::LABEL)
+                .color(p.warning)
+                .w_full()
+                .px(12.0)
+                .py(4.0)
+                .fill(p.panel),
+        );
+    }
+    body = body
         .child(
             row()
                 .key("center")
@@ -103,21 +166,56 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .child(instance_grid(s, &p))
-                .child(instance_sidebar(s, &p)),
+                .child(instance_sidebar(s, &p, launch_options)),
         )
         .child(console_panel(s, &p))
         .child(news_bar(s, &p))
         .child(status_bar(s, &p));
 
+    // Toast: floating bottom-left, above the bottom bars.
+    let toast = {
+        let shared = state::lock(&s.shared);
+        shared.toast.clone()
+    };
+    if let Some((message, _)) = toast {
+        body = body.child(
+            col()
+                .key("toast")
+                .pin(Some(16.0), None, None, Some(64.0))
+                .h_fit()
+                .max_w(420.0)
+                .px(12.0)
+                .py(8.0)
+                .radius(8.0)
+                .fill(p.success_bg)
+                .border(1.0, p.strong_border)
+                .child(text(message).font(type_::LABEL).color(p.text)),
+        );
+    }
+
     if let Some(dialog) = &s.dialog {
         crate::dialogs::build(dialog, s, &p, &mut layer);
+    }
+    if let Some(prompt) = &s.prompt {
+        let content = prompts::content(prompt, s, &p, &kit);
+        let width = if prompt.kind == prompts::PromptKind::Export { 460.0 } else { 400.0 };
+        layer.push(ui::modal_backdrop::<MainWin>(content, &p, width, prompts::close));
+    }
+    if let Some(picker) = &s.icon_picker {
+        let content = icon_picker::content(picker, s, &p, &kit);
+        layer.push(ui::modal_backdrop::<MainWin>(content, &p, 580.0, icon_picker::close));
+    }
+    if let Some(tab) = s.about_tab {
+        let _ = tab;
+        let content = about::content(s, &p);
+        layer.push(ui::modal_backdrop::<MainWin>(content, &p, 560.0, about::close));
     }
     rune_kit::root(body, layer)
 }
 
 // -- toolbar ---------------------------------------------------------------
 
-fn toolbar(s: &MainWin, p: &Palette) -> El {
+fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -> El {
     let locale = state::lock(&s.shared).locale;
     let accounts_label = {
         let shared = state::lock(&s.shared);
@@ -126,6 +224,7 @@ fn toolbar(s: &MainWin, p: &Palette) -> El {
             None => locale.text("Accounts").to_owned(),
         }
     };
+    let help_trigger = help::menu(s, p, kit, layer);
     row()
         .key("main-toolbar")
         .w_full()
@@ -141,13 +240,39 @@ fn toolbar(s: &MainWin, p: &Palette) -> El {
         .child(ui::button("import-instance", locale.text("Import"), p, true, |s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::import_path());
         }))
+        .child(
+            ui::button("import-ftb", locale.text("Import FTB"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("FTB import is being ported")),
+        )
+        .child(
+            ui::button("import-technic", locale.text("Technic"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("Technic import is being ported")),
+        )
+        .child(
+            ui::button("import-atlauncher", locale.text("ATLauncher"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("ATLauncher import is being ported")),
+        )
+        .child(ui::v_separator(p).h(24.0))
         .child(ui::button("folders", locale.text("Folders"), p, true, |s: &mut MainWin| {
             let dir = state::lock(&s.shared).paths.instances_dir();
             let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
         }))
+        .child(
+            ui::button("skins", locale.text("Skins"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("Skins are being ported")),
+        )
+        .child(
+            ui::button("external-tools", locale.text("External Tools"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("External tools are being ported")),
+        )
         .child(ui::button("settings", locale.text("Settings"), p, true, |s: &mut MainWin| {
             crate::settings_window::open(&s.shared);
         }))
+        .child(help_trigger)
+        .child(
+            ui::button("check-updates", locale.text("Check for Updates"), p, false, |_: &mut MainWin| {})
+                .help(locale.text("Update checks are not available yet")),
+        )
         .child(ui::button("accounts", accounts_label, p, true, |s: &mut MainWin| {
             crate::accounts_window::open(&s.shared);
         }))
@@ -157,10 +282,16 @@ fn toolbar(s: &MainWin, p: &Palette) -> El {
 
 fn instance_grid(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
+    let filter = s.search.text.trim().to_lowercase();
     let instances: Vec<(String, String, Option<String>, bool)> = shared
         .instances
         .instances
         .iter()
+        .filter(|i| {
+            filter.is_empty()
+                || i.name.to_lowercase().contains(&filter)
+                || i.group.as_deref().is_some_and(|g| g.to_lowercase().contains(&filter))
+        })
         .map(|i| (i.id.clone(), i.name.clone(), i.group.clone(), i.is_horizon()))
         .collect();
     let selected = shared.selected.clone();
@@ -178,18 +309,57 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
     let locale = shared.locale;
     drop(shared);
 
+    let column = col()
+        .key("instance-list")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(
+            row()
+                .key("instance-search")
+                .w_full()
+                .h(36.0)
+                .px(12.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&s.search, type_::BODY)
+                        .key("instance-filter")
+                        .label(locale.text("Search instances"))
+                        .placeholder(locale.text("Search instances"), p.muted_text)
+                        .single_line()
+                        .w(260.0)
+                        .h(28.0)
+                        .px(8.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .on_edit(|s: &mut MainWin| &mut s.search),
+                )
+                .child(
+                    text(format!("{}", instances.len()))
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                ),
+        );
+
     if instances.is_empty() {
-        return col()
-            .key("instance-list")
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .center()
-            .child(
-                text(locale.text("Add an instance to get started"))
+        return column.child(
+            col()
+                .key("instance-empty")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .center()
+                .child(
+                    text(if filter.is_empty() {
+                        locale.text("Add an instance to get started").to_owned()
+                    } else {
+                        locale.text("No instances match the filter").to_owned()
+                    })
                     .font(type_::BODY)
                     .color(p.muted_text),
-            );
+                ),
+        );
     }
 
     // Group instances, preserving group order then ungrouped.
@@ -203,9 +373,10 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
     }
 
     let mut container = col()
-        .key("instance-list")
+        .key("instance-scroll")
         .grow(1.0)
-        .min_w(0.0)
+        .min_h(0.0)
+        .w_full()
         .gap(12.0)
         .padding(12.0)
         .scroll(ScrollSpec::default());
@@ -228,7 +399,7 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         }
         container = container.child(grid);
     }
-    container
+    column.child(container)
 }
 
 fn instance_tile(
@@ -243,18 +414,23 @@ fn instance_tile(
 ) -> El {
     let tile_bg = if selected { p.selection } else { p.panel };
     let id_press = id.clone();
-    let id_double = id.clone();
+    let id_open = id.clone();
 
-    // Icon: a 64pt image when the instance has one, otherwise a letter tile.
-    let icon_el = if let (Some(cache), Some(path)) = (&s.cache, &icon_path) {
-        if let Ok(bytes) = std::fs::read(path) {
-            let image = cache.load_scaled(bytes, 64.0, 2.0);
-            el().size(64.0, 64.0).radius(8.0).clip_soft(0.0).pixels(image.pixels())
-        } else {
-            letter_tile(&name, running, p)
+    // Icon: the instance's icon file when it has one (the image cache decodes
+    // png/jpg/webp/svg off-thread), otherwise a letter tile. There is no
+    // bundled grass-block asset in the port, so the letter tile keeps the
+    // legacy green fallback.
+    let icon_el = match (&s.cache, &icon_path) {
+        (Some(cache), Some(path)) => {
+            let image = cache.file(path, 64.0, 2.0);
+            el()
+                .size(64.0, 64.0)
+                .radius(8.0)
+                .clip_soft(0.0)
+                .fill(p.panel)
+                .pixels(image.pixels())
         }
-    } else {
-        letter_tile(&name, running, p)
+        _ => letter_tile(&name, running, p),
     };
 
     let mut tile = col()
@@ -265,6 +441,7 @@ fn instance_tile(
         .items_center()
         .radius(8.0)
         .fill(tile_bg)
+        .border(1.0, if running { p.success } else { rune::Color::TRANSPARENT })
         .hover_fill(p.hover)
         .on_press(move |s: &mut MainWin| {
             let mut shared = state::lock(&s.shared);
@@ -274,6 +451,13 @@ fn instance_tile(
                 Some(id_press.clone())
             };
             shared.touch();
+        })
+        .on_double_press(move |s: &mut MainWin| {
+            let mut shared = state::lock(&s.shared);
+            shared.selected = Some(id_open.clone());
+            shared.touch();
+            drop(shared);
+            crate::instance_window::open(&s.shared, &id_open);
         })
         .child(icon_el)
         .child(
@@ -287,7 +471,6 @@ fn instance_tile(
     if horizon {
         tile = tile.child(text("Horizon").font(type_::MONO_CAPTION).color(p.muted_text));
     }
-    let _ = id_double;
     tile
 }
 
@@ -309,7 +492,7 @@ fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
 
 // -- sidebar ----------------------------------------------------------------
 
-fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
+fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
     let selected = shared.selected.clone();
@@ -331,6 +514,13 @@ fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
     let kill_id = selected.clone();
     let edit_id = selected.clone();
     let folder_id = selected.clone();
+    let rename_id = selected.clone();
+    let icon_id = selected.clone();
+    let group_id = selected.clone();
+    let export_id = selected.clone();
+    let copy_id = selected.clone();
+    let delete_id = selected.clone();
+    let shortcut_id = selected.clone();
 
     let mut side = col()
         .key("instance-sidebar")
@@ -354,11 +544,63 @@ fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
                 .color(p.muted_text),
         )
         .child(ui::h_separator(p))
-        .child(ui::sidebar_button("launch", locale.text("Launch"), p, enabled && !is_running, move |s: &mut MainWin| {
-            if let Some(id) = &launch_id {
-                Shared::start_launch(&s.shared, id);
+        .child(ui::sidebar_button("rename", locale.text("Rename"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &rename_id {
+                let current = {
+                    let shared = state::lock(&s.shared);
+                    shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                };
+                s.prompt = Some(prompts::Prompt::rename(id.clone(), current));
+            }
+        }))
+        .child(ui::sidebar_button("change-icon", locale.text("Change Icon"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &icon_id {
+                let (inst, icons_dir) = {
+                    let shared = state::lock(&s.shared);
+                    (shared.instances.get(id).cloned(), shared.paths.icons_dir())
+                };
+                if let Some(inst) = inst {
+                    s.icon_picker = Some(icon_picker::IconPicker::new(&inst, &icons_dir));
+                }
             }
         }));
+
+    side = side.child(ui::h_separator(p)).child(
+        row()
+            .key("launch-row")
+            .w_full()
+            .gap(0.0)
+            .child(
+                row()
+                    .key("launch")
+                    .role("button")
+                    .label(locale.text("Launch"))
+                    .grow(1.0)
+                    .h(28.0)
+                    .px(8.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(if enabled && !is_running { p.panel } else { p.panel.alpha(0.5) })
+                    .border(1.0, if enabled && !is_running { p.border } else { p.border.alpha(0.5) })
+                    .hover_fill(p.hover)
+                    .press_fill(p.press)
+                    .on_press(move |s: &mut MainWin| {
+                        if enabled && !is_running {
+                            if let Some(id) = &launch_id {
+                                s.console_open = true;
+                                Shared::start_launch(&s.shared, id);
+                            }
+                        }
+                    })
+                    .child(
+                        text(locale.text("Launch"))
+                            .font(type_::LABEL)
+                            .color(if enabled && !is_running { p.text } else { p.muted_text }),
+                    ),
+            )
+            .child(launch_options),
+    );
+
     if !horizon {
         let qp_id = selected.clone();
         side = side.child(ui::sidebar_button("quick-play", locale.text("Quick Play…"), p, enabled && !is_running, move |s: &mut MainWin| {
@@ -379,11 +621,14 @@ fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
                 crate::instance_window::open(&s.shared, id);
             }
         }))
-        .child(ui::sidebar_button("rename", locale.text("Rename"), p, enabled, move |s: &mut MainWin| {
-            let _ = s;
-        }))
         .child(ui::sidebar_button("change-group", locale.text("Change Group"), p, enabled, move |s: &mut MainWin| {
-            let _ = s;
+            if let Some(id) = &group_id {
+                let current = {
+                    let shared = state::lock(&s.shared);
+                    shared.instances.get(id).and_then(|i| i.group.clone()).unwrap_or_default()
+                };
+                s.prompt = Some(prompts::Prompt::change_group(id.clone(), current));
+            }
         }))
         .child(ui::sidebar_button("view-folder", locale.text("View Folder"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &folder_id {
@@ -393,7 +638,183 @@ fn instance_sidebar(s: &MainWin, p: &Palette) -> El {
                 }
             }
         }));
+    if !horizon {
+        side = side
+            .child(ui::sidebar_button("export", locale.text("Export"), p, enabled, move |s: &mut MainWin| {
+                if let Some(id) = &export_id {
+                    let name = {
+                        let shared = state::lock(&s.shared);
+                        shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                    };
+                    s.prompt = Some(prompts::Prompt::export(id.clone(), name));
+                }
+            }))
+            .child(ui::sidebar_button("copy", locale.text("Copy"), p, enabled, move |s: &mut MainWin| {
+                if let Some(id) = &copy_id {
+                    let name = {
+                        let shared = state::lock(&s.shared);
+                        shared.instances.get(id).map(|i| i.name.clone()).unwrap_or_default()
+                    };
+                    s.prompt = Some(prompts::Prompt::copy(id.clone(), name));
+                }
+            }));
+    }
+    side = side.child(ui::sidebar_button(
+        "delete",
+        if horizon { locale.text("Remove from Prism") } else { locale.text("Delete") },
+        p,
+        enabled && !(horizon && is_running),
+        move |s: &mut MainWin| {
+            if let Some(id) = &delete_id {
+                delete_instance(s, id);
+            }
+        },
+    ));
+    #[cfg(target_os = "linux")]
+    {
+        side = side.child(ui::sidebar_button("shortcut", locale.text("Create Shortcut"), p, enabled, move |s: &mut MainWin| {
+            if let Some(id) = &shortcut_id {
+                let shared = state::lock(&s.shared);
+                if let Some(inst) = shared.instances.get(id) {
+                    let paths = shared.paths.clone();
+                    let locale = shared.locale;
+                    let message = match crate::shortcut::create(&paths, inst) {
+                        Ok(path) => locale.format("Created shortcut: {0}", &[&path.display().to_string()]),
+                        Err(error) => locale.format("Could not create shortcut: {0}", &[&error.to_string()]),
+                    };
+                    drop(shared);
+                    let mut shared = state::lock(&s.shared);
+                    shared.toast = Some((message, std::time::Instant::now()));
+                    shared.touch();
+                }
+            }
+        }));
+    }
     side
+}
+
+/// Delete the selected instance (moves it to the trash folder, like legacy).
+fn delete_instance(s: &mut MainWin, id: &str) {
+    let (paths, locale) = {
+        let shared = state::lock(&s.shared);
+        (shared.paths.clone(), shared.locale)
+    };
+    let result = (|| {
+        let shared = state::lock(&s.shared);
+        let Some(inst) = shared.instances.get(id) else {
+            return Err("Instance no longer exists".to_string());
+        };
+        let _lock = crate::instance_lock::acquire(&paths, inst)
+            .map_err(|e| format!("Could not remove instance: {e}"))?;
+        Ok(())
+    })();
+    match result.and_then(|_| {
+        prism_core::InstanceList::remove(&paths, id).map_err(|e| e.to_string())
+    }) {
+        Ok(_) => {
+            let mut shared = state::lock(&s.shared);
+            if shared.selected.as_deref() == Some(id) {
+                shared.selected = None;
+            }
+            shared.reload_instances();
+            shared.toast = Some((locale.text("Instance deleted").to_owned(), std::time::Instant::now()));
+            shared.touch();
+        }
+        Err(e) => {
+            let mut shared = state::lock(&s.shared);
+            shared.toast = Some((e, std::time::Instant::now()));
+            shared.touch();
+        }
+    }
+}
+
+// -- launch options ----------------------------------------------------------
+
+/// The "▾" button next to Launch, opening a menu with the profiling tools.
+/// Returns the menu trigger element; the menu surface goes into `layer`.
+fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -> El {
+    let locale = state::lock(&s.shared).locale;
+    let horizon = state::lock(&s.shared)
+        .selected_instance()
+        .is_some_and(|i| i.is_horizon());
+    let can_open = state::lock(&s.shared).selected.is_some();
+
+    let trigger = row()
+        .key("launch-options")
+        .role("button")
+        .label(locale.text("Launch options"))
+        .w(28.0)
+        .h(28.0)
+        .center()
+        .radius(6.0)
+        .fill(if can_open { p.panel } else { p.panel.alpha(0.5) })
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_press(move |s: &mut MainWin| {
+            s.launch_options_open = !s.launch_options_open;
+            if s.launch_options_open {
+                refresh_launch_tools(s);
+            }
+        })
+        .child(text("▾").font(type_::LABEL).color(if can_open { p.text } else { p.muted_text }));
+
+    let mut menu = rune_kit::Menu::new("launch-options-menu")
+        .trigger(trigger)
+        .open(s.launch_options_open)
+        .placement(rune_kit::Placement::BottomEnd)
+        .on_close(|s: &mut MainWin| s.launch_options_open = false);
+
+    for (idx, tool) in [prism_core::tools::Tool::JProfiler, prism_core::tools::Tool::JVisualVM]
+        .iter()
+        .enumerate()
+    {
+        let tool = *tool;
+        let valid = !horizon
+            && s
+                .launch_tools
+                .as_ref()
+                .is_some_and(|(_, a, b)| if idx == 0 { *a } else { *b });
+        let label = if valid {
+            locale.format("Launch with {0}", &[tool.name()])
+        } else {
+            locale.format("{0} — not set up; Settings → External Tools", &[tool.name()])
+        };
+        let enabled = can_open && valid;
+        menu = menu.item(
+            rune_kit::MenuItem::new(label)
+                .disabled(!enabled)
+                .on_select(move |s: &mut MainWin| {
+                    s.launch_options_open = false;
+                    if let Some(id) = state::lock(&s.shared).selected.clone() {
+                        Shared::start_launch_profiled(&s.shared, &id, None, Some(tool));
+                    }
+                }),
+        );
+    }
+    menu.build(kit, layer)
+}
+
+/// Recompute profiler-tool availability for the selected instance (filesystem
+/// checks only) and cache it for the open menu.
+fn refresh_launch_tools(s: &mut MainWin) {
+    let (id, horizon) = {
+        let shared = state::lock(&s.shared);
+        (
+            shared.selected.clone(),
+            shared.selected_instance().is_some_and(|i| i.is_horizon()),
+        )
+    };
+    let Some(id) = id else { return };
+    if s.launch_tools.as_ref().is_some_and(|(cached, ..)| *cached == id) {
+        return;
+    }
+    let settings = {
+        let shared = state::lock(&s.shared);
+        prism_core::settings::Settings::load(&shared.paths.global_config())
+    };
+    let ok = |tool: prism_core::tools::Tool| !horizon && tool.check(&tool.path(&settings)).is_ok();
+    s.launch_tools = Some((id, ok(prism_core::tools::Tool::JProfiler), ok(prism_core::tools::Tool::JVisualVM)));
 }
 
 // -- console ----------------------------------------------------------------
@@ -402,20 +823,28 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
     let selected = shared.selected.clone();
-    let log_lines: Vec<String> = selected
+    let (log_lines, run_state) = selected
         .as_deref()
         .and_then(|id| shared.running.get(id))
-        .map(|r| state::log_lock(&r.log).clone())
-        .unwrap_or_default();
+        .map(|r| {
+            (
+                state::log_lock(&r.log).clone(),
+                r.state.lock().map(|s| s.clone()).unwrap_or(state::InstanceRunState::Idle),
+            )
+        })
+        .unwrap_or_else(|| (Vec::new(), state::InstanceRunState::Idle));
     drop(shared);
 
     if !s.console_open {
         return el().key("console-closed").h(0.0).w(0.0);
     }
     let filter = s.console_filter.text.clone();
+    let needle = filter.to_lowercase();
     let mut list = col().key("console-log").gap(1.0);
-    for line in log_lines.iter().rev().take(500).rev() {
-        if !filter.is_empty() && !line.to_lowercase().contains(&filter.to_lowercase()) {
+    let mut lines: Vec<String> = log_lines;
+    lines.push(format!("--- {run_state:?} ---"));
+    for line in lines.iter().rev().take(500).rev() {
+        if !needle.is_empty() && !line.to_lowercase().contains(&needle) {
             continue;
         }
         list = list.child(
@@ -427,7 +856,7 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
     col()
         .key("console")
         .w_full()
-        .h(180.0)
+        .h(200.0)
         .fill(p.base)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
         .child(
@@ -438,12 +867,26 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
                 .px(8.0)
                 .gap(8.0)
                 .center_y()
-                .child(text(locale.text("Minecraft Log")).font(type_::LABEL).color(p.text))
+                .fill(p.panel)
+                .child(text(locale.text("Console")).font(type_::LABEL).color(p.text).grow(1.0))
                 .child(
                     text_input(&s.console_filter, type_::LABEL)
                         .key("console-filter")
                         .placeholder(locale.text("Filter"), p.muted_text)
                         .on_edit(|s: &mut MainWin| &mut s.console_filter),
+                )
+                .child(
+                    row()
+                        .key("console-close")
+                        .role("button")
+                        .label("Close")
+                        .w(24.0)
+                        .h(24.0)
+                        .center()
+                        .radius(4.0)
+                        .hover_fill(p.hover)
+                        .on_press(|s: &mut MainWin| s.console_open = false)
+                        .child(text("✕").font(type_::LABEL).color(p.text)),
                 ),
         )
         .child(
@@ -460,28 +903,158 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
 fn news_bar(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
-    let headline = shared
-        .news
-        .first()
-        .map(|n| n.title.clone())
-        .unwrap_or_else(|| locale.text("News").to_owned());
+    let count = shared.news.len();
+    let index = if count == 0 { 0 } else { s.news_index % count };
+    let entry = shared.news.get(index).cloned();
+    let dismissed = s.news_dismissed;
     drop(shared);
-    row()
+
+    if dismissed {
+        return row()
+            .key("news-bar")
+            .w_full()
+            .h(24.0)
+            .px(8.0)
+            .center_y()
+            .gap(8.0)
+            .fill(p.panel)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+            .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
+            .child(
+                row()
+                    .key("news-show")
+                    .role("button")
+                    .label(locale.text("Show news"))
+                    .px(8.0)
+                    .h(20.0)
+                    .center_y()
+                    .radius(4.0)
+                    .hover_fill(p.hover)
+                    .on_press(|s: &mut MainWin| s.news_dismissed = false)
+                    .child(text(locale.text("Show")).font(type_::MONO_CAPTION).color(p.text)),
+            );
+    }
+
+    let Some(entry) = entry else {
+        return row()
+            .key("news-bar")
+            .w_full()
+            .h(24.0)
+            .px(8.0)
+            .center_y()
+            .gap(8.0)
+            .fill(p.panel)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+            .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
+            .child(text(locale.text("No news")).font(type_::MONO_CAPTION).color(p.secondary_text));
+    };
+
+    let link = entry.link.clone();
+    let title = entry.title.clone();
+    let mut bar = row()
         .key("news-bar")
         .w_full()
         .h(24.0)
         .px(8.0)
         .center_y()
+        .gap(6.0)
         .fill(p.panel)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-        .child(text(headline).font(type_::MONO_CAPTION).color(p.secondary_text).truncate())
+        .child(text(locale.text("News")).font(type_::MONO_CAPTION).color(p.muted_text))
+        .child(
+            row()
+                .key("news-prev")
+                .role("button")
+                .label(locale.text("Previous news"))
+                .w(20.0)
+                .h(20.0)
+                .center()
+                .radius(4.0)
+                .hover_fill(p.hover)
+                .on_press(move |s: &mut MainWin| {
+                    if count > 0 {
+                        s.news_index = (s.news_index + count - 1) % count;
+                    }
+                })
+                .child(text("‹").font(type_::BODY).color(p.text)),
+        )
+        .child(
+            row()
+                .key("news-title")
+                .role("link")
+                .label(title.clone())
+                .grow(1.0)
+                .min_w(0.0)
+                .h(20.0)
+                .center_y()
+                .hover_fill(p.hover)
+                .on_press(move |_: &mut MainWin| open_url(&link))
+                .child(
+                    text(title)
+                        .font(type_::MONO_CAPTION)
+                        .color(p.secondary_text)
+                        .truncate(),
+                ),
+        )
+        .child(
+            text(format!("{} / {}", index + 1, count.max(1)))
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        )
+        .child(
+            row()
+                .key("news-next")
+                .role("button")
+                .label(locale.text("Next news"))
+                .w(20.0)
+                .h(20.0)
+                .center()
+                .radius(4.0)
+                .hover_fill(p.hover)
+                .on_press(move |s: &mut MainWin| {
+                    if count > 0 {
+                        s.news_index = (s.news_index + 1) % count;
+                    }
+                })
+                .child(text("›").font(type_::BODY).color(p.text)),
+        );
+    bar = bar.child(
+        row()
+            .key("news-dismiss")
+            .role("button")
+            .label(locale.text("Hide news"))
+            .w(20.0)
+            .h(20.0)
+            .center()
+            .radius(4.0)
+            .hover_fill(p.hover)
+            .on_press(|s: &mut MainWin| s.news_dismissed = true)
+            .child(text("✕").font(type_::MONO_CAPTION).color(p.muted_text)),
+    );
+    bar
 }
 
 fn status_bar(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let description = shared.status_description();
-    let toast = shared.toast.as_ref().map(|(t, _)| t.clone());
+    let total_played: u64 = shared.instances.instances.iter().map(|i| i.total_time_played).sum();
+    let account_label = match shared.accounts.active_account() {
+        Some(acc) => format!("👤 {}", acc.player_name),
+        None => shared.locale.text("Accounts").to_owned(),
+    };
+    let running_count = shared
+        .running
+        .values()
+        .filter(|r| {
+            matches!(
+                r.state.lock().map(|s| s.clone()).unwrap_or(state::InstanceRunState::Idle),
+                state::InstanceRunState::Preparing | state::InstanceRunState::Running
+            )
+        })
+        .count();
+    let locale = shared.locale;
     drop(shared);
+
     let mut bar = row()
         .key("status-bar")
         .w_full()
@@ -491,9 +1064,25 @@ fn status_bar(s: &MainWin, p: &Palette) -> El {
         .gap(8.0)
         .fill(p.panel)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-        .child(text(description).font(type_::MONO_CAPTION).color(p.secondary_text).grow(1.0).truncate());
-    if let Some(toast) = toast {
-        bar = bar.child(text(toast).font(type_::MONO_CAPTION).color(p.warning).truncate());
+        .child(
+            text(description)
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    if running_count > 0 {
+        bar = bar.child(
+            text(locale.format("{0} running", &[&running_count.to_string()]))
+                .font(type_::MONO_CAPTION)
+                .color(p.success),
+        );
     }
-    bar
+    bar.child(
+        text(locale.format("Total play time: {0}", &[&state::format_play_time(locale, total_played)]))
+            .font(type_::MONO_CAPTION)
+            .color(p.muted_text),
+    )
+    .child(text(account_label).font(type_::MONO_CAPTION).color(p.muted_text))
 }
