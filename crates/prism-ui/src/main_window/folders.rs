@@ -27,7 +27,7 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         let shared = state::lock(&s.shared);
         (shared.locale, shared.paths.clone())
     };
-    let trigger = ui::button("folders", locale.text("Folders"), p, true, |s: &mut MainWin| {
+    let trigger = ui::icon_button("folders", &crate::icons::FOLDER, locale.text("Folders"), p, true, |s: &mut MainWin| {
         s.folders_open = !s.folders_open;
     });
     let root = paths.root.clone();

@@ -20,9 +20,7 @@ pub(super) fn check_row<S: 'static>(
         .center();
     if checked {
         mark = mark.fill(p.accent).child(
-            text("✓")
-                .font(type_::LABEL)
-                .color(Color::WHITE),
+            rune::icon(&crate::icons::CHECK, 11.0).color(Color::WHITE),
         );
     }
     row()

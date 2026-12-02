@@ -1077,25 +1077,25 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let can_reload = !(st.busy || st.dialog.is_some());
 
     let mut strip_top: Vec<El> = Vec::new();
-    strip_top.push(ui::strip_button("version-change", "Change Version", p, can_change, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-change", &crate::icons::REPLACE, "Change Version", p, can_change, move |s: &mut InstanceWin| {
         if let Some(edit) = change_edit {
             edit_version(s, edit);
         }
     }));
-    strip_top.push(ui::strip_button("version-move-up", "Move Up", p, can_up, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-move-up", &crate::icons::ARROW_UP, "Move Up", p, can_up, move |s: &mut InstanceWin| {
         if let Some((index, name)) = move_up.clone() {
             apply_version(s, Edit::Move(index, -1), String::new());
             // Keep the moved archive selected so repeated clicks keep moving it.
             s.version.selected = Some(VersionSelection::Archive(index - 1, name));
         }
     }));
-    strip_top.push(ui::strip_button("version-move-down", "Move Down", p, can_down, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-move-down", &crate::icons::ARROW_DOWN, "Move Down", p, can_down, move |s: &mut InstanceWin| {
         if let Some((index, name)) = move_down.clone() {
             apply_version(s, Edit::Move(index, 1), String::new());
             s.version.selected = Some(VersionSelection::Archive(index + 1, name));
         }
     }));
-    strip_top.push(ui::strip_button("version-remove", "Remove", p, can_remove, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-remove", &crate::icons::TRASH, "Remove", p, can_remove, move |s: &mut InstanceWin| {
         match remove_op.clone() {
             Some(RemoveOp::Loader) => edit_version(s, Edit::RemoveLoader),
             Some(RemoveOp::Component(uid)) => component_action(s, uid, ComponentAction::Remove),
@@ -1104,17 +1104,17 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         }
     }));
     strip_top.push(ui::strip_separator(p));
-    strip_top.push(ui::strip_button("version-customize", "Customize", p, can_customize, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-customize", &crate::icons::SETTINGS, "Customize", p, can_customize, move |s: &mut InstanceWin| {
         if let Some(uid) = customize_uid.clone() {
             component_action(s, uid, ComponentAction::Customize);
         }
     }));
-    strip_top.push(ui::strip_button("version-edit", "Edit", p, can_edit, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-edit", &crate::icons::PENCIL, "Edit", p, can_edit, move |s: &mut InstanceWin| {
         if let Some(uid) = edit_uid.clone() {
             component_editor::open(s, Some(uid));
         }
     }));
-    strip_top.push(ui::strip_button("version-revert", "Revert", p, can_revert, move |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-revert", &crate::icons::UNDO, "Revert", p, can_revert, move |s: &mut InstanceWin| {
         if let Some(uid) = revert_uid.clone() {
             component_action(s, uid, ComponentAction::Revert);
         }
@@ -1122,7 +1122,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     strip_top.push(ui::strip_separator(p));
     // Upstream folds the loaders under a single "Install Loader" action; the
     // port keeps the four per-loader dialogs behind an expander row.
-    strip_top.push(ui::strip_button("install-loader", "Install Loader", p, !blocked, |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("install-loader", &crate::icons::DOWNLOAD, "Install Loader", p, !blocked, |s: &mut InstanceWin| {
         s.version.loaders_expanded = !s.version.loaders_expanded;
     }));
     if st.loaders_expanded {
@@ -1137,14 +1137,14 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             }));
         }
     }
-    strip_top.push(ui::strip_button("version-add-mcjar", "Add to Minecraft.jar", p, !blocked, |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("version-add-mcjar", &crate::icons::PLUS, "Add to Minecraft.jar", p, !blocked, |s: &mut InstanceWin| {
         edit_version(s, Edit::Add(ArchiveKind::JarMod))
     }));
     // RUNE-PORT: legacy used GPUI's `prompt_for_paths`; Rune file dialogs go
     // through `tx.open_files`/`tx.open_file` and need the `native-file-dialog`
     // feature for a real picker — without it the answer callback reports an
     // error into `message`.
-    strip_top.push(ui::strip_button_tx("component-client", "Replace Minecraft.jar", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+    strip_top.push(ui::icon_strip_button_tx("component-client", &crate::icons::REPLACE, "Replace Minecraft.jar", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
         pick_import(
             s,
             ComponentFile::ClientJar,
@@ -1157,7 +1157,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             tx,
         )
     }));
-    strip_top.push(ui::strip_button_tx("component-agents", "Add Agents", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+    strip_top.push(ui::icon_strip_button_tx("component-agents", &crate::icons::PLUS, "Add Agents", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
         pick_import(
             s,
             ComponentFile::Agent,
@@ -1170,10 +1170,10 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             tx,
         )
     }));
-    strip_top.push(ui::strip_button("component-empty", "Add Empty", p, !blocked, |s: &mut InstanceWin| {
+    strip_top.push(ui::icon_strip_button("component-empty", &crate::icons::PLUS, "Add Empty", p, !blocked, |s: &mut InstanceWin| {
         component_editor::open(s, None)
     }));
-    strip_top.push(ui::strip_button_tx("component-import", "Import Components", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+    strip_top.push(ui::icon_strip_button_tx("component-import", &crate::icons::DOWNLOAD, "Import Components", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
         pick_import(
             s,
             ComponentFile::Json,
@@ -1188,14 +1188,14 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     }));
     strip_top.push(ui::strip_separator(p));
     let minecraft_root = game_root.clone();
-    strip_top.push(ui::strip_button_tx("open-minecraft", "Open .minecraft", p, game_root.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+    strip_top.push(ui::icon_strip_button_tx("open-minecraft", &crate::icons::FOLDER_OPEN, "Open .minecraft", p, game_root.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
         if let Some(root) = minecraft_root.clone() {
             if let Err(error) = tx.open_path(&root) {
                 s.version.message = format!("Could not open {}: {error}", root.display());
             }
         }
     }));
-    strip_top.push(ui::strip_button_tx("open-libraries", "Open libraries", p, true, move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+    strip_top.push(ui::icon_strip_button_tx("open-libraries", &crate::icons::FOLDER_OPEN, "Open libraries", p, true, move |s: &mut InstanceWin, tx: &mut rune::Tx| {
         if let Err(error) = tx.open_path(&libraries_dir) {
             s.version.message = format!("Could not open {}: {error}", libraries_dir.display());
         }
@@ -1205,7 +1205,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     // component artifact; prism-core has no equivalent operation, so the
     // strip ends at Reload.
     let strip_bottom: Vec<El> = vec![
-        ui::strip_button("version-refresh", "Reload", p, can_reload, |s: &mut InstanceWin| {
+        ui::icon_strip_button("version-refresh", &crate::icons::REFRESH, "Reload", p, can_reload, |s: &mut InstanceWin| {
             s.version.message.clear();
             start_refresh(s);
         }),

@@ -8,6 +8,7 @@ mod dialogs;
 mod external_tools;
 mod ftb_window;
 mod i18n;
+mod icons;
 mod instance_lock;
 mod instance_window;
 mod logs_page;

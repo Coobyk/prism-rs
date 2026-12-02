@@ -52,7 +52,7 @@ pub fn poll(s: &mut InstanceWin) {
 fn strip_actions(s: &InstanceWin, p: &Palette) -> (Vec<El>, Vec<El>) {
     let updates_busy = s.mods.updates.as_ref().is_some_and(|u| u.busy);
     let mut top = vec![
-        ui::strip_button("download-mods", "Download Mods", p, true, |s: &mut InstanceWin| {
+        ui::icon_strip_button("download-mods", &crate::icons::DOWNLOAD, "Download Mods", p, true, |s: &mut InstanceWin| {
             s.mods.download_expanded = !s.mods.download_expanded;
         }),
     ];
@@ -64,7 +64,7 @@ fn strip_actions(s: &InstanceWin, p: &Palette) -> (Vec<El>, Vec<El>) {
             s.mods.browser = Some(Browser::new(Provider::CurseForge));
         }));
     }
-    top.push(ui::strip_button("check-mod-updates", "Check for Updates", p, !updates_busy, |s: &mut InstanceWin| {
+    top.push(ui::icon_strip_button("check-mod-updates", &crate::icons::REFRESH, "Check for Updates", p, !updates_busy, |s: &mut InstanceWin| {
         s.mods.updates = Some(updates::State::default());
         let shared = s.shared.clone();
         let id = s.instance_id.clone();
@@ -73,7 +73,7 @@ fn strip_actions(s: &InstanceWin, p: &Palette) -> (Vec<El>, Vec<El>) {
         }
     }));
     let post = vec![
-        ui::strip_button("export-mod-list", "Export List", p, true, |s: &mut InstanceWin| {
+        ui::icon_strip_button("export-mod-list", &crate::icons::SHARE, "Export List", p, true, |s: &mut InstanceWin| {
             modlist::open(s);
         }),
     ];

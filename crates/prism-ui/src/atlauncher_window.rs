@@ -796,12 +796,12 @@ fn checkbox_square(checked: bool, p: &Palette) -> El {
     if checked {
         b = b.fill(p.accent);
     }
-    b.center()
-        .child(
-            text(if checked { "✓" } else { "" })
-                .font(type_::LABEL)
-                .color(Color::WHITE),
-        )
+    let box_el = b.center();
+    if checked {
+        box_el.child(rune::icon(&crate::icons::CHECK, 11.0).color(Color::WHITE))
+    } else {
+        box_el
+    }
 }
 
 fn mod_details(e: &atl::Mod, p: &Palette) -> El {

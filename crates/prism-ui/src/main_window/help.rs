@@ -21,7 +21,7 @@ fn link_item(label: &'static str, url: &'static str) -> MenuItem {
 /// The Help dropdown trigger plus its menu surface (pushed into `layer`).
 pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
     let locale = state::lock(&s.shared).locale;
-    let trigger = ui::button("help", locale.text("Help"), p, true, |s: &mut MainWin| {
+    let trigger = ui::icon_button("help", &crate::icons::HELP, locale.text("Help"), p, true, |s: &mut MainWin| {
         s.help_open = !s.help_open;
     });
     Menu::new("help-menu")

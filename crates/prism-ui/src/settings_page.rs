@@ -465,9 +465,7 @@ fn override_toggle(group: usize, enabled: bool, p: &Palette) -> El {
         .center();
     if enabled {
         box_el = box_el.child(
-            text("✓")
-                .font(type_::MONO_CAPTION)
-                .color(p.window),
+            rune::icon(&crate::icons::CHECK, 11.0).color(p.window),
         );
     }
     row()

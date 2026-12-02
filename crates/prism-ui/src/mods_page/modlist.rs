@@ -135,7 +135,7 @@ fn chip_button<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let label = label.into();
-    row()
+    let base = row()
         .key(key)
         .role("button")
         .label(label.clone())
@@ -148,11 +148,17 @@ fn chip_button<S: 'static>(
         .hover_fill(p.hover)
         .press_fill(p.press)
         .on_press(on_press)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if selected { p.text } else { p.secondary_text }),
-        )
+        .gap(5.0);
+    let base = if selected {
+        base.child(rune::icon(&crate::icons::CHECK, 12.0).color(p.text))
+    } else {
+        base
+    };
+    base.child(
+        text(label)
+            .font(type_::LABEL)
+            .color(if selected { p.text } else { p.secondary_text }),
+    )
 }
 
 fn action_button<S: 'static>(
@@ -238,11 +244,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
             let selected = *field_fn(&mut values);
             chips = chips.child(chip_button(
                 format!("mod-list-field-{label}"),
-                if selected {
-                    format!("✓ {label}")
-                } else {
-                    label.to_owned()
-                },
+                label.to_owned(),
                 p,
                 selected,
                 move |s: &mut InstanceWin| {

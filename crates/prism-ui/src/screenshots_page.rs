@@ -435,11 +435,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let shots_dir = page.root.as_ref().map(|root| root.join("screenshots"));
     let view_dir = shots_dir.clone();
     let strip_bottom: Vec<El> = vec![
-        ui::strip_button("refresh-screenshots", "Refresh", p, !actions_disabled, |s: &mut InstanceWin| {
+        ui::icon_strip_button("refresh-screenshots", &crate::icons::REFRESH, "Refresh", p, !actions_disabled, |s: &mut InstanceWin| {
             s.screenshots.status.clear();
             start_load(s, None);
         }),
-        ui::strip_button_tx("view-screenshots-folder", "View Folder", p, shots_dir.is_some(), move |s: &mut InstanceWin, tx: &mut Tx| {
+        ui::icon_strip_button_tx("view-screenshots-folder", &crate::icons::FOLDER_OPEN, "View Folder", p, shots_dir.is_some(), move |s: &mut InstanceWin, tx: &mut Tx| {
             if let Some(dir) = view_dir.clone() {
                 if let Err(error) = tx.open_path(&dir) {
                     s.screenshots.status = format!("Could not open {}: {error}", dir.display());

@@ -240,12 +240,12 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .center_y()
         .fill(p.panel)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-        .child(ui::button("add-instance", locale.text("Add Instance"), p, true, |s: &mut MainWin| {
+        .child(ui::icon_button("add-instance", &crate::icons::PLUS, locale.text("Add Instance"), p, true, |s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::create_instance());
         }))
         .child(ui::v_separator(p).h(24.0))
         .child(folders_trigger)
-        .child(ui::button("settings", locale.text("Settings"), p, true, |s: &mut MainWin| {
+        .child(ui::icon_button("settings", &crate::icons::SETTINGS, locale.text("Settings"), p, true, |s: &mut MainWin| {
             crate::settings_window::open(&s.shared);
         }))
         .child(help_trigger)
@@ -267,7 +267,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
                 .on_press(|s: &mut MainWin| s.cat_on = !s.cat_on)
-                .child(text("🐱").font(type_::BODY).color(p.text)),
+                .child(rune::icon(&crate::icons::CAT, 16.0).color(p.text)),
         )
         .child(el().grow(1.0).h(1.0))
         .child(accounts_trigger)
@@ -370,7 +370,7 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
                     }
                 })
                 .child(
-                    text(if collapsed { "▸" } else { "▾" })
+                    rune::icon(if collapsed { &crate::icons::CHEVRON_RIGHT } else { &crate::icons::CHEVRON_DOWN }, 14.0)
                         .font(type_::LABEL)
                         .color(p.secondary_text),
                 )
@@ -465,19 +465,19 @@ fn instance_tile(
 }
 
 fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
-    let letter = if running {
-        "▶".to_string()
-    } else {
-        name.chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "?".to_string())
-    };
-    el().size(48.0, 48.0)
+    let tile = el().size(48.0, 48.0)
         .radius(8.0)
         .fill(p.success_bg)
-        .center()
-        .child(text(letter).font(rune::tok::type_::TITLE).color(p.success))
+        .center();
+    if running {
+        tile.child(rune::icon(&crate::icons::PLAY, 28.0).color(p.success))
+    } else {
+        let letter = name.chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "?".to_string());
+        tile.child(text(letter).font(rune::tok::type_::TITLE).color(p.success))
+    }
 }
 
 // -- sidebar ----------------------------------------------------------------
@@ -615,6 +615,8 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                             }
                         }
                     })
+                    .gap(6.0)
+                    .child(rune::icon(&crate::icons::PLAY, 14.0).color(if enabled && !is_running { p.text } else { p.muted_text }))
                     .child(
                         text(locale.text("Launch"))
                             .font(type_::LABEL)
@@ -625,7 +627,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
     );
     side = side.child({
         let kill_id = selected.clone();
-        ui::sidebar_button("kill", locale.text("Kill"), p, is_running, move |s: &mut MainWin| {
+        ui::icon_sidebar_button("kill", &crate::icons::X, locale.text("Kill"), p, is_running, move |s: &mut MainWin| {
             if let Some(id) = &kill_id {
                 state::lock(&s.shared).kill_instance(id);
             }
@@ -634,12 +636,12 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
 
     side = side
         .child(ui::h_separator(p))
-        .child(ui::sidebar_button("edit", locale.text("Edit"), p, enabled, move |s: &mut MainWin| {
+        .child(ui::icon_sidebar_button("edit", &crate::icons::PENCIL, locale.text("Edit"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &edit_id {
                 crate::instance_window::open(&s.shared, id);
             }
         }))
-        .child(ui::sidebar_button("change-group", locale.text("Change Group"), p, enabled, move |s: &mut MainWin| {
+        .child(ui::icon_sidebar_button("change-group", &crate::icons::LAYERS, locale.text("Change Group"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &group_id {
                 let current = {
                     let shared = state::lock(&s.shared);
@@ -648,7 +650,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                 s.prompt = Some(prompts::Prompt::change_group(id.clone(), current));
             }
         }))
-        .child(ui::sidebar_button("view-folder", locale.text("Folder"), p, enabled, move |s: &mut MainWin| {
+        .child(ui::icon_sidebar_button("view-folder", &crate::icons::FOLDER_OPEN, locale.text("Folder"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &folder_id {
                 let shared = state::lock(&s.shared);
                 if let Some(inst) = shared.instances.get(id) {
@@ -688,6 +690,8 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                                 s.prompt = Some(prompts::Prompt::export(id.clone(), name));
                             }
                         })
+                        .gap(6.0)
+                        .child(rune::icon(&crate::icons::SHARE, 14.0).color(if enabled { p.text } else { p.muted_text }))
                         .child(
                             text(locale.text("Export"))
                                 .font(type_::LABEL)
@@ -696,7 +700,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                 })
                 .child(export_options),
         );
-        side = side.child(ui::sidebar_button("copy", locale.text("Copy"), p, enabled, move |s: &mut MainWin| {
+        side = side.child(ui::icon_sidebar_button("copy", &crate::icons::COPY, locale.text("Copy"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &copy_id {
                 let name = {
                     let shared = state::lock(&s.shared);
@@ -706,8 +710,9 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
             }
         }));
     }
-    side = side.child(ui::sidebar_button(
+    side = side.child(ui::icon_sidebar_button(
         "delete",
+        &crate::icons::TRASH,
         if horizon { locale.text("Remove from Prism") } else { locale.text("Delete") },
         p,
         enabled && !(horizon && is_running),
@@ -719,7 +724,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
     ));
     #[cfg(target_os = "linux")]
     {
-        side = side.child(ui::sidebar_button("shortcut", locale.text("Create Shortcut"), p, enabled, move |s: &mut MainWin| {
+        side = side.child(ui::icon_sidebar_button("shortcut", &crate::icons::LINK, locale.text("Create Shortcut"), p, enabled, move |s: &mut MainWin| {
             if let Some(id) = &shortcut_id {
                 let shared = state::lock(&s.shared);
                 if let Some(inst) = shared.instances.get(id) {
@@ -764,7 +769,7 @@ fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
                 s.export_options_open = !s.export_options_open;
             }
         })
-        .child(text("▾").font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .child(rune::icon(&crate::icons::CHEVRON_DOWN, 12.0).color(if enabled { p.text } else { p.muted_text }));
 
     let formats = [
         (ExportFormat::Prism, "Prism Launcher (zip)"),
@@ -857,7 +862,7 @@ fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
                 refresh_launch_tools(s);
             }
         })
-        .child(text("▾").font(type_::LABEL).color(if can_open { p.text } else { p.muted_text }));
+        .child(rune::icon(&crate::icons::CHEVRON_DOWN, 12.0).color(if can_open { p.text } else { p.muted_text }));
 
     let mut menu = rune_kit::Menu::new("launch-options-menu")
         .trigger(trigger)
@@ -986,7 +991,7 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
                         .radius(4.0)
                         .hover_fill(p.hover)
                         .on_press(|s: &mut MainWin| s.console_open = false)
-                        .child(text("✕").font(type_::LABEL).color(p.text)),
+                        .child(rune::icon(&crate::icons::X, 12.0).color(p.text)),
                 ),
         )
         .child(
@@ -1041,7 +1046,7 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
                         let _ = std::process::Command::new("xdg-open").arg(link).spawn();
                     }
                 })
-                .child(text("📰").font(type_::LABEL))
+                .child(rune::icon(&crate::icons::NEWSPAPER, 14.0).color(p.secondary_text))
                 .child(
                     text(headline)
                         .font(type_::LABEL)
@@ -1065,7 +1070,7 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
                 .on_press(|_s: &mut MainWin| {
                     let _ = std::process::Command::new("xdg-open").arg("https://prismlauncher.org/news/").spawn();
                 })
-                .child(text("📰").font(type_::LABEL))
+                .child(rune::icon(&crate::icons::NEWSPAPER, 14.0).color(p.secondary_text))
                 .child(text(locale.text("More News")).font(type_::LABEL).color(p.text)),
         )
 }

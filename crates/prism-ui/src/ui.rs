@@ -235,6 +235,150 @@ pub fn strip_button_tx<S: 'static>(
     b
 }
 
+/// `button` with a leading Lucide icon (upstream PrismLauncher's toolbar
+/// style: icon beside text).
+pub fn icon_button<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .gap(6.0)
+        .radius(6.0)
+        .child(rune::icon(icon, 14.0).color(fg))
+        .child(text(label).font(rune::tok::type_::LABEL).color(fg));
+    if enabled {
+        b = b.fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
+/// `sidebar_button` with a leading Lucide icon.
+pub fn icon_sidebar_button<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .gap(6.0)
+        .radius(6.0)
+        .child(rune::icon(icon, 14.0).color(fg))
+        .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
+    if enabled {
+        b = b.fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
+/// `strip_button` with a leading Lucide icon.
+pub fn icon_strip_button<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .h(26.0)
+        .px(8.0)
+        .center_y()
+        .gap(6.0)
+        .radius(6.0)
+        .child(rune::icon(icon, 13.0).color(fg))
+        .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
+    if enabled {
+        b = b.fill(p.panel)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel);
+    }
+    b
+}
+
+/// `icon_strip_button` variant whose handler also receives the frame's `Tx`.
+pub fn icon_strip_button_tx<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .h(26.0)
+        .px(8.0)
+        .center_y()
+        .gap(6.0)
+        .radius(6.0)
+        .child(rune::icon(icon, 13.0).color(fg))
+        .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
+    if enabled {
+        b = b.fill(p.panel)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press_tx(on_press);
+    } else {
+        b = b.fill(p.panel);
+    }
+    b
+}
+
+/// A standalone small icon for inline use (checkbox ticks, carets, status
+/// glyphs), drawn at `size` in `color`.
+pub fn small_icon(icon: &'static rune::Icon, size: f32, color: rune::Color) -> El {
+    rune::icon(icon, size).color(color)
+}
+
 /// A horizontal separator inside an action strip.
 pub fn strip_separator(p: &Palette) -> El {
     el().w_full().h(1.0).my(3.0).fill(p.strong_border)

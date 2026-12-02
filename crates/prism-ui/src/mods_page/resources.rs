@@ -207,18 +207,18 @@ pub fn view(
     }
     {
         let path = sel_path.clone();
-        strip_top.push(ui::strip_button("resource-remove", "Remove", p, has_sel, move |s: &mut InstanceWin| {
+        strip_top.push(ui::icon_strip_button("resource-remove", &crate::icons::TRASH, "Remove", p, has_sel, move |s: &mut InstanceWin| {
             delete(host.list_mut(s), &path);
             host.list_mut(s).selected = None;
         }));
     }
-    for (key, label, active) in [
-        ("resource-enable", "Enable", has_sel && !sel_on),
-        ("resource-disable", "Disable", has_sel && sel_on),
+    for (key, icon, label, active) in [
+        ("resource-enable", &crate::icons::CHECK, "Enable", has_sel && !sel_on),
+        ("resource-disable", &crate::icons::X, "Disable", has_sel && sel_on),
     ] {
         let path = sel_path.clone();
         let name = sel_name.clone();
-        strip_top.push(ui::strip_button(key, label, p, active, move |s: &mut InstanceWin| {
+        strip_top.push(ui::icon_strip_button(key, icon, label, p, active, move |s: &mut InstanceWin| {
             toggle(host.list_mut(s), path.clone(), name.clone(), sel_on);
         }));
     }
@@ -230,7 +230,7 @@ pub fn view(
     }
     let strip_folder = folder.clone();
     let strip_bottom: Vec<El> = vec![
-        ui::strip_button_tx("open-folder", "View Folder", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
+        ui::icon_strip_button_tx("open-folder", &crate::icons::FOLDER_OPEN, "View Folder", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
             if let Err(error) = tx.open_path(&strip_folder) {
                 host.list_mut(s).error =
                     Some(format!("Could not open {}: {error}", strip_folder.display()));

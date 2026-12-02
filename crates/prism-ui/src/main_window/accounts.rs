@@ -25,7 +25,7 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         .as_deref()
         .and_then(|id| entries.iter().find(|(eid, _)| eid == id).map(|(_, n)| n.clone()))
         .unwrap_or_else(|| locale.text("Accounts").to_owned());
-    let trigger = ui::button("accounts", label, p, true, |s: &mut MainWin| {
+    let trigger = ui::icon_button("accounts", &crate::icons::USER, label, p, true, |s: &mut MainWin| {
         s.accounts_open = !s.accounts_open;
     });
     let mut menu = Menu::new("accounts-menu")

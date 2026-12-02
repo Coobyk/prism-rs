@@ -242,7 +242,7 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
                 refresh_launch_tools(s);
             }
         })
-        .child(text("▾").font(type_::LABEL).color(p.text));
+        .child(rune::icon(&crate::icons::CHEVRON_DOWN, 12.0).color(p.text));
 
     let mut menu = rune_kit::Menu::new("launch-options-menu")
         .trigger(trigger)
@@ -372,7 +372,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .key("launch-row")
         .gap(0.0)
         .child(
-            ui::button("launch", locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
+            ui::icon_button("launch", &crate::icons::PLAY, locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
                 Shared::start_launch(&s.shared, &launch_id);
             })
             .min_w(80.0),
@@ -387,14 +387,14 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .gap(8.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-        .child(ui::button("help", locale.text("Help"), &p, true, |_: &mut InstanceWin| {
+        .child(ui::icon_button("help", &crate::icons::HELP, locale.text("Help"), &p, true, |_: &mut InstanceWin| {
             open_url("https://prismlauncher.org/wiki/");
         }))
         .child(el().grow(1.0).h(1.0))
         .child(launch_row);
 
     if running {
-        buttons = buttons.child(ui::button("restart", locale.text("Restart"), &p, true, |s: &mut InstanceWin| {
+        buttons = buttons.child(ui::icon_button("restart", &crate::icons::REFRESH, locale.text("Restart"), &p, true, |s: &mut InstanceWin| {
             let id = s.instance_id.clone();
             state::lock(&s.shared).kill_instance(&id);
             // Kill is asynchronous: wait for the process to actually exit
@@ -414,7 +414,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
     }
     let kill_id = s.instance_id.clone();
     buttons = buttons
-        .child(ui::button("kill", locale.text("Kill"), &p, running, move |s: &mut InstanceWin| {
+        .child(ui::icon_button("kill", &crate::icons::X, locale.text("Kill"), &p, running, move |s: &mut InstanceWin| {
             state::lock(&s.shared).kill_instance(&kill_id);
         }))
         .child(button_tx("close", locale.text("Close"), &p, true, |_: &mut InstanceWin, tx: &mut Tx| {

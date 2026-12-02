@@ -640,13 +640,13 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     {
         let folder = sel_folder.clone().unwrap_or_default();
         let world = sel_world.clone();
-        strip_top.push(ui::strip_button("join-world", "Join", p, idle && sel_row.is_some(), move |s: &mut InstanceWin| {
+        strip_top.push(ui::icon_strip_button("join-world", &crate::icons::PLAY, "Join", p, idle && sel_row.is_some(), move |s: &mut InstanceWin| {
             join_world(s, folder.clone(), world.clone());
         }));
     }
     {
         let world = sel_world.clone();
-        strip_top.push(ui::strip_button("mcedit-world", "MCEdit", p, idle && sel_world.is_some(), move |s: &mut InstanceWin| {
+        strip_top.push(ui::icon_strip_button("mcedit-world", &crate::icons::PENCIL, "MCEdit", p, idle && sel_world.is_some(), move |s: &mut InstanceWin| {
             if let Some(world) = world.clone() {
                 mcedit_world(s, world);
             }
@@ -672,7 +672,7 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     strip_top.push(ui::strip_separator(p));
     {
         let seed = sel_seed.clone();
-        strip_top.push(ui::strip_button_tx("copy-seed", "Copy Seed", p, sel_seed.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        strip_top.push(ui::icon_strip_button_tx("copy-seed", &crate::icons::COPY, "Copy Seed", p, sel_seed.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
             if let Some(seed) = seed.clone() {
                 tx.copy(seed);
                 s.worlds.status = Some("Seed copied to clipboard.".into());
