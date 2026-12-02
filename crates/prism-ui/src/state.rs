@@ -33,6 +33,8 @@ pub struct RunningInstance {
     pub log: Arc<Mutex<Vec<String>>>,
     pub state: Arc<Mutex<InstanceRunState>>,
     pub pid: Arc<Mutex<Option<u32>>>,
+    pub crash: Arc<Mutex<Option<Arc<prism_core::logs::CrashInfo>>>>,
+    pub kill_requested: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RunningInstance {
@@ -41,6 +43,8 @@ impl RunningInstance {
             log: Arc::new(Mutex::new(Vec::new())),
             state: Arc::new(Mutex::new(InstanceRunState::Preparing)),
             pid: Arc::new(Mutex::new(None)),
+            crash: Arc::new(Mutex::new(None)),
+            kill_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -328,7 +332,7 @@ impl Shared {
                 Err(error) => {
                     let message = format!("Could not launch: {error}");
                     log_lock(&running.log).push(message.clone());
-                    state_lock(&running.state, |state| *state = InstanceRunState::Crashed(message));
+                    mark_crashed(&running, message, Vec::new());
                     wake(handle);
                     return;
                 }
@@ -363,7 +367,7 @@ impl Shared {
                         }
                     }
                 }
-                monitor_launch(h2, running, "Horizon", result, lock_file, None);
+                monitor_launch(h2, running, "Horizon", result, lock_file, None, None);
             });
             wake(handle);
             return;
@@ -380,7 +384,6 @@ impl Shared {
             (settings, tool_settings, accounts_path, account_id, launcher)
         };
         let log = running.log.clone();
-        let state = running.state.clone();
 
         log_lock(&log).push(format!(
             "Launching instance \"{}\" (Minecraft {})",
@@ -405,8 +408,9 @@ impl Shared {
             }).await {
                 Ok(profile) => profile,
                 Err(error) => {
-                    log_lock(&log).push(format!("Fatal: {error}"));
-                    state_lock(&state, |s| *s = InstanceRunState::Crashed(error.to_string()));
+                    let message = error.to_string();
+                    log_lock(&log).push(format!("Fatal: {message}"));
+                    mark_crashed(&running, message, Vec::new());
                     wake(&h2);
                     return;
                 }
@@ -420,7 +424,7 @@ impl Shared {
                 Ok(session) => session,
                 Err(error) => {
                     log_lock(&log).push(format!("Fatal: {error}"));
-                    state_lock(&state, |s| *s = InstanceRunState::Crashed(error.to_string()));
+                    mark_crashed(&running, error.to_string(), Vec::new());
                     wake(&h2);
                     return;
                 }
@@ -433,6 +437,7 @@ impl Shared {
             }
             wake(&h2);
             let prepared = launcher.build_command(&settings, session.as_ref(), &profile);
+            let crash_baseline = prism_core::logs::CrashReportSnapshot::capture(&settings.game_dir);
             let result = prepared.spawn_with(
                 Some(Box::new(move |line| {
                     log_lock(&log).push(line);
@@ -445,7 +450,7 @@ impl Shared {
                     log_lock(&log).push(message)
                 });
             }
-            monitor_launch(h2, running, "Minecraft", result, lock_file, Some(prepared));
+            monitor_launch(h2, running, "Minecraft", result, lock_file, Some(prepared), Some(crash_baseline));
         });
         wake(handle);
     }
@@ -458,9 +463,14 @@ impl Shared {
             if let Ok(Some(pid)) = running.pid.lock().map(|p| *p) {
                 #[cfg(unix)]
                 {
-                    let _ = std::process::Command::new("kill")
+                    running.kill_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                    match std::process::Command::new("kill")
                         .arg(pid.to_string())
-                        .status();
+                        .status()
+                    {
+                        Ok(status) if status.success() => {}
+                        _ => running.kill_requested.store(false, std::sync::atomic::Ordering::SeqCst),
+                    }
                 }
             }
         }
@@ -495,13 +505,14 @@ fn monitor_launch(
     result: Result<std::process::Child, impl std::fmt::Display>,
     lock_file: std::fs::File,
     prepared: Option<prism_core::launch::PreparedLaunch>,
+    crash_baseline: Option<prism_core::logs::CrashReportSnapshot>,
 ) {
     let mut child = match result {
         Ok(child) => child,
         Err(e) => {
             let message = format!("Could not launch {game}: {e}");
             log_lock(&running.log).push(message.clone());
-            state_lock(&running.state, |state| *state = InstanceRunState::Crashed(message));
+            mark_crashed(&running, message, Vec::new());
             wake(&handle);
             return;
         }
@@ -519,33 +530,53 @@ fn monitor_launch(
     }
     std::thread::spawn(move || {
         let _lock = lock_file;
+        let scan_root = prepared.as_ref().map(|prepared| prepared.working_dir.clone());
         let status = child.wait();
         *pid_lock(&running.pid) = None;
+        let mut crash_reports = Vec::new();
+        if let (Some(baseline), Some(root)) = (crash_baseline, scan_root) {
+            match baseline.new_reports(&root) {
+                Ok(reports) => crash_reports = reports,
+                Err(error) => log_lock(&running.log).push(format!(
+                    "Could not inspect crash reports: {error}"
+                )),
+            }
+        }
         if let Some(prepared) = prepared {
             let log = running.log.clone();
             if let Err(error) = prepared.run_post_exit_with_output(Box::new(move |line| log_lock(&log).push(line)))
             {
-                log_lock(&running.log).push(format!("Post-exit command failed: {error}"));
-                state_lock(&running.state, |state| {
-                    *state = InstanceRunState::Crashed(error.to_string())
-                });
+                let message = error.to_string();
+                log_lock(&running.log).push(format!("Post-exit command failed: {message}"));
+                mark_crashed(&running, message, crash_reports);
                 wake(&handle);
                 return;
             }
         }
+        let killed = running.kill_requested.load(std::sync::atomic::Ordering::SeqCst);
         match status {
-            Ok(code) if code.success() => {
-                log_lock(&running.log).push("Game exited normally".to_string());
+            Ok(code) if killed => {
+                log_lock(&running.log).push(format!("Game process stopped by user ({code})"));
                 state_lock(&running.state, |state| *state = InstanceRunState::Finished);
             }
             Ok(code) => {
-                let message = code.to_string();
-                log_lock(&running.log).push(format!("Game exited with {message}"));
-                state_lock(&running.state, |state| *state = InstanceRunState::Crashed(message));
+                if let Some(reason) = prism_core::launch::crash_reason(
+                    code.success(),
+                    &code.to_string(),
+                    crash_reports.len(),
+                    false,
+                ) {
+                    log_lock(&running.log).push(format!("Game crashed: {reason}"));
+                    mark_crashed(&running, reason, crash_reports);
+                } else {
+                    log_lock(&running.log).push("Game exited normally".to_string());
+                    state_lock(&running.state, |state| *state = InstanceRunState::Finished);
+                }
             }
             Err(e) => {
-                log_lock(&running.log).push(format!("Process error: {e}"));
-                state_lock(&running.state, |state| *state = InstanceRunState::Crashed(e.to_string()));
+                let message = format!("Process error: {e}");
+                log_lock(&running.log).push(message.clone());
+                mark_crashed(&running, message, crash_reports);
             }
         }
         wake(&handle);
@@ -586,6 +617,19 @@ pub fn format_play_time(locale: Locale, seconds: u64) -> String {
 
 pub fn log_lock(log: &Arc<Mutex<Vec<String>>>) -> std::sync::MutexGuard<'_, Vec<String>> {
     log.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn mark_crashed(
+    running: &RunningInstance,
+    reason: String,
+    reports: Vec<prism_core::logs::CrashReport>,
+) {
+    *running.crash.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(Arc::new(prism_core::logs::CrashInfo {
+            reason: reason.clone(),
+            reports,
+        }));
+    state_lock(&running.state, |state| *state = InstanceRunState::Crashed(reason));
 }
 
 fn state_lock(state: &Arc<Mutex<InstanceRunState>>, f: impl FnOnce(&mut InstanceRunState)) {

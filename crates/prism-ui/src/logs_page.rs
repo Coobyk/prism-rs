@@ -13,7 +13,7 @@ use crate::instance_window::InstanceWin;
 use crate::logs_page::viewer::Viewer;
 use crate::state;
 use crate::ui::{self, Palette};
-use prism_core::logs::upload_log;
+use prism_core::logs::{upload_log, CrashInfo};
 use rune::tok::type_;
 use rune::{col, row, text, text_input, El, GrowthSpec, ScrollSpec, Tx};
 use std::borrow::Cow;
@@ -29,6 +29,8 @@ pub struct Console {
     pub len: usize,
     /// `(content_revision, text)` snapshot awaiting upload confirmation.
     pub upload_confirm: Option<(u64, String)>,
+    /// Whether the crash banner's inline crash-report viewer is expanded.
+    pub show_crash_report: bool,
 }
 
 /// Sync the console viewer with the live log and drain its upload slot.
@@ -53,6 +55,7 @@ pub(crate) fn poll_console(s: &mut InstanceWin) {
         console.viewer.status.clear();
         console.len = 0;
         console.log = current.clone();
+        console.show_crash_report = false;
         state::lock(&s.shared).touch();
     }
     if let Some(current) = current {
@@ -82,12 +85,56 @@ pub(crate) fn poll_console(s: &mut InstanceWin) {
     }
 }
 
+fn crash_info(s: &InstanceWin) -> Option<Arc<CrashInfo>> {
+    let crash = {
+        let shared = state::lock(&s.shared);
+        shared.running.get(&s.instance_id)?.crash.clone()
+    };
+    crash.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+fn combined_crash_reports(info: &CrashInfo) -> String {
+    if info.reports.len() == 1 {
+        return info.reports[0].text.clone();
+    }
+    info.reports
+        .iter()
+        .map(|report| format!("---- {} ----\n{}", report.name, report.text))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn current_crash_report_text(s: &InstanceWin) -> Option<String> {
+    let info = crash_info(s)?;
+    (!info.reports.is_empty()).then(|| combined_crash_reports(&info))
+}
+
+fn queue_crash_report_upload(s: &mut InstanceWin) {
+    let Some(text) = current_crash_report_text(s) else {
+        return;
+    };
+    let console = &mut s.other_logs.console;
+    if console.viewer.uploading || console.upload_confirm.is_some() {
+        return;
+    }
+    let revision = console.viewer.content_revision;
+    console.upload_confirm = Some((revision, text));
+}
+
+fn copy_crash_report(s: &mut InstanceWin, tx: &mut Tx) {
+    let Some(text) = current_crash_report_text(s) else {
+        return;
+    };
+    tx.copy(text);
+    s.other_logs.console.viewer.status = "Crash report copied to clipboard.".into();
+}
+
 fn start_console_upload(s: &mut InstanceWin) {
     let Some((rev, text)) = s.other_logs.console.upload_confirm.take() else {
         return;
     };
     let viewer = &mut s.other_logs.console.viewer;
-    if viewer.uploading || viewer.lines.is_empty() {
+    if viewer.uploading || text.trim().is_empty() {
         return;
     }
     viewer.uploading = true;
@@ -214,11 +261,109 @@ pub(crate) fn console_viewer_mut(s: &mut InstanceWin) -> &mut Viewer {
     &mut s.other_logs.console.viewer
 }
 
+fn crash_banner(s: &InstanceWin, info: &CrashInfo, p: &Palette) -> El {
+    let expanded = s.other_logs.console.show_crash_report;
+    let has_reports = !info.reports.is_empty();
+    let detail = if has_reports {
+        let names = info
+            .reports
+            .iter()
+            .map(|report| report.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Crash report{}: {names}",
+            if info.reports.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        "Minecraft did not write a crash report file.".to_string()
+    };
+    let mut banner = col()
+        .key("crash-banner")
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(6.0)
+        .fill(p.danger.alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.danger)
+        .child(
+            col()
+                .key("crash-summary")
+                .gap(2.0)
+                .child(text("Minecraft crashed").font(type_::TITLE).color(p.danger))
+                .child(
+                    text(info.reason.clone())
+                        .font(type_::BODY)
+                        .color(p.text)
+                        .wrap_anywhere(),
+                ),
+        )
+        .child(
+            text(detail)
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text)
+                .wrap_anywhere(),
+        );
+    if has_reports {
+        let uploading = s.other_logs.console.viewer.uploading;
+        banner = banner.child(
+            row()
+                .key("crash-actions")
+                .gap(8.0)
+                .flex_wrap()
+                .child(ui::button(
+                    "toggle-crash-report",
+                    if expanded { "Hide crash report" } else { "View crash report" },
+                    p,
+                    true,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.console.show_crash_report = !s.other_logs.console.show_crash_report;
+                    },
+                ))
+                .child(viewer::button_tx(
+                    "copy-crash-report",
+                    "Copy Crash Report",
+                    p,
+                    true,
+                    |s: &mut InstanceWin, tx: &mut Tx| copy_crash_report(s, tx),
+                ))
+                .child(ui::button(
+                    "upload-crash-report",
+                    "Upload to mclo.gs",
+                    p,
+                    !uploading,
+                    |s: &mut InstanceWin| queue_crash_report_upload(s),
+                )),
+        );
+    }
+    if expanded && has_reports {
+        banner = banner.child(
+            col()
+                .key("crash-report-text")
+                .w_full()
+                .h(220.0)
+                .fill(p.base)
+                .border(1.0, p.border)
+                .radius(6.0)
+                .padding(8.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    text(combined_crash_reports(info))
+                        .font(type_::MONO_CAPTION)
+                        .color(p.text)
+                        .wrap_anywhere(),
+                ),
+        );
+    }
+    banner
+}
+
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let viewer = &s.other_logs.console.viewer;
     let searchable = !viewer.matches.is_empty();
     let empty = viewer.lines.is_empty();
     let follow = s.log_follow;
+    let crash = crash_info(s);
 
     let toolbar = row()
         .key("log-toolbar")
@@ -289,7 +434,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .fill(p.panel)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
                 .child(text("Console output").font(type_::TITLE).color(p.text)),
-        )
+        );
+    if let Some(info) = crash.as_ref().map(|info| &**info) {
+        page = page.child(crash_banner(s, info, p));
+    }
+    page = page
         .child(toolbar)
         .child(status_and_url(viewer, console_viewer_mut, p))
         .child(document(viewer, console_viewer, follow, "No console output yet. Launch the instance to see its log.", p));

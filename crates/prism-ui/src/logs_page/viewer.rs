@@ -15,7 +15,7 @@
 use crate::state;
 use crate::ui::Palette;
 use rune::tok::type_;
-use rune::{El, TextEdit, el, row, text};
+use rune::{el, row, text, El, TextEdit};
 use std::ops::Range;
 
 /// Result slot for a finished mclo.gs upload: `(content_revision, result)`.
@@ -158,9 +158,7 @@ impl Viewer {
             (Some(index), true) => index - 1,
             (Some(index), false) => (index + 1) % count,
         });
-        self.matches
-            .get(self.active.unwrap_or(0))
-            .map(|m| m.line)
+        self.matches.get(self.active.unwrap_or(0)).map(|m| m.line)
     }
 
     pub fn match_count_label(&self) -> String {
@@ -239,9 +237,14 @@ pub(crate) fn button_tx<S: 'static>(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
     if enabled {
-        b = b.fill(p.panel)
+        b = b
+            .fill(p.panel)
             .border(1.0, p.border)
             .hover_fill(p.hover)
             .press_fill(p.press)
