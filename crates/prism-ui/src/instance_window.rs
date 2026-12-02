@@ -153,6 +153,9 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border);
     for (page, label) in PAGES {
         let page = *page;
+        if page == Page::ManagedPack && !prism_core::managed_pack::ManagedPack::present(&inst) {
+            continue;
+        }
         let selected = s.page == page;
         page_list = page_list.child(
             row()
