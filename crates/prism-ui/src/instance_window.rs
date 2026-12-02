@@ -2,13 +2,21 @@
 //! and shader packs, worlds, screenshots, notes, settings, ...).
 //!
 //! Architecture: one window per instance, opened dynamically with
-//! `rune::open_window`. `PAGE_REGISTRY` lists the pages; each page module
-//! renders into the content area and owns a slice of `InstanceWin` state.
+//! `rune::open_window`. `PAGES` lists the pages; each page module renders into
+//! the content area and owns a slice of `InstanceWin` state.
+//!
+//! The chrome mirrors upstream PrismLauncher's `InstanceWindow`: a full-height
+//! page list on the left, and a right column with the current page's name in a
+//! header, the page content, and a bottom button row (Help — Launch, Restart,
+//! Kill, Close) that spans only the content column.
 
-use crate::state::{self, SharedHandle};
-use crate::ui;
+use crate::state::{self, Shared, SharedHandle};
+use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
+use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
+
+/// The page header's display name: bold and enlarged over the body text.
+const PAGE_TITLE: rune::TextStyle = rune::TextStyle::new(15.0, 700.0);
 
 pub struct InstanceWin {
     pub shared: SharedHandle,
@@ -17,6 +25,13 @@ pub struct InstanceWin {
     pub cache: Option<ImageCache>,
     pub last_revision: u64,
     pub log_follow: bool,
+    /// The window title last pushed with `tx.set_title` ("Console window for
+    /// <instance>"); tracked so `poll` only re-sets it on renames.
+    pub window_title: String,
+    /// Launch-options (profiler) dropdown state and the cached per-tool
+    /// validity (JProfiler, JVisualVM), computed when the menu first opens.
+    pub launch_options_open: bool,
+    pub launch_tools: Option<(bool, bool)>,
     pub version: crate::version_page::State,
     pub mods: crate::mods_page::State,
     pub resource_packs: crate::resource_packs_page::State,
@@ -44,18 +59,24 @@ pub enum Page {
     ManagedPack,
 }
 
+/// Sidebar page order matches upstream PrismLauncher's InstanceWindow: log,
+/// version, the managed-pack page (Modrinth/CurseForge, only present for
+/// managed instances), mods, packs, notes, worlds, screenshots, settings and
+/// other logs.
+/// DEVIATION: upstream also has Servers, Texture Packs, Data Packs, CoreMods
+/// and Nilmods pages; the port does not implement them, so they are omitted.
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Log, "Minecraft Log"),
     (Page::Version, "Version"),
+    (Page::ManagedPack, "Managed Pack"),
     (Page::Mods, "Mods"),
     (Page::ResourcePacks, "Resource Packs"),
     (Page::ShaderPacks, "Shader Packs"),
+    (Page::Notes, "Notes"),
     (Page::Worlds, "Worlds"),
     (Page::Screenshots, "Screenshots"),
-    (Page::Notes, "Notes"),
     (Page::Settings, "Settings"),
     (Page::OtherLogs, "Other Logs"),
-    (Page::ManagedPack, "Managed Pack"),
 ];
 
 impl InstanceWin {
@@ -67,6 +88,9 @@ impl InstanceWin {
             cache: None,
             last_revision: 0,
             log_follow: true,
+            window_title: String::new(),
+            launch_options_open: false,
+            launch_tools: None,
             version: Default::default(),
             mods: Default::default(),
             resource_packs: Default::default(),
@@ -86,10 +110,22 @@ impl InstanceWin {
     }
 
     fn poll(s: &mut InstanceWin, _clock: f64, tx: &mut Tx) -> bool {
-        let (revision, running) = {
+        let (revision, running, name, locale) = {
             let shared = state::lock(&s.shared);
-            (shared.revision, shared.is_running(&s.instance_id))
+            (
+                shared.revision,
+                shared.is_running(&s.instance_id),
+                shared.instances.get(&s.instance_id).map(|inst| inst.name.clone()),
+                shared.locale,
+            )
         };
+        if let Some(name) = name {
+            let title = locale.format("Console window for {0}", &[&name]);
+            if s.window_title != title {
+                s.window_title = title.clone();
+                tx.set_title(title);
+            }
+        }
         if running {
             tx.wake_after(std::time::Duration::from_millis(250));
         }
@@ -117,20 +153,144 @@ pub fn open(shared: &SharedHandle, instance_id: &str) {
     let app_spec = AppSpec {
         setup: Some(InstanceWin::setup),
         poll: Some(InstanceWin::poll),
-        ..AppSpec::new("Instance", (900.0, 600.0), || unreachable!(), view)
+        // The real title ("Console window for <instance>") is set from `poll`
+        // once the instance name is known.
+        ..AppSpec::new("Console window", (900.0, 600.0), || unreachable!(), view)
     };
     let app = rune::App::new(app_spec).init(move || InstanceWin::new(shared2, id));
     rune::open_window(rune::WindowSpec::from_app(key, app));
 }
 
-pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
-    let p = {
-        let paths = state::lock(&s.shared).paths.clone();
-        ui::palette(ui::system_dark(&paths, cx.system_dark()), &paths)
+/// Open a URL in the system browser. RUNE-PORT: GPUI's `cx.open_url` maps to
+/// `xdg-open`, matching the folder/button handlers in the main window.
+fn open_url(url: &str) {
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+/// `ui::button` variant whose handler also receives `Tx` (the Close button's
+/// `tx.close_window`). Same look as `ui::button`.
+fn button_tx<S: 'static>(
+    key: &'static str,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+    if enabled {
+        b = b.fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press_tx(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
+/// Recompute profiler-tool availability (filesystem checks only) and cache it
+/// for the open menu.
+fn refresh_launch_tools(s: &mut InstanceWin) {
+    if s.launch_tools.is_some() {
+        return;
+    }
+    let (settings, horizon) = {
+        let shared = state::lock(&s.shared);
+        let horizon = shared
+            .instances
+            .get(&s.instance_id)
+            .is_some_and(|inst| inst.is_horizon());
+        (
+            prism_core::settings::Settings::load(&shared.paths.global_config()),
+            horizon,
+        )
     };
+    let ok = |tool: prism_core::tools::Tool| !horizon && tool.check(&tool.path(&settings)).is_ok();
+    s.launch_tools = Some((ok(prism_core::tools::Tool::JProfiler), ok(prism_core::tools::Tool::JVisualVM)));
+}
+
+/// The "▾" button next to Launch, opening a menu with the profiling tools.
+/// Returns the menu trigger element; the menu surface goes into `layer`.
+fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, running: bool, layer: &mut Vec<El>) -> El {
+    let locale = state::lock(&s.shared).locale;
+
+    let trigger = row()
+        .key("launch-options")
+        .role("button")
+        .label(locale.text("Launch options"))
+        .w(28.0)
+        .h(28.0)
+        .center()
+        .radius(6.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_press(|s: &mut InstanceWin| {
+            s.launch_options_open = !s.launch_options_open;
+            if s.launch_options_open {
+                refresh_launch_tools(s);
+            }
+        })
+        .child(text("▾").font(type_::LABEL).color(p.text));
+
+    let mut menu = rune_kit::Menu::new("launch-options-menu")
+        .trigger(trigger)
+        .open(s.launch_options_open)
+        .placement(rune_kit::Placement::TopEnd)
+        .on_close(|s: &mut InstanceWin| s.launch_options_open = false);
+
+    for (idx, tool) in [prism_core::tools::Tool::JProfiler, prism_core::tools::Tool::JVisualVM]
+        .iter()
+        .enumerate()
+    {
+        let tool = *tool;
+        let valid = s
+            .launch_tools
+            .as_ref()
+            .is_some_and(|(a, b)| if idx == 0 { *a } else { *b });
+        let label = if valid {
+            locale.format("Launch with {0}", &[tool.name()])
+        } else {
+            locale.format("{0} — not set up; Settings → External Tools", &[tool.name()])
+        };
+        let enabled = valid && !running;
+        menu = menu.item(
+            rune_kit::MenuItem::new(label)
+                .disabled(!enabled)
+                .on_select(move |s: &mut InstanceWin| {
+                    s.launch_options_open = false;
+                    let id = s.instance_id.clone();
+                    Shared::start_launch_profiled(&s.shared, &id, None, Some(tool));
+                }),
+        );
+    }
+    menu.build(kit, layer)
+}
+
+pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
+    let (dark, p) = {
+        let paths = state::lock(&s.shared).paths.clone();
+        let dark = ui::system_dark(&paths, cx.system_dark());
+        (dark, ui::palette(dark, &paths))
+    };
+    let kit = rune_kit::Kit::neutral(dark);
+    let mut layer = Vec::new();
+
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
     let inst = shared.instances.get(&s.instance_id).cloned();
+    let running = shared.is_running(&s.instance_id);
     drop(shared);
 
     let Some(inst) = inst else {
@@ -142,7 +302,8 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
             .child(text("Instance not found").font(type_::BODY).color(p.muted_text));
     };
 
-    // Left page list.
+    // Left page list, spanning the full window height (the bottom button row
+    // sits under the content column only, not under this sidebar).
     let mut page_list = col()
         .key("page-list")
         .w(180.0)
@@ -161,7 +322,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
             row()
                 .key(format!("page-{}", label.replace(' ', "-")))
                 .w_full()
-                .h(28.0)
+                .h(32.0)
                 .px(8.0)
                 .center_y()
                 .radius(6.0)
@@ -171,6 +332,22 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                 .child(text(locale.text(label)).font(type_::LABEL).color(p.text)),
         );
     }
+
+    // The header shows the current page's display name in bold enlarged text,
+    // above the content column only (it does not span the sidebar).
+    let page_label = PAGES
+        .iter()
+        .find(|(page, _)| *page == s.page)
+        .map(|(_, label)| *label)
+        .unwrap_or("");
+    let header = row()
+        .key("page-header")
+        .w_full()
+        .h(40.0)
+        .px(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .child(text(locale.text(page_label)).font(PAGE_TITLE).color(p.text));
 
     let content = match s.page {
         Page::Log => crate::logs_page::view(s, &p),
@@ -186,29 +363,86 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         Page::ManagedPack => crate::managed_pack_page::view(s, &p),
     };
 
-    col()
+    // Bottom button row: Help on the left, an expanding spacer, then Launch
+    // (with the launch-options dropdown), Restart (only while running), Kill
+    // (always visible, enabled only while running) and Close.
+    let launch_id = s.instance_id.clone();
+    let launch_options = launch_options_menu(s, &p, &kit, running, &mut layer);
+    let launch_row = row()
+        .key("launch-row")
+        .gap(0.0)
+        .child(
+            ui::button("launch", locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
+                Shared::start_launch(&s.shared, &launch_id);
+            })
+            .min_w(80.0),
+        )
+        .child(launch_options);
+
+    let mut buttons = row()
+        .key("instance-buttons")
+        .w_full()
+        .h(44.0)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .child(ui::button("help", locale.text("Help"), &p, true, |_: &mut InstanceWin| {
+            open_url("https://prismlauncher.org/wiki/");
+        }))
+        .child(el().grow(1.0).h(1.0))
+        .child(launch_row);
+
+    if running {
+        buttons = buttons.child(ui::button("restart", locale.text("Restart"), &p, true, |s: &mut InstanceWin| {
+            let id = s.instance_id.clone();
+            state::lock(&s.shared).kill_instance(&id);
+            // Kill is asynchronous: wait for the process to actually exit
+            // before relaunching (start_launch no-ops while the instance is
+            // still running, so a stuck process simply never restarts).
+            let handle = s.shared.clone();
+            std::thread::spawn(move || {
+                for _ in 0..120 {
+                    if !state::lock(&handle).is_running(&id) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                Shared::start_launch(&handle, &id);
+            });
+        }));
+    }
+    let kill_id = s.instance_id.clone();
+    buttons = buttons
+        .child(ui::button("kill", locale.text("Kill"), &p, running, move |s: &mut InstanceWin| {
+            state::lock(&s.shared).kill_instance(&kill_id);
+        }))
+        .child(button_tx("close", locale.text("Close"), &p, true, |_: &mut InstanceWin, tx: &mut Tx| {
+            tx.close_window();
+        }));
+
+    let body = row()
         .key("instance-window")
         .w_full()
         .h_full()
         .fill(p.window)
+        .child(page_list)
         .child(
-            row()
-                .key("instance-header")
-                .w_full()
-                .h(40.0)
-                .px(12.0)
-                .center_y()
-                .fill(p.panel)
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-                .child(text(inst.name.clone()).font(type_::TITLE).color(p.text)),
-        )
-        .child(
-            row()
-                .key("instance-body")
-                .w_full()
+            col()
+                .key("instance-main")
                 .grow(1.0)
-                .min_h(0.0)
-                .child(page_list)
-                .child(content),
-        )
+                .min_w(0.0)
+                .h_full()
+                .child(header)
+                .child(
+                    col()
+                        .key("page-content")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .child(content),
+                )
+                .child(buttons),
+        );
+    rune_kit::root(body, layer)
 }
