@@ -1,5 +1,6 @@
-//! Shared "installed resources" page engine for the Mods, Resource Packs and
-//! Shader Packs pages: background folder scan, enable/disable toggling,
+//! Shared "installed resources" page engine for the Mods, Resource Packs,
+//! Texture Packs and Shader Packs pages: background folder scan,
+//! enable/disable toggling,
 //! delete, and open-folder. Ported from `legacy/instance_window.rs`
 //! `render_resources_page`.
 
@@ -11,7 +12,17 @@ use rune::tok::type_;
 use rune::{El, ScrollSpec, Tx, col, row, text, text_input, TextEdit};
 use std::path::{Path, PathBuf};
 
-/// Which instance-window page slot a shared helper should read/write.
+/// Read/write access to the instance-window state slice backing one
+/// installed-resources list. This is a trait rather than only the `Host`
+/// enum so pages without a mod-platform browser (texture packs) can reuse
+/// the list engine without touching the browser's enum-only state routing.
+pub trait ListHost: Copy + 'static {
+    fn list<'a>(self, s: &'a InstanceWin) -> &'a ListState;
+    fn list_mut<'a>(self, s: &'a mut InstanceWin) -> &'a mut ListState;
+}
+
+/// Which browsable instance-window page slot a shared helper should
+/// read/write.
 #[derive(Clone, Copy)]
 pub enum Host {
     Mods,
@@ -19,8 +30,8 @@ pub enum Host {
     ShaderPacks,
 }
 
-impl Host {
-    pub fn list<'a>(self, s: &'a InstanceWin) -> &'a ListState {
+impl ListHost for Host {
+    fn list<'a>(self, s: &'a InstanceWin) -> &'a ListState {
         match self {
             Host::Mods => &s.mods.list,
             Host::ResourcePacks => &s.resource_packs.list,
@@ -28,14 +39,16 @@ impl Host {
         }
     }
 
-    pub fn list_mut<'a>(self, s: &'a mut InstanceWin) -> &'a mut ListState {
+    fn list_mut<'a>(self, s: &'a mut InstanceWin) -> &'a mut ListState {
         match self {
             Host::Mods => &mut s.mods.list,
             Host::ResourcePacks => &mut s.resource_packs.list,
             Host::ShaderPacks => &mut s.shader_packs.list,
         }
     }
+}
 
+impl Host {
     pub fn browser_mut<'a>(
         self,
         s: &'a mut InstanceWin,
@@ -45,6 +58,22 @@ impl Host {
             Host::ResourcePacks => s.resource_packs.browser.as_mut(),
             Host::ShaderPacks => s.shader_packs.browser.as_mut(),
         }
+    }
+}
+
+/// Texture packs use the same installed-list engine. They are outside the
+/// browser-facing `Host` enum because the mod-platform browser does not
+/// route legacy texture-pack projects yet.
+#[derive(Clone, Copy)]
+pub struct TexturePacksHost;
+
+impl ListHost for TexturePacksHost {
+    fn list<'a>(self, s: &'a InstanceWin) -> &'a ListState {
+        &s.texture_packs.list
+    }
+
+    fn list_mut<'a>(self, s: &'a mut InstanceWin) -> &'a mut ListState {
+        &mut s.texture_packs.list
     }
 }
 
@@ -233,10 +262,10 @@ fn matches_filter(r: &LocalResource, query: &str) -> bool {
 /// right-hand action strip (upstream PrismLauncher layout). `extra_actions`
 /// go at the strip's top (download/update actions), `post_actions` after the
 /// Remove/Enable/Disable group (export actions).
-pub fn view(
+pub fn view<H: ListHost>(
     s: &InstanceWin,
     p: &Palette,
-    host: Host,
+    host: H,
     rtype: ResourceType,
     extra_actions: Vec<El>,
     post_actions: Vec<El>,
@@ -382,6 +411,7 @@ pub fn view(
             ResourceType::Mod => "mods",
             ResourceType::ResourcePack => "resource packs",
             ResourceType::ShaderPack => "shader packs",
+            ResourceType::TexturePack => "texture packs",
             _ => "resources",
         };
         let total = st.resources.len();
@@ -552,7 +582,7 @@ fn edit_dialog(s: &InstanceWin, p: &Palette, host: Host) -> Option<El> {
     ))
 }
 
-fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource, selected: bool) -> El {
+fn resource_row<H: ListHost>(p: &Palette, host: H, index: usize, r: &LocalResource, selected: bool) -> El {
     let enabled = !r.file_name.ends_with(".disabled");
     let display_title = r.title.clone().unwrap_or_else(|| r.file_name.clone());
     let title = if enabled {
