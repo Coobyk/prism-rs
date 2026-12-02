@@ -7,16 +7,16 @@
 
 use crate::instance_window::InstanceWin;
 use crate::mods_page::resources::Host;
-use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
+use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
 use crate::ui::Palette;
 use prism_core::instance::Instance;
 use prism_core::loaders::Loader;
-use prism_core::modplatform::flame::{API_KEY_ENV, FlameApi, FlameFile, FlameSearchHit};
-use prism_core::modplatform::modrinth::{ModrinthApi, ModVersion, SearchResult};
-use prism_core::modplatform::ResourceType;
+use prism_core::modplatform::flame::{FlameApi, FlameFile, FlameSearchHit, API_KEY_ENV};
+use prism_core::modplatform::modrinth::{ModVersion, ModrinthApi, SearchResult};
+use prism_core::modplatform::{dependencies, ResourceType};
 use prism_core::Paths;
 use rune::tok::type_;
-use rune::{El, ScrollSpec, TextEdit, col, row, text, text_input};
+use rune::{col, row, text, text_input, El, ScrollSpec, TextEdit};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -110,12 +110,15 @@ pub enum PendingInstall {
     /// the `.index` update metadata, like legacy).
     ModrinthLatest { project: SearchResult },
     /// Modrinth: a user-picked version via `install_file`.
-    ModrinthVersion { project: SearchResult, version: ModVersion },
+    ModrinthVersion {
+        project: SearchResult,
+        version: ModVersion,
+    },
     /// CurseForge: `install_mod` picks the newest compatible release and
     /// writes the `.index` entry (legacy path).
     CurseForgeLatest { project_id: i64, name: String },
     /// CurseForge: a user-picked file via `install_file`.
-    CurseForgeFile { file: FlameFile },
+    CurseForgeFile { project_id: i64, file: FlameFile },
 }
 
 impl PendingInstall {
@@ -124,7 +127,7 @@ impl PendingInstall {
             PendingInstall::ModrinthLatest { project } => project.title.clone(),
             PendingInstall::ModrinthVersion { project, .. } => project.title.clone(),
             PendingInstall::CurseForgeLatest { name, .. } => name.clone(),
-            PendingInstall::CurseForgeFile { file } => {
+            PendingInstall::CurseForgeFile { file, .. } => {
                 if file.displayName.is_empty() {
                     file.fileName.clone()
                 } else {
@@ -136,12 +139,14 @@ impl PendingInstall {
 
     fn key(&self) -> String {
         match self {
-            PendingInstall::ModrinthLatest { project } => format!("mr-{}", project.project_id),
+            PendingInstall::ModrinthLatest { project } => project.project_id.clone(),
             PendingInstall::ModrinthVersion { project, version } => {
-                format!("mr-{}-{}", project.project_id, version.id)
+                format!("{}-{}", project.project_id, version.id)
             }
-            PendingInstall::CurseForgeLatest { project_id, .. } => format!("cf-{project_id}"),
-            PendingInstall::CurseForgeFile { file } => format!("cf-file-{}", file.id),
+            PendingInstall::CurseForgeLatest { project_id, .. } => project_id.to_string(),
+            PendingInstall::CurseForgeFile { project_id, file } => {
+                format!("cf-{project_id}-{}", file.id)
+            }
         }
     }
 }
@@ -230,7 +235,10 @@ pub fn start_search(b: &mut Browser, shared: &SharedHandle, instance_id: &str, l
     };
     let Some(inst) = inst else { return };
     let target = Target::new(&inst, &paths);
-    if let Some(message) = b.provider.prerequisite(&target.loader, curseforge_configured) {
+    if let Some(message) = b
+        .provider
+        .prerequisite(&target.loader, curseforge_configured)
+    {
         b.search_status = message;
         return;
     }
@@ -259,7 +267,10 @@ pub fn start_search(b: &mut Browser, shared: &SharedHandle, instance_id: &str, l
                 .await
                 .map(|r| {
                     (
-                        r.hits.into_iter().map(Project::Modrinth).collect::<Vec<_>>(),
+                        r.hits
+                            .into_iter()
+                            .map(Project::Modrinth)
+                            .collect::<Vec<_>>(),
                         r.total_hits,
                     )
                 })
@@ -269,7 +280,12 @@ pub fn start_search(b: &mut Browser, shared: &SharedHandle, instance_id: &str, l
                 .await
                 .map(|hits| {
                     let total = hits.len() as u32;
-                    (hits.into_iter().map(Project::CurseForge).collect::<Vec<_>>(), total)
+                    (
+                        hits.into_iter()
+                            .map(Project::CurseForge)
+                            .collect::<Vec<_>>(),
+                        total,
+                    )
                 })
                 .map_err(|e| e.to_string()),
         };
@@ -279,12 +295,7 @@ pub fn start_search(b: &mut Browser, shared: &SharedHandle, instance_id: &str, l
 }
 
 /// Port of `InstanceWindow::install_project`, generalized to version picks.
-pub fn install(
-    b: &mut Browser,
-    shared: &SharedHandle,
-    instance_id: &str,
-    pending: PendingInstall,
-) {
+pub fn install(b: &mut Browser, shared: &SharedHandle, instance_id: &str, pending: PendingInstall) {
     let key = pending.key();
     if b.installing.contains(&key) {
         return;
@@ -324,60 +335,84 @@ pub fn install(
     let handle = shared.clone();
     runtime.spawn(async move {
         let _lock = lock;
-        let result = match pending {
-            PendingInstall::ModrinthLatest { project } => ModrinthApi::with_client(
-                downloader.client(),
-            )
-            .install_compatible(
-                &downloader,
-                &target.game_root,
-                &project,
-                rtype,
-                &target.mc_version,
-                &target.loader,
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-            PendingInstall::ModrinthVersion { version, .. } => {
-                // RUNE-PORT: picking a specific version bypasses
-                // `install_compatible`, so no `.index` update entry is written
-                // and Check for Updates will not track this install.
-                let api = ModrinthApi::with_client(downloader.client());
-                match api.primary_file(&version).cloned() {
-                    Some(file) => api
-                        .install_file(&downloader, &target.game_root, &file, rtype)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string()),
-                    None => Err("version has no downloadable file".into()),
-                }
-            }
-            PendingInstall::CurseForgeLatest { project_id, .. } => FlameApi::new()
-                .install_mod(
+        let result: Result<String, String> = match pending {
+            PendingInstall::ModrinthLatest { project } => {
+                dependencies::install_modrinth_with_dependencies(
+                    &ModrinthApi::with_client(downloader.client()),
                     &downloader,
                     &target.game_root,
-                    project_id,
+                    &project,
+                    None,
+                    rtype,
                     &target.mc_version,
                     &target.loader,
                 )
                 .await
-                .map(|_| ())
-                .map_err(|e| e.to_string()),
-            PendingInstall::CurseForgeFile { file } => FlameApi::new()
-                .install_file(
+                .map(|outcome| dependency_note(&outcome.dependencies))
+                .map_err(|e| e.to_string())
+            }
+            PendingInstall::ModrinthVersion { project, version } => {
+                dependencies::install_modrinth_with_dependencies(
+                    &ModrinthApi::with_client(downloader.client()),
                     &downloader,
                     &target.game_root,
-                    &file,
-                    ResourceType::Mod,
+                    &project,
+                    Some(version),
+                    rtype,
+                    &target.mc_version,
+                    &target.loader,
                 )
                 .await
-                .map(|_| ())
-                .map_err(|e| e.to_string()),
+                .map(|outcome| dependency_note(&outcome.dependencies))
+                .map_err(|e| e.to_string())
+            }
+            PendingInstall::CurseForgeLatest { project_id, .. } => {
+                dependencies::install_curseforge_with_dependencies(
+                    &FlameApi::new(),
+                    &downloader,
+                    &target.game_root,
+                    project_id,
+                    None,
+                    &target.mc_version,
+                    &target.loader,
+                )
+                .await
+                .map(|outcome| dependency_note(&outcome.dependencies))
+                .map_err(|e| e.to_string())
+            }
+            PendingInstall::CurseForgeFile { project_id, file } => {
+                dependencies::install_curseforge_with_dependencies(
+                    &FlameApi::new(),
+                    &downloader,
+                    &target.game_root,
+                    project_id,
+                    Some(file),
+                    &target.mc_version,
+                    &target.loader,
+                )
+                .await
+                .map(|outcome| dependency_note(&outcome.dependencies))
+                .map_err(|e| e.to_string())
+            }
         };
-        *slot_lock(&slot) = Some(result.map(|_| format!("Installed {title}")));
+        *slot_lock(&slot) = Some(result.map(|note| format!("Installed {title}{note}")));
         state::wake(&handle);
     });
+}
+
+fn dependency_note(report: &dependencies::DependencyReport) -> String {
+    let mut note = report.summary();
+    if !report.warnings.is_empty() {
+        if !note.is_empty() {
+            note.push_str(": ");
+        }
+        note.push_str(&report.warnings.join("; "));
+    }
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!(" — dependencies: {note}")
+    }
 }
 
 /// Expand a project's version list (or collapse it if already open).
@@ -461,9 +496,7 @@ async fn fetch_versions(
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .filter(|file| {
-                    file.gameVersions
-                        .iter()
-                        .any(|v| v == &target.mc_version)
+                    file.gameVersions.iter().any(|v| v == &target.mc_version)
                         && is_jar_name(&file.fileName)
                         && (1..=3).contains(&file.release_type)
                         && file.downloadUrl.as_deref().is_some_and(|u| !u.is_empty())
@@ -483,7 +516,10 @@ async fn fetch_versions(
                     VersionOption {
                         key: format!("cf-{}-{}", hit.id, file.id),
                         label: format!("{name} — {}", file.fileName),
-                        pending: PendingInstall::CurseForgeFile { file },
+                        pending: PendingInstall::CurseForgeFile {
+                            project_id: hit.id,
+                            file,
+                        },
                     }
                 })
                 .collect())
@@ -528,9 +564,7 @@ pub fn poll(b: &mut Browser, shared: &SharedHandle) {
             b.search_slot = None;
             b.searching = false;
             b.search_status = match result {
-                Ok((results, _)) if results.is_empty() => {
-                    "No compatible projects found.".into()
-                }
+                Ok((results, _)) if results.is_empty() => "No compatible projects found.".into(),
                 Ok((results, total)) => {
                     b.results = results;
                     b.total_hits = total;
@@ -564,7 +598,7 @@ pub fn poll(b: &mut Browser, shared: &SharedHandle) {
     }
     let mut finished = Vec::new();
     for (key, slot) in &b.install_slots {
-        if slot_lock(slot).take().is_some() {
+        if slot_lock(slot).is_some() {
             finished.push(key.clone());
         }
     }
@@ -599,9 +633,13 @@ pub fn press_install(s: &mut InstanceWin, host: Host, index: usize) {
     let shared = s.shared.clone();
     let id = s.instance_id.clone();
     let Some(b) = host.browser_mut(s) else { return };
-    let Some(project) = b.results.get(index).cloned() else { return };
+    let Some(project) = b.results.get(index).cloned() else {
+        return;
+    };
     let pending = match (&b.provider, project) {
-        (Provider::Modrinth(_), Project::Modrinth(p)) => PendingInstall::ModrinthLatest { project: p },
+        (Provider::Modrinth(_), Project::Modrinth(p)) => {
+            PendingInstall::ModrinthLatest { project: p }
+        }
         (Provider::CurseForge, Project::CurseForge(h)) => PendingInstall::CurseForgeLatest {
             project_id: h.id,
             name: h.name,
@@ -641,7 +679,9 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         let shared = state::lock(&s.shared);
         let inst = shared.instances.get(&s.instance_id).cloned();
         (
-            inst.as_ref().map(|i| i.name.clone()).unwrap_or_else(|| s.instance_id.clone()),
+            inst.as_ref()
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| s.instance_id.clone()),
             inst.as_ref()
                 .map(|i| {
                     prism_core::launch::LaunchSettings::for_instance(i, &shared.paths).mc_version
@@ -675,12 +715,10 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         .border(1.0, p.border)
         .hover_fill(p.hover)
         .press_fill(p.press)
-        .on_press(move |s: &mut InstanceWin| {
-            match host {
-                Host::Mods => s.mods.browser = None,
-                Host::ResourcePacks => s.resource_packs.browser = None,
-                Host::ShaderPacks => s.shader_packs.browser = None,
-            }
+        .on_press(move |s: &mut InstanceWin| match host {
+            Host::Mods => s.mods.browser = None,
+            Host::ResourcePacks => s.resource_packs.browser = None,
+            Host::ShaderPacks => s.shader_packs.browser = None,
         })
         .child(text("Back to installed").font(type_::LABEL).color(p.text));
 
@@ -767,7 +805,7 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                 .color(p.accent)
                 .px(12.0)
                 .pb(4.0)
-                .truncate(),
+                .wrap(),
         );
     }
 
@@ -776,10 +814,7 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         let (id, title, description, downloads) = project.details();
         let key = project.key();
         let is_installing = b.installing.contains(&key);
-        let expanded_here = b
-            .expanded
-            .as_ref()
-            .is_some_and(|e| e.project_key == key);
+        let expanded_here = b.expanded.as_ref().is_some_and(|e| e.project_key == key);
 
         list = list.child(
             row()
@@ -811,7 +846,11 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                 )
                 .child(row_button_pub(
                     format!("install-{id}"),
-                    if is_installing { "Installing…" } else { "Install" },
+                    if is_installing {
+                        "Installing…"
+                    } else {
+                        "Install"
+                    },
                     p,
                     !running && !is_installing,
                     move |s: &mut InstanceWin| press_install(s, host, index),
@@ -873,7 +912,9 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                                 },
                                 p,
                                 !running && !option_installing,
-                                move |s: &mut InstanceWin| press_install_option(s, host, option_index),
+                                move |s: &mut InstanceWin| {
+                                    press_install_option(s, host, option_index)
+                                },
                             )),
                     );
                 }
