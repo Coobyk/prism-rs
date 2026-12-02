@@ -3,8 +3,8 @@
 //! `launch/` + `MinecraftInstance::createLaunchTask` (direct java exec
 //! instead of the bundled launcher agent).
 
-use crate::meta::{self, VersionData};
 use crate::loaders::{self, Loader};
+use crate::meta::{self, VersionData};
 use crate::net::{DownloadRequest, Downloader, NetError};
 use crate::profile::{LaunchProfile, ResolvedLibrary, LEGACY_GAME_ARGUMENTS};
 use crate::version_components::{self, ArchiveKind, Pack};
@@ -188,16 +188,26 @@ impl LaunchSettings {
         };
         self.min_memory_mb = number("OverrideMemory", "MinMemAlloc", 512, self.min_memory_mb);
         self.max_memory_mb = number("OverrideMemory", "MaxMemAlloc", 4096, self.max_memory_mb);
-        self.window_width = number("OverrideWindow", "MinecraftWinWidth", 854, self.window_width);
-        self.window_height = number("OverrideWindow", "MinecraftWinHeight", 480, self.window_height);
+        self.window_width = number(
+            "OverrideWindow",
+            "MinecraftWinWidth",
+            854,
+            self.window_width,
+        );
+        self.window_height = number(
+            "OverrideWindow",
+            "MinecraftWinHeight",
+            480,
+            self.window_height,
+        );
         let local_java = if cfg.get("OverrideJavaLocation").is_none() {
-            cfg.get("OverrideJavaPath")
-                .or_else(|| cfg.get("JavaPath"))
+            cfg.get("OverrideJavaPath").or_else(|| cfg.get("JavaPath"))
         } else {
             cfg.get("JavaPath")
         };
         // Imported automatic picks must not pin a stale Java installation.
-        let local_java = local_java.filter(|v| !v.is_empty() && cfg.get("AutomaticJava") != Some("true"));
+        let local_java =
+            local_java.filter(|v| !v.is_empty() && cfg.get("AutomaticJava") != Some("true"));
         let global_java = global.get("JavaPath").filter(|v| !v.is_empty());
         let java = match cfg.get("OverrideJavaLocation") {
             Some("true" | "1") => local_java,
@@ -211,7 +221,8 @@ impl LaunchSettings {
         if let Some(v) = cfg.get("IgnoreJavaCompatibility") {
             self.ignore_java_compatibility = v == "true" || v == "1";
         }
-        self.raw_jvm_args = choose("OverrideJavaArgs", "JvmArgs", Some("jvmArgs")).unwrap_or_default();
+        self.raw_jvm_args =
+            choose("OverrideJavaArgs", "JvmArgs", Some("jvmArgs")).unwrap_or_default();
         self.extra_jvm_args = split_args(&self.raw_jvm_args).unwrap_or_default();
         self.pre_launch_command =
             choose("OverrideCommands", "PreLaunchCommand", None).unwrap_or_default();
@@ -220,7 +231,9 @@ impl LaunchSettings {
         self.post_exit_command =
             choose("OverrideCommands", "PostExitCommand", None).unwrap_or_default();
         self.env = choose("OverrideEnv", "Env", None)
-            .and_then(|v| serde_json::from_str::<std::collections::BTreeMap<String, String>>(&v).ok())
+            .and_then(|v| {
+                serde_json::from_str::<std::collections::BTreeMap<String, String>>(&v).ok()
+            })
             .unwrap_or_default()
             .into_iter()
             .collect();
@@ -267,7 +280,11 @@ pub fn split_args(input: &str) -> Result<Vec<String>, String> {
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         if let Some(delimiter) = quote {
-            if ch == '\\' && chars.peek().is_some_and(|next| *next == delimiter || *next == '\\') {
+            if ch == '\\'
+                && chars
+                    .peek()
+                    .is_some_and(|next| *next == delimiter || *next == '\\')
+            {
                 current.push(chars.next().unwrap());
             } else if ch == delimiter {
                 quote = None;
@@ -310,15 +327,103 @@ pub enum LaunchError {
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Minecraft {mc} needs Java {}, but {} is Java {found}", join_majors(required), path.display())]
-    IncompatibleJava { mc: String, path: PathBuf, found: u32, required: Vec<u32> },
+    IncompatibleJava {
+        mc: String,
+        path: PathBuf,
+        found: u32,
+        required: Vec<u32>,
+    },
     #[error("java download: {0}")]
     JavaDownload(#[from] crate::java::JavaDownloadError),
+    #[error("{0}")]
+    JavaCheck(#[from] crate::java::JavaCheckError),
+    #[error("Minecraft {mc} needs a {expected} Java, but {path} is {found}")]
+    WrongBitness {
+        mc: String,
+        path: PathBuf,
+        expected: &'static str,
+        found: &'static str,
+    },
     #[error("could not prepare {loader:?}: {message}")]
     Loader { loader: Loader, message: String },
 }
 
 fn join_majors(majors: &[u32]) -> String {
-    majors.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
+    majors
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+fn java_install_progress_message(
+    event: crate::java::JavaInstallProgress,
+    last_percent: &mut Option<usize>,
+) -> Option<String> {
+    match event {
+        crate::java::JavaInstallProgress::FetchingMetadata { major } => {
+            Some(format!("Checking Java {major} runtime metadata"))
+        }
+        crate::java::JavaInstallProgress::DownloadingRuntime { name } => {
+            *last_percent = None;
+            Some(format!("Downloading Java runtime {name}"))
+        }
+        crate::java::JavaInstallProgress::FileFinished { finished, total } => {
+            if total == 0 {
+                return None;
+            }
+            let percent = finished.saturating_mul(100) / total;
+            let report = percent == 100 || last_percent.is_none_or(|last| percent / 10 > last / 10);
+            if report {
+                *last_percent = Some(percent);
+                Some(format!(
+                    "Downloading Java runtime files: {finished}/{total} ({percent}%)"
+                ))
+            } else {
+                None
+            }
+        }
+        crate::java::JavaInstallProgress::ExtractingRuntime { name } => {
+            Some(format!("Extracting Java runtime {name}"))
+        }
+        crate::java::JavaInstallProgress::Installed { name, cached } => Some(if cached {
+            format!("Using cached Java runtime {name}")
+        } else {
+            format!("Installed Java runtime {name}")
+        }),
+    }
+}
+
+/// The launch crash condition shared by the UI monitor and tests. A nonzero
+/// process status is a crash; newly written crash reports make the run a
+/// crash even when the process itself exited with status zero. A kill the
+/// user requested is an intentional stop, not a crash.
+pub fn crash_reason(
+    status_success: bool,
+    status_description: &str,
+    crash_report_count: usize,
+    user_killed: bool,
+) -> Option<String> {
+    if user_killed {
+        return None;
+    }
+    let reports = match crash_report_count {
+        0 => None,
+        1 => Some("1 crash report".to_string()),
+        count => Some(format!("{count} crash reports")),
+    };
+    match (status_success, reports) {
+        (true, None) => None,
+        (true, Some(reports)) => Some(format!(
+            "Minecraft exited with status zero but wrote {reports}"
+        )),
+        (false, None) => Some(format!(
+            "Minecraft exited abnormally ({status_description})"
+        )),
+        (false, Some(reports)) => Some(format!(
+            "Minecraft exited abnormally ({status_description}) and wrote {reports}"
+        )),
+    }
 }
 
 /// A fully prepared launch: resolved command line, ready to spawn.
@@ -336,7 +441,12 @@ pub struct PreparedLaunch {
 pub type HookOutput = Box<dyn FnMut(String)>;
 
 impl PreparedLaunch {
-    fn hook(&self, script: &str, label: &'static str, output: Option<HookOutput>) -> std::io::Result<()> {
+    fn hook(
+        &self,
+        script: &str,
+        label: &'static str,
+        output: Option<HookOutput>,
+    ) -> std::io::Result<()> {
         use std::process::Stdio;
 
         if script.trim().is_empty() {
@@ -411,7 +521,12 @@ impl PreparedLaunch {
             "cd {} || exit $?\n",
             shell_quote(&self.working_dir.to_string_lossy())
         ));
-        let command = self.command.iter().map(|v| shell_quote(v)).collect::<Vec<_>>().join(" ");
+        let command = self
+            .command
+            .iter()
+            .map(|v| shell_quote(v))
+            .collect::<Vec<_>>()
+            .join(" ");
         script.push_str(&format!("{prefix} {command}\nstatus=$?\n"));
         if !self.post_exit_command.trim().is_empty() {
             script.push_str(&format!(
@@ -428,10 +543,7 @@ impl PreparedLaunch {
         self.spawn_with(None, std::process::Command::spawn)
     }
 
-    pub fn spawn_with_output(
-        &self,
-        output: HookOutput,
-    ) -> std::io::Result<std::process::Child> {
+    pub fn spawn_with_output(&self, output: HookOutput) -> std::io::Result<std::process::Child> {
         self.spawn_with(Some(output), std::process::Command::spawn)
     }
 
@@ -503,7 +615,11 @@ impl Launcher {
         let version_id = version_components::version_id(version_id)?;
         let _metadata_lock = self.paths.lock_metadata_cache()?;
         // Cached?
-        let cache_path = self.paths.metadata_dir().join("net.minecraft").join(format!("{version_id}.json"));
+        let cache_path = self
+            .paths
+            .metadata_dir()
+            .join("net.minecraft")
+            .join(format!("{version_id}.json"));
         if let Ok(text) = tokio::fs::read_to_string(&cache_path).await {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Ok(vd) = VersionData::from_json(&json) {
@@ -540,16 +656,28 @@ impl Launcher {
             return Err(std::io::Error::other("Unknown LWJGL component.").into());
         }
         let _metadata_lock = self.paths.lock_metadata_cache()?;
-        let cache = self.paths.metadata_dir().join(uid).join(format!("{version}.json"));
-        let cached = tokio::fs::read(&cache).await.ok()
+        let cache = self
+            .paths
+            .metadata_dir()
+            .join(uid)
+            .join(format!("{version}.json"));
+        let cached = tokio::fs::read(&cache)
+            .await
+            .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .filter(|json| json["uid"] == uid && json["version"] == version && json["libraries"].is_array());
+            .filter(|json| {
+                json["uid"] == uid && json["version"] == version && json["libraries"].is_array()
+            });
         let fetched = cached.is_none();
         let mut json = match cached {
             Some(json) => json,
-            None => self.downloader
-                .get_json(&format!("https://meta.prismlauncher.org/v1/{uid}/{version}.json"))
-                .await?,
+            None => {
+                self.downloader
+                    .get_json(&format!(
+                        "https://meta.prismlauncher.org/v1/{uid}/{version}.json"
+                    ))
+                    .await?
+            }
         };
         if json["uid"] != uid || json["version"] != version || !json["libraries"].is_array() {
             return Err(std::io::Error::other("Invalid LWJGL component metadata.").into());
@@ -559,16 +687,24 @@ impl Launcher {
         for lib in json["libraries"].as_array_mut().unwrap() {
             let spec = lib["name"].as_str().unwrap_or_default();
             let segments = spec.split(':').collect::<Vec<_>>();
-            if segments.len() != 3 || segments.iter().any(|part| version_components::version_id(part).is_err()) {
+            if segments.len() != 3
+                || segments
+                    .iter()
+                    .any(|part| version_components::version_id(part).is_err())
+            {
                 return Err(std::io::Error::other("Invalid LWJGL library coordinate.").into());
             }
             let coordinate = if let Some((name, classifier)) = segments[1].split_once("-natives-") {
-                format!("{}:{name}:{}:natives-{classifier}", segments[0], segments[2])
+                format!(
+                    "{}:{name}:{}:natives-{classifier}",
+                    segments[0], segments[2]
+                )
             } else {
                 spec.to_owned()
             };
             if lib["downloads"]["artifact"].is_object() {
-                lib["downloads"]["artifact"]["path"] = serde_json::json!(meta::maven_path(&coordinate));
+                lib["downloads"]["artifact"]["path"] =
+                    serde_json::json!(meta::maven_path(&coordinate));
             }
         }
         let data = VersionData::from_json(&json)?;
@@ -581,82 +717,212 @@ impl Launcher {
         Ok(data)
     }
 
-    /// Download everything the profile needs, then extract natives.
     /// Point `settings.java_path` at a Java that can run `profile` and return
-    /// a log line saying which. A Java the user configured is only verified;
-    /// otherwise a launcher-managed runtime, then any detected install with
-    /// a compatible major, then a fresh download of Mojang's runtime is used.
+    /// a log line saying which. Resolution order is: an explicit user setting,
+    /// a compatible system installation, a cached launcher-managed runtime,
+    /// then a runtime downloaded through Prism's `net.minecraft.java` metadata.
+    /// Every candidate is executed before launch; wrong bitness and an
+    /// incompatible major are hard failures unless compatibility checking is
+    /// explicitly disabled (the bitness check always remains fatal).
     /// Mirrors `AutoInstallJava` + `VerifyJavaInstall`.
-    pub async fn resolve_java(&self, settings: &mut LaunchSettings, profile: &LaunchProfile) -> Result<String, LaunchError> {
-        let majors = profile.compatible_java_majors();
-        if majors.is_empty() {
-            return Ok(format!("Using Java at {} (the version names no required Java)", settings.java_path.display()));
+    pub async fn resolve_java(
+        &self,
+        settings: &mut LaunchSettings,
+        profile: &LaunchProfile,
+    ) -> Result<String, LaunchError> {
+        self.resolve_java_with_progress(settings, profile, |_| {})
+            .await
+    }
+
+    pub async fn resolve_java_with_progress(
+        &self,
+        settings: &mut LaunchSettings,
+        profile: &LaunchProfile,
+        mut progress: impl FnMut(String),
+    ) -> Result<String, LaunchError> {
+        let metadata_majors = profile.compatible_java_majors();
+        let inferred = metadata_majors.is_empty();
+        let majors = if inferred {
+            crate::java::compatible_java_majors_for_minecraft(&profile.minecraft_version)
+        } else {
+            metadata_majors
+        };
+
+        enum JavaSource {
+            Explicit,
+            System,
+            Runtime {
+                component: String,
+                vendor: String,
+                cached: bool,
+            },
+            Default,
         }
-        let mut downloaded = None;
+
+        let mut source = if settings.java_path_explicit {
+            JavaSource::Explicit
+        } else {
+            JavaSource::Default
+        };
         if !settings.java_path_explicit {
             let java_dir = self.paths.java_dir();
-            let managed = profile
-                .java_component
-                .as_deref()
-                .and_then(|component| crate::java::runtime_java_binary(&java_dir.join(component)));
-            let java = match managed {
-                Some(java) => Some(java),
-                None => {
-                    let majors = majors.clone();
-                    let java_dir = java_dir.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let installs = crate::java::detect_installs(&[java_dir]);
-                        crate::java::compatible_install(&installs, &majors).map(|java| java.path.clone())
-                    })
-                    .await
-                    .ok()
-                    .flatten()
+            let installs = tokio::task::spawn_blocking(crate::java::detect_system_installs)
+                .await
+                .ok()
+                .unwrap_or_default();
+            if let Some(java) = crate::java::compatible_install(&installs, &majors) {
+                settings.java_path = java.path.clone();
+                source = JavaSource::System;
+            } else {
+                let scan_dir = java_dir.clone();
+                let boundary = java_dir.clone();
+                let needed = majors.clone();
+                let cached = tokio::task::spawn_blocking(move || {
+                    let installs = crate::java::detect_installs(&[scan_dir]);
+                    crate::java::compatible_install(&installs, &needed)
+                        .filter(|java| java.path.starts_with(&boundary))
+                        .map(|java| java.path.clone())
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(java) = cached {
+                    let component = java
+                        .strip_prefix(&java_dir)
+                        .ok()
+                        .and_then(|relative| relative.components().next())
+                        .and_then(|component| component.as_os_str().to_str())
+                        .unwrap_or("launcher-managed")
+                        .to_owned();
+                    settings.java_path = java;
+                    source = JavaSource::Runtime {
+                        component,
+                        vendor: "launcher-managed".into(),
+                        cached: true,
+                    };
+                } else if settings.auto_java_download {
+                    progress(
+                        "No compatible system Java found; checking launcher-managed runtimes"
+                            .to_string(),
+                    );
+                    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                    let java_dir = self.paths.java_dir();
+                    let install = crate::java::install_java_runtime(
+                        &self.downloader,
+                        &java_dir,
+                        profile.java_component.as_deref(),
+                        &majors,
+                        tx,
+                    );
+                    let forward = async {
+                        let mut last_percent: Option<usize> = None;
+                        while let Some(event) = rx.recv().await {
+                            if let Some(message) =
+                                java_install_progress_message(event, &mut last_percent)
+                            {
+                                progress(message);
+                            }
+                        }
+                    };
+                    let (runtime, ()) = tokio::join!(install, forward);
+                    let runtime = runtime?;
+                    settings.java_path = runtime.java.clone();
+                    source = JavaSource::Runtime {
+                        component: runtime.component,
+                        vendor: runtime.vendor,
+                        cached: runtime.cached,
+                    };
+                } else {
+                    progress(
+                        "No compatible system Java found; automatic Java download is disabled"
+                            .to_string(),
+                    );
                 }
-            };
-            if let Some(java) = java {
-                settings.java_path = java;
-            } else if let (true, Some(component)) = (settings.auto_java_download, profile.java_component.as_deref()) {
-                settings.java_path =
-                    crate::java::install_mojang_runtime(&self.downloader, &java_dir, component).await?;
-                downloaded = Some(component);
             }
         }
 
         let java_path = settings.java_path.clone();
-        let found = tokio::task::spawn_blocking(move || crate::java::check_java(&java_path)).await.ok().flatten();
+        let validation =
+            tokio::task::spawn_blocking(move || crate::java::validate_java(&java_path))
+                .await
+                .map_err(std::io::Error::other)??;
+        if validation.bitness != crate::java::Bitness::Unknown
+            && validation.bitness != crate::java::host_bitness()
+        {
+            return Err(LaunchError::WrongBitness {
+                mc: profile.minecraft_version.clone(),
+                path: settings.java_path.clone(),
+                expected: crate::java::host_bitness().label(),
+                found: validation.bitness.label(),
+            });
+        }
+
         let path = settings.java_path.display();
-        match found {
-            Some(version) if majors.contains(&version.major) => Ok(match downloaded {
-                Some(component) => format!("Downloaded Mojang's {component} runtime (Java {}) to {path}", version.raw),
-                None => format!("Using Java {} at {path}", version.raw),
-            }),
-            Some(version) if settings.ignore_java_compatibility => Ok(format!(
+        if !majors.is_empty() && !majors.contains(&validation.version.major) {
+            if !settings.ignore_java_compatibility {
+                return Err(LaunchError::IncompatibleJava {
+                    mc: profile.minecraft_version.clone(),
+                    path: settings.java_path.clone(),
+                    found: validation.version.major,
+                    required: majors,
+                });
+            }
+            return Ok(format!(
                 "Warning: Minecraft {} needs Java {}, but {path} is Java {}; launching anyway because the compatibility check is off",
                 profile.minecraft_version,
                 join_majors(&majors),
-                version.major
-            )),
-            Some(version) => Err(LaunchError::IncompatibleJava {
-                mc: profile.minecraft_version.clone(),
-                path: settings.java_path.clone(),
-                found: version.major,
-                required: majors,
-            }),
-            None => Ok(format!("Warning: could not read the Java version of {path}; launching anyway")),
+                validation.version.major
+            ));
         }
+
+        let architecture = validation
+            .architecture
+            .as_deref()
+            .map(|arch| format!("{arch}, "))
+            .unwrap_or_default();
+        let bitness = validation.bitness.label();
+        let inferred_note = if inferred && !majors.is_empty() {
+            "; requirement inferred from the Minecraft version"
+        } else {
+            ""
+        };
+        let unknown_bitness = if validation.bitness == crate::java::Bitness::Unknown {
+            " (bitness could not be determined)"
+        } else {
+            ""
+        };
+        Ok(match source {
+            JavaSource::Explicit => format!(
+                "Using configured Java {} at {path} ({architecture}{bitness}){unknown_bitness}{inferred_note}",
+                validation.version.raw
+            ),
+            JavaSource::System => format!(
+                "Using system Java {} at {path} ({architecture}{bitness}){unknown_bitness}{inferred_note}",
+                validation.version.raw
+            ),
+            JavaSource::Runtime { component, vendor, cached } if cached => format!(
+                "Using cached {vendor} {component} runtime (Java {}, {architecture}{bitness}) at {path}{unknown_bitness}{inferred_note}",
+                validation.version.raw
+            ),
+            JavaSource::Runtime { component, vendor, .. } => format!(
+                "Downloaded {vendor} {component} runtime (Java {}, {architecture}{bitness}) to {path}{unknown_bitness}{inferred_note}",
+                validation.version.raw
+            ),
+            JavaSource::Default => format!(
+                "Using Java {} at {path} ({architecture}{bitness}){unknown_bitness}{inferred_note}",
+                validation.version.raw
+            ),
+        })
     }
 
     async fn ensure_client_jar(&self, version: &str) -> Result<PathBuf, LaunchError> {
         let client_jar = self.client_jar_path(version);
         if !client_jar.exists() {
-            let url = self
-                .cached_client_url(version)
-                .await
-                .unwrap_or_else(|| {
-                    format!(
-                        "https://s3.amazonaws.com/Minecraft.Download/versions/{version}/{version}.jar"
-                    )
-                });
+            let url = self.cached_client_url(version).await.unwrap_or_else(|| {
+                format!(
+                    "https://s3.amazonaws.com/Minecraft.Download/versions/{version}/{version}.jar"
+                )
+            });
             self.downloader
                 .download(&DownloadRequest::new(url, &client_jar))
                 .await?;
@@ -664,7 +930,11 @@ impl Launcher {
         Ok(client_jar)
     }
 
-    pub async fn prepare_files(&self, profile: &LaunchProfile, settings: &LaunchSettings) -> Result<(), LaunchError> {
+    pub async fn prepare_files(
+        &self,
+        profile: &LaunchProfile,
+        settings: &LaunchSettings,
+    ) -> Result<(), LaunchError> {
         if profile.component_main_jar.is_none() {
             let _metadata_lock = self.paths.lock_metadata_cache()?;
             self.ensure_client_jar(&profile.minecraft_version).await?;
@@ -714,9 +984,7 @@ impl Launcher {
                 .into());
             }
         }
-        self.downloader
-            .download_all(requests, 8, |_| {})
-            .await?;
+        self.downloader.download_all(requests, 8, |_| {}).await?;
 
         // Asset index + objects.
         if let Some((index_url, index_sha1)) = &profile.asset_index {
@@ -753,18 +1021,28 @@ impl Launcher {
                         continue;
                     }
                     asset_requests.push(DownloadRequest::new(
-                        format!("https://resources.download.minecraft.net/{}/{}", &hash[..2], hash),
+                        format!(
+                            "https://resources.download.minecraft.net/{}/{}",
+                            &hash[..2],
+                            hash
+                        ),
                         dest,
                     ));
                 }
             }
             // Assets are big; tolerate individual failures by re-checking at
             // launch time in offline mode.
-            let _ = self.downloader.download_all(asset_requests, 16, |_| {}).await;
+            let _ = self
+                .downloader
+                .download_all(asset_requests, 16, |_| {})
+                .await;
         }
 
         // Extract natives.
-        let natives_dir = profile.natives_override.clone().unwrap_or_else(|| settings.game_dir.join("bin"));
+        let natives_dir = profile
+            .natives_override
+            .clone()
+            .unwrap_or_else(|| settings.game_dir.join("bin"));
         tokio::fs::create_dir_all(&natives_dir).await?;
         for native in &profile.natives {
             let jar = self.library_path(settings, &native.path);
@@ -776,7 +1054,11 @@ impl Launcher {
     }
 
     pub fn client_jar_path(&self, version: &str) -> PathBuf {
-        self.paths.cache_dir().join("versions").join(version).join(format!("{version}.jar"))
+        self.paths
+            .cache_dir()
+            .join("versions")
+            .join(version)
+            .join(format!("{version}.jar"))
     }
 
     fn library_path(&self, settings: &LaunchSettings, path: &Path) -> PathBuf {
@@ -796,9 +1078,15 @@ impl Launcher {
         progress: impl FnMut(String),
     ) -> Result<LaunchProfile, LaunchError> {
         let _metadata_lock = self.paths.lock_metadata_cache()?;
-        self.prepare_instance_with_loader(settings, loader, progress, |loader, version| async move {
-            loaders::fetch_loader_profile(&self.downloader.client(), &loader, &version).await
-        }).await
+        self.prepare_instance_with_loader(
+            settings,
+            loader,
+            progress,
+            |loader, version| async move {
+                loaders::fetch_loader_profile(&self.downloader.client(), &loader, &version).await
+            },
+        )
+        .await
     }
 
     async fn prepare_instance_with_loader<F, Fut>(
@@ -841,7 +1129,13 @@ impl Launcher {
         };
         let mut loader_applied = false;
         for (uid, version) in components {
-            let is_loader = matches!(uid.as_str(), "net.fabricmc.fabric-loader" | "org.quiltmc.quilt-loader" | "net.minecraftforge" | "net.neoforged");
+            let is_loader = matches!(
+                uid.as_str(),
+                "net.fabricmc.fabric-loader"
+                    | "org.quiltmc.quilt-loader"
+                    | "net.minecraftforge"
+                    | "net.neoforged"
+            );
             if is_loader && loader_applied {
                 progress(format!("Warning: ignoring additional loader component {uid}; the first enabled loader takes precedence."));
                 continue;
@@ -867,11 +1161,17 @@ impl Launcher {
                 patch.apply(&mut profile, &settings.instance_dir)?;
                 continue;
             }
-            if (uid != version_components::MINECRAFT && !is_loader
+            if (uid != version_components::MINECRAFT
+                && !is_loader
                 && pack.as_ref().is_some_and(|pack| pack.dependency_only(&uid)))
-                || matches!(uid.as_str(), "net.fabricmc.intermediary" | "org.quiltmc.hashed")
+                || matches!(
+                    uid.as_str(),
+                    "net.fabricmc.intermediary" | "org.quiltmc.hashed"
+                )
             {
-                progress(format!("Using implicit dependency {uid} from the Minecraft/loader profile"));
+                progress(format!(
+                    "Using implicit dependency {uid} from the Minecraft/loader profile"
+                ));
                 continue;
             }
             if uid == version_components::MINECRAFT {
@@ -904,26 +1204,35 @@ impl Launcher {
                 progress(format!("Using {uid} {version}"));
                 continue;
             }
-            let loader =
-                match uid.as_str() {
-                    "net.fabricmc.fabric-loader" => Loader::Fabric { version },
-                    "org.quiltmc.quilt-loader" => Loader::Quilt { version },
-                    "net.minecraftforge" => Loader::Forge { version },
-                    "net.neoforged" => Loader::NeoForge { version },
-                    _ => {
-                        progress(format!("Warning: component {uid} has no local patch or supported metadata resolver; ignoring it for compatibility."));
-                        continue;
-                    }
-                };
+            let loader = match uid.as_str() {
+                "net.fabricmc.fabric-loader" => Loader::Fabric { version },
+                "org.quiltmc.quilt-loader" => Loader::Quilt { version },
+                "net.minecraftforge" => Loader::Forge { version },
+                "net.neoforged" => Loader::NeoForge { version },
+                _ => {
+                    progress(format!("Warning: component {uid} has no local patch or supported metadata resolver; ignoring it for compatibility."));
+                    continue;
+                }
+            };
             loader_applied = true;
             progress(format!("Preparing loader: {loader:?}"));
             let version = settings.mc_version.clone();
             if !crate::modplatform::technic::apply_forge_patch(
-                &mut profile, &settings.instance_dir, &settings.game_dir, &loader,
-            ).map_err(|error| LaunchError::Loader { loader: loader.clone(), message: error.to_string() })? {
+                &mut profile,
+                &settings.instance_dir,
+                &settings.game_dir,
+                &loader,
+            )
+            .map_err(|error| LaunchError::Loader {
+                loader: loader.clone(),
+                message: error.to_string(),
+            })? {
                 let overlay = match &loader {
                     Loader::Forge { .. } | Loader::NeoForge { .. } => {
-                        progress(self.resolve_java(settings, &profile).await?);
+                        let message = self
+                            .resolve_java_with_progress(settings, &profile, &mut progress)
+                            .await?;
+                        progress(message);
                         let versions_dir = settings.game_dir.join("versions").join(&version);
                         let destination = versions_dir.join(format!("{version}.jar"));
                         if !destination.exists() {
@@ -947,7 +1256,10 @@ impl Launcher {
             }
         }
 
-        progress(self.resolve_java(settings, &profile).await?);
+        let message = self
+            .resolve_java_with_progress(settings, &profile, &mut progress)
+            .await?;
+        progress(message);
 
         crate::modplatform::atlauncher::apply_launch(&settings.instance_dir, &mut profile)?;
         progress(format!(
@@ -956,8 +1268,10 @@ impl Launcher {
             profile.libraries.len(),
             profile.natives.len()
         ));
-        if matches!(settings.quick_play, Some(QuickPlayTarget::Singleplayer { .. }))
-            && !profile.supports_quick_play_singleplayer()
+        if matches!(
+            settings.quick_play,
+            Some(QuickPlayTarget::Singleplayer { .. })
+        ) && !profile.supports_quick_play_singleplayer()
         {
             progress(format!(
                 "Minecraft {} does not support Quick Play singleplayer; launching to the title screen",
@@ -1013,8 +1327,16 @@ impl Launcher {
     }
 
     async fn cached_client_url(&self, version: &str) -> Option<String> {
-        let p = self.paths.metadata_dir().join("net.minecraft").join(format!("{version}.client-url"));
-        tokio::fs::read_to_string(p).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        let p = self
+            .paths
+            .metadata_dir()
+            .join("net.minecraft")
+            .join(format!("{version}.client-url"));
+        tokio::fs::read_to_string(p)
+            .await
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 
     /// Full prepare: version data + files + command line.
@@ -1035,8 +1357,14 @@ impl Launcher {
         profile: &LaunchProfile,
     ) -> PreparedLaunch {
         let libraries_dir = self.paths.libraries_dir();
-        let natives_dir = profile.natives_override.clone().unwrap_or_else(|| settings.game_dir.join("bin"));
-        let client_jar = profile.client_override.clone().unwrap_or_else(|| self.client_jar_path(&profile.minecraft_version));
+        let natives_dir = profile
+            .natives_override
+            .clone()
+            .unwrap_or_else(|| settings.game_dir.join("bin"));
+        let client_jar = profile
+            .client_override
+            .clone()
+            .unwrap_or_else(|| self.client_jar_path(&profile.minecraft_version));
 
         // Classpath entries: prefer libraries installed by loader installers
         // inside the instance (game_dir/libraries), then the shared cache.
@@ -1046,7 +1374,12 @@ impl Launcher {
             .map(|p| self.library_path(settings, p).to_string_lossy().to_string())
             .collect();
         classpath.push(client_jar.to_string_lossy().to_string());
-        classpath.extend(profile.extra_classpath.iter().map(|path| path.to_string_lossy().into_owned()));
+        classpath.extend(
+            profile
+                .extra_classpath
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned()),
+        );
         let classpath_str = classpath.join(if cfg!(windows) { ";" } else { ":" });
 
         let assets_root = self.paths.assets_dir();
@@ -1054,26 +1387,47 @@ impl Launcher {
 
         let mut tokens: std::collections::BTreeMap<String, String> = Default::default();
         tokens.insert("version_name".into(), profile.minecraft_version.clone());
-        tokens.insert("version_type".into(), profile.version_type.clone().unwrap_or_default());
-        tokens.insert("game_directory".into(), settings.game_dir.to_string_lossy().to_string());
-        tokens.insert("assets_root".into(), assets_root.to_string_lossy().to_string());
+        tokens.insert(
+            "version_type".into(),
+            profile.version_type.clone().unwrap_or_default(),
+        );
+        tokens.insert(
+            "game_directory".into(),
+            settings.game_dir.to_string_lossy().to_string(),
+        );
+        tokens.insert(
+            "assets_root".into(),
+            assets_root.to_string_lossy().to_string(),
+        );
         tokens.insert("assets_index_name".into(), profile.assets_id.clone());
         tokens.insert(
             "game_assets".into(),
             if profile.is_legacy() {
                 game_assets.to_string_lossy().to_string()
             } else {
-                assets_root.join("virtual/legacy").to_string_lossy().to_string()
+                assets_root
+                    .join("virtual/legacy")
+                    .to_string_lossy()
+                    .to_string()
             },
         );
-        tokens.insert("library_directory".into(), libraries_dir.to_string_lossy().to_string());
+        tokens.insert(
+            "library_directory".into(),
+            libraries_dir.to_string_lossy().to_string(),
+        );
         tokens.insert(
             "classpath_separator".into(),
             if cfg!(windows) { ";" } else { ":" }.to_string(),
         );
-        tokens.insert("natives_directory".into(), natives_dir.to_string_lossy().to_string());
+        tokens.insert(
+            "natives_directory".into(),
+            natives_dir.to_string_lossy().to_string(),
+        );
         tokens.insert("launcher_name".into(), LAUNCHER_NAME.to_string());
-        tokens.insert("launcher_version".into(), env!("CARGO_PKG_VERSION").to_string());
+        tokens.insert(
+            "launcher_version".into(),
+            env!("CARGO_PKG_VERSION").to_string(),
+        );
         tokens.insert("user_properties".into(), "{}".to_string());
         if let Some(session) = session {
             tokens.insert("auth_player_name".into(), session.player_name.clone());
@@ -1131,7 +1485,11 @@ impl Launcher {
         let mut jvm_done_library_path = false;
         if let Some(args) = &profile.modern_arguments {
             let features = Default::default();
-            for arg in args.jvm.iter().chain(args.default_user_jvm.iter().filter(|_| settings.extra_jvm_args.is_empty())) {
+            for arg in args.jvm.iter().chain(
+                args.default_user_jvm
+                    .iter()
+                    .filter(|_| settings.extra_jvm_args.is_empty()),
+            ) {
                 match arg {
                     meta::ArgValue::Str(s) => command.push(substitute(s)),
                     meta::ArgValue::Conditional { value, rules } => {
@@ -1201,7 +1559,10 @@ impl Launcher {
                 }
             }
         } else {
-            let legacy = profile.legacy_arguments.as_deref().unwrap_or(LEGACY_GAME_ARGUMENTS);
+            let legacy = profile
+                .legacy_arguments
+                .as_deref()
+                .unwrap_or(LEGACY_GAME_ARGUMENTS);
             for arg in legacy.split_whitespace() {
                 command.push(substitute(arg));
             }
@@ -1226,9 +1587,18 @@ impl Launcher {
         let mut env = vec![
             ("INST_NAME".into(), settings.instance_name.clone()),
             ("INST_ID".into(), settings.instance_id.clone()),
-            ("INST_DIR".into(), settings.instance_dir.to_string_lossy().into_owned()),
-            ("INST_MC_DIR".into(), settings.game_dir.to_string_lossy().into_owned()),
-            ("INST_JAVA".into(), settings.java_path.to_string_lossy().into_owned()),
+            (
+                "INST_DIR".into(),
+                settings.instance_dir.to_string_lossy().into_owned(),
+            ),
+            (
+                "INST_MC_DIR".into(),
+                settings.game_dir.to_string_lossy().into_owned(),
+            ),
+            (
+                "INST_JAVA".into(),
+                settings.java_path.to_string_lossy().into_owned(),
+            ),
             ("INST_JAVA_ARGS".into(), java_args),
             ("NO_COLOR".into(), "1".into()),
         ];
@@ -1306,12 +1676,19 @@ mod tests {
     #[tokio::test]
     async fn activating_lwjgl_before_minecraft_prepares_the_selected_override() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
+        let paths = Paths {
+            root: dir.path().into(),
+        };
         let instance = crate::InstanceList::create(&paths, "LWJGL", "default", "1.20.1").unwrap();
-        std::fs::write(instance.root.join("mmc-pack.json"), serde_json::json!({"formatVersion":1,"components":[
-            {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true,"opaque":true},
-            {"uid":"net.minecraft","version":"1.20.1","important":true}
-        ]}).to_string()).unwrap();
+        std::fs::write(
+            instance.root.join("mmc-pack.json"),
+            serde_json::json!({"formatVersion":1,"components":[
+                {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true,"opaque":true},
+                {"uid":"net.minecraft","version":"1.20.1","important":true}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
         Pack::load(&instance.root).unwrap().customize(version_components::MINECRAFT,
             &serde_json::json!({"uid":"net.minecraft","formatVersion":1,"version":"1.20.1","mainClass":"Main",
                 "mainJar":{"name":"custom:client:1","MMC-hint":"local"},
@@ -1322,18 +1699,29 @@ mod tests {
         let metadata = paths.metadata_dir().join("org.lwjgl3");
         std::fs::create_dir_all(&metadata).unwrap();
         std::fs::write(metadata.join("3.3.3.json"), serde_json::json!({"uid":"org.lwjgl3","version":"3.3.3","libraries":[{"name":"org.lwjgl:lwjgl:3.3.3"}]}).to_string()).unwrap();
-        let library = paths.libraries_dir().join(meta::maven_path("org.lwjgl:lwjgl:3.3.3"));
+        let library = paths
+            .libraries_dir()
+            .join(meta::maven_path("org.lwjgl:lwjgl:3.3.3"));
         std::fs::create_dir_all(library.parent().unwrap()).unwrap();
         std::fs::write(library, b"lwjgl").unwrap();
         let mut settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
-        let profile = launcher.prepare_instance(&mut settings, Loader::None, |_| {}).await.unwrap();
+        let profile = launcher
+            .prepare_instance(&mut settings, Loader::None, |_| {})
+            .await
+            .unwrap();
         assert_eq!(profile.libraries.len(), 1);
         assert_eq!(profile.libraries[0].spec, "org.lwjgl:lwjgl:3.3.3");
         let pack = Pack::load(&instance.root).unwrap();
-        assert_eq!(pack.components().map(|(uid, _)| uid).collect::<Vec<_>>(), ["net.minecraft", "org.lwjgl3"]);
+        assert_eq!(
+            pack.components().map(|(uid, _)| uid).collect::<Vec<_>>(),
+            ["net.minecraft", "org.lwjgl3"]
+        );
         assert!(!pack.dependency_only(version_components::LWJGL3));
-        let data: serde_json::Value = serde_json::from_reader(std::fs::File::open(instance.root.join("mmc-pack.json")).unwrap()).unwrap();
+        let data: serde_json::Value = serde_json::from_reader(
+            std::fs::File::open(instance.root.join("mmc-pack.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(data["components"][1]["opaque"], true);
     }
     #[tokio::test]
@@ -1341,7 +1729,9 @@ mod tests {
         use sha1::{Digest, Sha1};
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
+        let paths = Paths {
+            root: dir.path().into(),
+        };
         let instance = crate::InstanceList::create(&paths, "Cache", "default", "1.20.1").unwrap();
         let settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
@@ -1355,16 +1745,23 @@ mod tests {
         let url = format!("http://{}/artifact.jar", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let (mut connection, _) = listener.accept().unwrap();
-            connection.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            connection
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             let mut request = [0; 4096];
             connection.read(&mut request).unwrap();
-            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnew jar").unwrap();
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nnew jar")
+                .unwrap();
         });
         let mut profile = LaunchProfile {
             minecraft_version: "1.20.1".into(),
             component_artifacts: vec![crate::profile::ResolvedLibrary {
-                spec: "test:artifact:1".into(), path: cached.clone(), url: Some(url),
-                sha1: Some(hex::encode(Sha1::digest(b"new jar"))), native: false,
+                spec: "test:artifact:1".into(),
+                path: cached.clone(),
+                url: Some(url),
+                sha1: Some(hex::encode(Sha1::digest(b"new jar"))),
+                native: false,
             }],
             ..Default::default()
         };
@@ -1374,12 +1771,19 @@ mod tests {
         launcher.prepare_files(&profile, &settings).await.unwrap();
         profile.component_artifacts[0].url = None;
         profile.component_artifacts[0].sha1 = Some(hex::encode(Sha1::digest(b"different jar")));
-        assert!(launcher.prepare_files(&profile, &settings).await.unwrap_err().to_string().contains("checksum mismatch"));
+        assert!(launcher
+            .prepare_files(&profile, &settings)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("checksum mismatch"));
     }
     #[test]
     fn jvm_only_overlays_preserve_legacy_game_arguments() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
+        let paths = Paths {
+            root: dir.path().into(),
+        };
         let instance = crate::InstanceList::create(&paths, "Legacy", "default", "1.12.2").unwrap();
         let settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
@@ -1391,12 +1795,18 @@ mod tests {
             if loader {
                 profile.apply_loader(&VersionData::from_json(&patch).unwrap());
             } else {
-                crate::component::Component(patch).apply(&mut profile, &instance.root).unwrap();
+                crate::component::Component(patch)
+                    .apply(&mut profile, &instance.root)
+                    .unwrap();
             }
             let command = launcher.build_command(&settings, None, &profile).command;
             assert!(command.iter().any(|arg| arg == "-Dpatch=yes"));
             for flag in ["--username", "--accessToken", "--version"] {
-                assert_eq!(command.iter().filter(|arg| *arg == flag).count(), 1, "{flag}");
+                assert_eq!(
+                    command.iter().filter(|arg| *arg == flag).count(),
+                    1,
+                    "{flag}"
+                );
             }
             assert!(!command.iter().any(|arg| arg.contains("${auth_")));
         }
@@ -1404,8 +1814,11 @@ mod tests {
     #[tokio::test]
     async fn customize_supports_official_version_rules_and_default_user_jvm() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
-        let instance = crate::InstanceList::create(&paths, "Official", "default", "26.1.2").unwrap();
+        let paths = Paths {
+            root: dir.path().into(),
+        };
+        let instance =
+            crate::InstanceList::create(&paths, "Official", "default", "26.1.2").unwrap();
         let mut settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
         let cache = launcher.paths.metadata_dir().join("net.minecraft");
@@ -1417,11 +1830,20 @@ mod tests {
                 "game":["--username","${auth_player_name}"]
             }});
             std::fs::write(cache.join(format!("{version}.json")), document.to_string()).unwrap();
-            let patch = launcher.component_document(version_components::MINECRAFT, version).await.unwrap();
+            let patch = launcher
+                .component_document(version_components::MINECRAFT, version)
+                .await
+                .unwrap();
             let mut profile = LaunchProfile::default();
-            crate::component::Component(patch).apply(&mut profile, &instance.root).unwrap();
+            crate::component::Component(patch)
+                .apply(&mut profile, &instance.root)
+                .unwrap();
             settings.extra_jvm_args.clear();
-            assert!(launcher.build_command(&settings, None, &profile).command.iter().any(|arg| arg == "-XX:+UseZGC"));
+            assert!(launcher
+                .build_command(&settings, None, &profile)
+                .command
+                .iter()
+                .any(|arg| arg == "-XX:+UseZGC"));
             settings.extra_jvm_args = vec!["-XX:+UseG1GC".into()];
             let command = launcher.build_command(&settings, None, &profile).command;
             assert!(!command.iter().any(|arg| arg == "-XX:+UseZGC"));
@@ -1431,7 +1853,9 @@ mod tests {
     #[tokio::test]
     async fn prepare_uses_installer_local_libraries_without_download_urls() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
+        let paths = Paths {
+            root: dir.path().into(),
+        };
         let instance = crate::InstanceList::create(&paths, "Forge", "default", "1.7.10").unwrap();
         let settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
@@ -1445,17 +1869,27 @@ mod tests {
         let profile = LaunchProfile {
             minecraft_version: "1.7.10".into(),
             libraries: vec![crate::profile::ResolvedLibrary {
-                spec: "org.legacy:forge:1.7.10".into(), path: relative.clone(),
-                url: None, sha1: None, native: false,
+                spec: "org.legacy:forge:1.7.10".into(),
+                path: relative.clone(),
+                url: None,
+                sha1: None,
+                native: false,
             }],
             ..Default::default()
         };
         launcher.prepare_files(&profile, &settings).await.unwrap();
         let command = launcher.build_command(&settings, None, &profile).command;
-        assert!(command.iter().any(|arg| arg.contains(installed.to_str().unwrap())));
+        assert!(command
+            .iter()
+            .any(|arg| arg.contains(installed.to_str().unwrap())));
         assert!(!launcher.paths.libraries_dir().join(relative).exists());
         std::fs::remove_file(installed).unwrap();
-        assert!(launcher.prepare_files(&profile, &settings).await.unwrap_err().to_string().contains("Missing library"));
+        assert!(launcher
+            .prepare_files(&profile, &settings)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Missing library"));
     }
     use super::*;
 
@@ -1483,7 +1917,8 @@ mod tests {
                     printf 'background\n'
                     touch background-finished
                 ) >background.log 2>&1 &
-            "#.into(),
+            "#
+            .into(),
             command_error: None,
         };
         let (tx, rx) = mpsc::channel();
@@ -1500,13 +1935,19 @@ mod tests {
         runner.join().unwrap();
         let (caller, mut output) = result.unwrap().unwrap();
         output.sort_by(|(_, lhs), (_, rhs)| lhs.cmp(rhs));
-        assert_eq!(output, [
-            (caller, "Post-exit (stderr): diagnostic".into()),
-            (caller, "Post-exit (stdout): foreground".into()),
-        ]);
+        assert_eq!(
+            output,
+            [
+                (caller, "Post-exit (stderr): diagnostic".into()),
+                (caller, "Post-exit (stdout): foreground".into()),
+            ]
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         while !dir.path().join("background-finished").exists() {
-            assert!(std::time::Instant::now() < deadline, "background hook did not finish");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background hook did not finish"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(
@@ -1642,7 +2083,8 @@ mod tests {
         let base = meta::VersionData::from_json(&serde_json::json!({
             "id": "1.12.2", "mainClass": "net.minecraft.client.main.Main",
             "minecraftArguments": "--username ${auth_player_name} --versionType release"
-        })).unwrap();
+        }))
+        .unwrap();
         let forge = meta::VersionData::from_json(&serde_json::json!({
             "id": "1.12.2-forge-14.23.5.2864", "mainClass": "net.minecraft.launchwrapper.Launch",
             "minecraftArguments": "--username ${auth_player_name} --tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker --versionType Forge"
@@ -1650,20 +2092,30 @@ mod tests {
         let mut profile = LaunchProfile::from_mojang(&base);
         profile.apply_loader(&forge);
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths { root: dir.path().into() };
+        let paths = Paths {
+            root: dir.path().into(),
+        };
         let instance = crate::InstanceList::create(&paths, "Forge", "default", "1.12.2").unwrap();
         let settings = LaunchSettings::for_instance(&instance, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
         let command = launcher.build_command(&settings, None, &profile).command;
-        assert!(command.windows(2).any(|args| args == ["--tweakClass", "net.minecraftforge.fml.common.launcher.FMLTweaker"]));
-        assert!(command.windows(2).any(|args| args == ["--versionType", "Forge"]));
+        assert!(command.windows(2).any(|args| args
+            == [
+                "--tweakClass",
+                "net.minecraftforge.fml.common.launcher.FMLTweaker"
+            ]));
+        assert!(command
+            .windows(2)
+            .any(|args| args == ["--versionType", "Forge"]));
         assert_eq!(command.iter().filter(|arg| *arg == "--username").count(), 1);
     }
 
     #[tokio::test]
     async fn fetch_version_data_accepts_official_ids_with_spaces() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: temp.path().into() };
+        let paths = Paths {
+            root: temp.path().into(),
+        };
         let cache = paths.metadata_dir().join("net.minecraft");
         std::fs::create_dir_all(&cache).unwrap();
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
@@ -1689,12 +2141,18 @@ mod tests {
     #[test]
     fn patched_client_and_classpath_entries_keep_the_profile_order() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: temp.path().into() };
-        let inst = crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.4").unwrap();
+        let paths = Paths {
+            root: temp.path().into(),
+        };
+        let inst =
+            crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.4").unwrap();
         let settings = LaunchSettings::for_instance(&inst, &paths);
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
         let patched = temp.path().join("patched.jar");
-        let extra = [temp.path().join("extra one.jar"), temp.path().join("extra two.jar")];
+        let extra = [
+            temp.path().join("extra one.jar"),
+            temp.path().join("extra two.jar"),
+        ];
         let profile = LaunchProfile {
             minecraft_version: "1.20.4".into(),
             client_override: Some(patched.clone()),
@@ -1703,8 +2161,10 @@ mod tests {
         };
         let command = launcher.build_command(&settings, None, &profile).command;
         let classpath = command.windows(2).find(|args| args[0] == "-cp").unwrap();
-        assert_eq!(std::env::split_paths(&classpath[1]).collect::<Vec<_>>(),
-            [patched, extra[0].clone(), extra[1].clone()]);
+        assert_eq!(
+            std::env::split_paths(&classpath[1]).collect::<Vec<_>>(),
+            [patched, extra[0].clone(), extra[1].clone()]
+        );
     }
 
     #[test]
@@ -1751,8 +2211,11 @@ mod tests {
     #[tokio::test]
     async fn minecraft_customize_preserves_launch_arguments_assets_java_and_downloads() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: temp.path().into() };
-        let inst = crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
+        let paths = Paths {
+            root: temp.path().into(),
+        };
+        let inst =
+            crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
         let settings = LaunchSettings::for_instance(&inst, &paths);
         let launcher = Launcher::new(paths.clone(), Arc::new(Downloader::new()));
         let raw = serde_json::json!({"id":"1.20.1","type":"release","mainClass":"GameMain",
@@ -1766,49 +2229,76 @@ mod tests {
         let cache = paths.metadata_dir().join("net.minecraft");
         std::fs::create_dir_all(&cache).unwrap();
         std::fs::write(cache.join("1.20.1.json"), raw.to_string()).unwrap();
-        let doc = launcher.component_document(version_components::MINECRAFT, "1.20.1").await.unwrap();
+        let doc = launcher
+            .component_document(version_components::MINECRAFT, "1.20.1")
+            .await
+            .unwrap();
         assert_eq!(doc["downloads"], raw["downloads"]);
         assert_eq!(doc["assetIndex"], raw["assetIndex"]);
         let data = VersionData::from_json(&raw).unwrap();
         let mut baseline = LaunchProfile::from_mojang(&data);
         let mut customized = LaunchProfile::default();
-        crate::component::Component(doc).apply(&mut customized, &inst.root).unwrap();
+        crate::component::Component(doc)
+            .apply(&mut customized, &inst.root)
+            .unwrap();
         assert_eq!(customized.assets_id, baseline.assets_id);
         assert_eq!(customized.asset_index, baseline.asset_index);
         assert_eq!(customized.java_major, baseline.java_major);
         assert_eq!(customized.java_component, baseline.java_component);
-        baseline.client_override = Some(paths.libraries_dir().join(&customized.component_main_jar.as_ref().unwrap().path));
+        baseline.client_override = Some(
+            paths
+                .libraries_dir()
+                .join(&customized.component_main_jar.as_ref().unwrap().path),
+        );
         customized.client_override = baseline.client_override.clone();
-        assert!(customized.libraries[0].path.starts_with(inst.root.join("libraries/.component-cache")));
+        assert!(customized.libraries[0]
+            .path
+            .starts_with(inst.root.join("libraries/.component-cache")));
         baseline.libraries[0].path = customized.libraries[0].path.clone();
-        assert_eq!(launcher.build_command(&settings, None, &baseline).command,
-            launcher.build_command(&settings, None, &customized).command);
+        assert_eq!(
+            launcher.build_command(&settings, None, &baseline).command,
+            launcher.build_command(&settings, None, &customized).command
+        );
         let mut ordered = LaunchProfile::default();
         ordered.component_jvm_args.push("-Dearlier=yes".into());
         ordered.apply_minecraft(&data);
         assert_eq!(ordered.main_class, baseline.main_class);
         assert_eq!(ordered.component_jvm_args, ["-Dearlier=yes"]);
-        assert!(launcher.component_document("net.fabricmc.fabric-loader", "0.16").await.is_err());
+        assert!(launcher
+            .component_document("net.fabricmc.fabric-loader", "0.16")
+            .await
+            .is_err());
     }
 
     #[tokio::test]
     async fn missing_local_agent_fails_preparation_without_metadata_fetch() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: temp.path().into() };
-        let inst = crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
+        let paths = Paths {
+            root: temp.path().into(),
+        };
+        let inst =
+            crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
         let settings = LaunchSettings::for_instance(&inst, &paths);
         let mut profile = LaunchProfile::default();
         crate::component::Component::parse(r#"{"uid":"test","formatVersion":1,"mainJar":{"name":"custom:main:1","MMC-hint":"local"},"+agents":[{"name":"custom:agent:1","MMC-hint":"local"}]}"#, None)
             .unwrap().apply(&mut profile, &inst.root).unwrap();
         let launcher = Launcher::new(paths, Arc::new(Downloader::new()));
-        assert!(launcher.prepare_files(&profile, &settings).await.unwrap_err().to_string().contains("local artifact"));
+        assert!(launcher
+            .prepare_files(&profile, &settings)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("local artifact"));
     }
 
     async fn upstream_loader_profile_regression(loader: Loader, rows: serde_json::Value) {
         use std::cell::Cell;
         let temp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: temp.path().into() };
-        let inst = crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
+        let paths = Paths {
+            root: temp.path().into(),
+        };
+        let inst =
+            crate::instance::InstanceList::create(&paths, "QA", "default", "1.20.1").unwrap();
         let mut settings = LaunchSettings::for_instance(&inst, &paths);
         let launcher = Launcher::new(paths.clone(), Arc::new(Downloader::new()));
         let base = serde_json::json!({"id":"1.20.1","mainClass":"VanillaMain","assets":"legacy",
@@ -1820,10 +2310,16 @@ mod tests {
         let cache = paths.metadata_dir().join("net.minecraft");
         std::fs::create_dir_all(&cache).unwrap();
         std::fs::write(cache.join("1.20.1.json"), base.to_string()).unwrap();
-        std::fs::write(inst.root.join("mmc-pack.json"), serde_json::json!({"formatVersion":1,"components":rows}).to_string()).unwrap();
+        std::fs::write(
+            inst.root.join("mmc-pack.json"),
+            serde_json::json!({"formatVersion":1,"components":rows}).to_string(),
+        )
+        .unwrap();
         let client = launcher.client_jar_path("1.20.1");
         std::fs::create_dir_all(client.parent().unwrap()).unwrap();
-        zip::ZipWriter::new(std::fs::File::create(&client).unwrap()).finish().unwrap();
+        zip::ZipWriter::new(std::fs::File::create(&client).unwrap())
+            .finish()
+            .unwrap();
         let mut expected = LaunchProfile::from_mojang(&VersionData::from_json(&base).unwrap());
         let overlay = VersionData::from_json(&overlay).unwrap();
         expected.apply_loader(&overlay);
@@ -1836,50 +2332,84 @@ mod tests {
             let id = "1.20.1-forge-47.2.0";
             let dir = settings.game_dir.join("versions").join(id);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(format!("{id}.json")), serde_json::json!({"mainClass":"LoaderMain",
+            std::fs::write(
+                dir.join(format!("{id}.json")),
+                serde_json::json!({"mainClass":"LoaderMain",
                 "arguments":{"jvm":["-Dloader=yes"],"game":["--loader"]},
-                "libraries":[{"name":"net.fabricmc:intermediary:1.20.1"}]}).to_string()).unwrap();
+                "libraries":[{"name":"net.fabricmc:intermediary:1.20.1"}]})
+                .to_string(),
+            )
+            .unwrap();
         }
         let calls = Cell::new(0);
         let mut messages = Vec::new();
         assert_eq!(crate::instance::loader_of(&inst), loader);
-        let actual = launcher.prepare_instance_with_loader(&mut settings, Loader::None, |s| messages.push(s), |resolved, version| {
-            assert_eq!(resolved, loader);
-            assert_eq!(version, "1.20.1");
-            calls.set(calls.get() + 1);
-            std::future::ready(Ok(overlay.clone()))
-        }).await.unwrap();
-        assert_eq!(calls.get(), usize::from(!matches!(loader, Loader::Forge { .. })));
-        assert_eq!(launcher.build_command(&settings, None, &actual).command,
-            launcher.build_command(&settings, None, &expected).command);
+        let actual = launcher
+            .prepare_instance_with_loader(
+                &mut settings,
+                Loader::None,
+                |s| messages.push(s),
+                |resolved, version| {
+                    assert_eq!(resolved, loader);
+                    assert_eq!(version, "1.20.1");
+                    calls.set(calls.get() + 1);
+                    std::future::ready(Ok(overlay.clone()))
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            calls.get(),
+            usize::from(!matches!(loader, Loader::Forge { .. }))
+        );
+        assert_eq!(
+            launcher.build_command(&settings, None, &actual).command,
+            launcher.build_command(&settings, None, &expected).command
+        );
         assert_eq!(actual.libraries.len(), expected.libraries.len());
         assert_eq!(actual.main_class, expected.main_class);
-        assert!(messages.iter().any(|s| s.contains("implicit dependency org.lwjgl3")));
-        assert!(messages.iter().any(|s| s.contains("ignoring it for compatibility")));
+        assert!(messages
+            .iter()
+            .any(|s| s.contains("implicit dependency org.lwjgl3")));
+        assert!(messages
+            .iter()
+            .any(|s| s.contains("ignoring it for compatibility")));
     }
 
     #[tokio::test]
     async fn upstream_fabric_dependencies_do_not_add_profiles_or_duplicate_loaders() {
-        upstream_loader_profile_regression(Loader::Fabric { version: "0.16.0".into() }, serde_json::json!([
-            {"uid":"net.minecraft","version":"1.20.1","important":true},
-            {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true},
-            {"uid":"net.fabricmc.intermediary","version":"1.20.1"},
-            {"uid":"org.quiltmc.hashed","version":"1.20.1"},
-            {"uid":"some.upstream.dependency","version":"1","dependencyOnly":true},
-            {"uid":"net.fabricmc.fabric-loader","version":"0.16.0"},
-            {"uid":"org.quiltmc.quilt-loader","version":"0.26.0"},
-            {"uid":"unknown.unpatched","version":"1"}
-        ])).await;
+        upstream_loader_profile_regression(
+            Loader::Fabric {
+                version: "0.16.0".into(),
+            },
+            serde_json::json!([
+                {"uid":"net.minecraft","version":"1.20.1","important":true},
+                {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true},
+                {"uid":"net.fabricmc.intermediary","version":"1.20.1"},
+                {"uid":"org.quiltmc.hashed","version":"1.20.1"},
+                {"uid":"some.upstream.dependency","version":"1","dependencyOnly":true},
+                {"uid":"net.fabricmc.fabric-loader","version":"0.16.0"},
+                {"uid":"org.quiltmc.quilt-loader","version":"0.26.0"},
+                {"uid":"unknown.unpatched","version":"1"}
+            ]),
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn upstream_forge_dependencies_preserve_the_installed_loader_profile() {
-        upstream_loader_profile_regression(Loader::Forge { version: "47.2.0".into() }, serde_json::json!([
-            {"uid":"net.minecraft","version":"1.20.1","important":true},
-            {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true},
-            {"uid":"net.minecraftforge","version":"47.2.0"},
-            {"uid":"unknown.unpatched","version":"1"}
-        ])).await;
+        upstream_loader_profile_regression(
+            Loader::Forge {
+                version: "47.2.0".into(),
+            },
+            serde_json::json!([
+                {"uid":"net.minecraft","version":"1.20.1","important":true},
+                {"uid":"org.lwjgl3","version":"3.3.1","dependencyOnly":true},
+                {"uid":"net.minecraftforge","version":"47.2.0"},
+                {"uid":"unknown.unpatched","version":"1"}
+            ]),
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -1973,7 +2503,13 @@ mod tests {
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let java = bin.join("java");
-        std::fs::write(&java, format!("#!/bin/sh\necho 'openjdk version \"{version}\"' >&2\n")).unwrap();
+        std::fs::write(
+            &java,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"-XshowSettings:properties\" ]; then\n echo '    os.arch = amd64' >&2\nfi\necho 'openjdk version \"{version}\"' >&2\necho 'OpenJDK 64-Bit Server VM' >&2\n"
+            ),
+        )
+        .unwrap();
         std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
         java
     }
@@ -2017,15 +2553,27 @@ mod tests {
         let java8 = fake_java(&paths.java_dir().join("jre-legacy"), "1.8.0_392");
         let java21 = fake_java(&paths.java_dir().join("java-runtime-delta"), "21.0.3");
 
-        for (component, major, expected) in [("jre-legacy", 8, &java8), ("java-runtime-delta", 21, &java21)] {
-            launcher.resolve_java(&mut settings, &java_profile(component, major)).await.unwrap();
+        for (component, major, expected) in [
+            ("jre-legacy", 8, &java8),
+            ("java-runtime-delta", 21, &java21),
+        ] {
+            launcher
+                .resolve_java(&mut settings, &java_profile(component, major))
+                .await
+                .unwrap();
             assert_eq!(&settings.java_path, expected, "Java {major}");
         }
 
         // No runtime under the requested component name: any detected
         // install with the right major is used.
-        launcher.resolve_java(&mut settings, &java_profile("java-runtime-gamma", 8)).await.unwrap();
-        assert_eq!(crate::java::check_java(&settings.java_path).unwrap().major, 8);
+        launcher
+            .resolve_java(&mut settings, &java_profile("java-runtime-gamma", 8))
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::java::check_java(&settings.java_path).unwrap().major,
+            8
+        );
         let _ = std::fs::remove_dir_all(&paths.root);
     }
 
@@ -2044,9 +2592,26 @@ mod tests {
             Err(LaunchError::IncompatibleJava { found: 8, .. })
         ));
         settings.ignore_java_compatibility = true;
-        launcher.resolve_java(&mut settings, &profile).await.unwrap();
+        launcher
+            .resolve_java(&mut settings, &profile)
+            .await
+            .unwrap();
         assert_eq!(settings.java_path, java8);
         let _ = std::fs::remove_dir_all(&paths.root);
+    }
+
+    #[test]
+    fn crash_classification_combines_exit_status_and_reports() {
+        assert_eq!(crash_reason(true, "exit status: 0", 0, false), None);
+        assert!(crash_reason(false, "exit status: 1", 0, false)
+            .unwrap()
+            .contains("exit status: 1"));
+        assert!(crash_reason(true, "exit status: 0", 1, false)
+            .unwrap()
+            .contains("1 crash report"));
+        let both = crash_reason(false, "exit status: 134", 2, false).unwrap();
+        assert!(both.contains("exit status: 134") && both.contains("2 crash reports"));
+        assert_eq!(crash_reason(false, "signal: 15", 1, true), None);
     }
 
     #[test]
