@@ -72,6 +72,8 @@ pub struct Shared {
     pub manifest_loading: bool,
     pub news: Vec<prism_core::news::NewsEntry>,
     pub toast: Option<(String, std::time::Instant)>,
+    /// Set once the startup update check has been kicked off.
+    pub update_check_started: bool,
     /// Wakers of all live windows; background threads call `wake_all` after
     /// writing into shared slots.
     pub wakers: Vec<rune::Waker>,
@@ -133,6 +135,7 @@ impl Shared {
             manifest_loading: false,
             news: Vec::new(),
             toast: None,
+            update_check_started: false,
             wakers: Vec::new(),
             revision: 0,
         }
@@ -182,6 +185,60 @@ impl Shared {
             shared.news = news;
             shared.touch();
             shared.wake_all();
+        });
+    }
+
+    /// Check the latest GitHub release once per launch and surface a toast
+    /// when a newer version exists. The same version is not re-announced
+    /// within a day (persisted in the global settings file).
+    pub fn start_update_check(handle: &SharedHandle) {
+        {
+            let mut shared = lock(handle);
+            if shared.update_check_started {
+                return;
+            }
+            shared.update_check_started = true;
+        }
+        let (runtime, paths, handle) = {
+            let shared = lock(handle);
+            (shared.runtime.clone(), shared.paths.clone(), handle.clone())
+        };
+        runtime.spawn(async move {
+            let downloader = lock(&handle).runtime.downloader.clone();
+            let Some(tag) = prism_core::update::latest_release_tag(&downloader).await else {
+                return;
+            };
+            if !prism_core::update::is_newer(&tag, env!("CARGO_PKG_VERSION")) {
+                return;
+            }
+            let config_path = paths.global_config();
+            let settings = prism_core::settings::Settings::load(&config_path);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let snoozed = settings.get("UpdateCheckNotifiedVersion") == Some(tag.as_str())
+                && now - settings.get_int("UpdateCheckNotifiedAt", 0) < 24 * 60 * 60;
+            if snoozed {
+                return;
+            }
+            {
+                let mut shared = lock(&handle);
+                if shared.toast.is_none() {
+                    shared.toast = Some((
+                        format!("Update available: {tag} — update via your package manager"),
+                        std::time::Instant::now(),
+                    ));
+                }
+                shared.touch();
+                shared.wake_all();
+            }
+            let mut settings = prism_core::settings::Settings::load(&config_path);
+            settings.set("UpdateCheckNotifiedVersion", tag);
+            settings.set("UpdateCheckNotifiedAt", now.to_string());
+            if let Err(e) = settings.save(&config_path) {
+                tracing::warn!("could not persist update-check snooze: {e}");
+            }
         });
     }
 

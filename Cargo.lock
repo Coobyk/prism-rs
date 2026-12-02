@@ -3038,6 +3038,7 @@ dependencies = [
  "md-5",
  "regex",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

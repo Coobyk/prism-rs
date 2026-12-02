@@ -39,6 +39,7 @@ pub mod themes;
 pub mod version_components;
 pub mod worlds;
 pub mod tools;
+pub mod update;
 
 pub use auth::AccountList;
 pub use instance::{Instance, InstanceGroups, InstanceKind, InstanceList};

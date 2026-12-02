@@ -116,6 +116,7 @@ impl MainWin {
         }
         Shared::start_manifest_fetch(&s.shared);
         Shared::start_news_fetch(&s.shared);
+        Shared::start_update_check(&s.shared);
     }
 }
 
