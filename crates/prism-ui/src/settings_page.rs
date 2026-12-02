@@ -12,6 +12,7 @@ use crate::instance_window::InstanceWin;
 use crate::state;
 use crate::ui::Palette;
 use prism_core::instance_settings::InstanceSettings;
+use prism_core::java::JavaInstall;
 use prism_core::launch::LaunchSettings;
 use prism_core::{Instance, Paths};
 use rune::tok::type_;
@@ -54,6 +55,17 @@ pub struct State {
     draft: Option<SettingsForm>,
     inputs: Vec<TextEdit>,
     env: Vec<(TextEdit, TextEdit)>,
+    ignore_java_compatibility: bool,
+    java_installs: Vec<JavaInstall>,
+    java_task: Option<state::TaskSlot<Vec<JavaInstall>>>,
+    java_detection_started: bool,
+    quick_join: bool,
+    /// false = join a server, true = start into a singleplayer world.
+    quick_world: bool,
+    quick_server: TextEdit,
+    quick_world_name: TextEdit,
+    use_instance_account: bool,
+    instance_account_id: String,
     status: String,
     status_ok: bool,
     load_error: Option<String>,
@@ -65,8 +77,15 @@ pub struct State {
 struct SettingsForm {
     overrides: [bool; 6],
     loaded_java_path: String,
+    ignore_java_compatibility: bool,
     values: Vec<String>,
     env: Vec<(String, String)>,
+    quick_join: bool,
+    quick_world: bool,
+    quick_server: String,
+    quick_world_name: String,
+    use_instance_account: bool,
+    instance_account_id: String,
 }
 
 impl SettingsForm {
@@ -90,8 +109,17 @@ impl SettingsForm {
                 local.values[index] = value;
             }
         }
+        // A Java path recorded by automatic installation is metadata, not a
+        // manual pin. Keep automatic selection automatic when a preserved
+        // override is re-enabled instead of turning the stale path explicit.
+        if raw.automatic_java == Some(true) {
+            local.values[2].clear();
+        }
         if let Some(env) = &raw.env {
             local.env = env.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+        }
+        if let Some(ignore) = raw.ignore_java_compatibility {
+            local.ignore_java_compatibility = ignore;
         }
         local
     }
@@ -104,6 +132,9 @@ impl SettingsForm {
             if group == 5 {
                 draft.env = self.env.clone();
             }
+            if group == 1 {
+                draft.ignore_java_compatibility = self.ignore_java_compatibility;
+            }
         }
         let source = if enabled { &*draft } else { inherited };
         for &index in GROUP_FIELDS[group] {
@@ -112,12 +143,16 @@ impl SettingsForm {
         if group == 5 {
             self.env = source.env.clone();
         }
+        if group == 1 {
+            self.ignore_java_compatibility = source.ignore_java_compatibility;
+        }
         self.overrides[group] = enabled;
     }
 
     fn resolved(settings: &LaunchSettings, raw: &InstanceSettings) -> Self {
         Self {
             loaded_java_path: settings.java_path.to_string_lossy().into_owned(),
+            ignore_java_compatibility: settings.ignore_java_compatibility,
             overrides: [
                 raw.override_memory
                     .unwrap_or(raw.min_memory_mb.is_some() || raw.max_memory_mb.is_some()),
@@ -145,24 +180,32 @@ impl SettingsForm {
                 settings.post_exit_command.clone(),
             ],
             env: settings.env.clone(),
+            quick_join: raw.join_server_on_launch.unwrap_or(false),
+            quick_world: raw
+                .join_world_on_launch
+                .as_deref()
+                .is_some_and(|world| !world.trim().is_empty())
+                && raw
+                    .join_server_on_launch_address
+                    .as_deref()
+                    .is_none_or(|address| address.trim().is_empty()),
+            quick_server: raw.join_server_on_launch_address.clone().unwrap_or_default(),
+            quick_world_name: raw.join_world_on_launch.clone().unwrap_or_default(),
+            use_instance_account: raw.use_account_for_instance.unwrap_or(false),
+            instance_account_id: raw.instance_account_id.clone().unwrap_or_default(),
         }
     }
 
     fn inherited(paths: &Paths) -> Self {
         let global = prism_core::settings::Settings::load(&paths.global_config());
-        let java = global
-            .get("JavaPath")
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                prism_core::java::find_java()
-                    .unwrap_or_else(|| "java".into())
-                    .to_string_lossy()
-                    .into_owned()
-            });
+        // JavaPath is a raw setting here: empty means automatic selection.
+        // Displaying the auto-resolved executable would make it impossible to
+        // distinguish "auto" from a manually pinned path in the editor.
+        let java = global.get("JavaPath").unwrap_or_default().to_owned();
         Self {
             overrides: [false; 6],
             loaded_java_path: java.clone(),
+            ignore_java_compatibility: global.get_bool("IgnoreJavaCompatibility", false),
             values: vec![
                 global.get_int("MinMemAlloc", 512).max(128).to_string(),
                 global.get_int("MaxMemAlloc", 4096).max(256).to_string(),
@@ -186,6 +229,12 @@ impl SettingsForm {
                 .unwrap_or_default()
                 .into_iter()
                 .collect(),
+            quick_join: false,
+            quick_world: false,
+            quick_server: String::new(),
+            quick_world_name: String::new(),
+            use_instance_account: false,
+            instance_account_id: String::new(),
         }
     }
 
@@ -222,12 +271,19 @@ impl SettingsForm {
             && (!java_was_enabled || self.values[2].trim() != self.loaded_java_path.trim())
         {
             raw.override_java_location = Some(true);
-            raw.java_path = Some(self.values[2].trim().into());
+            let java_path = self.values[2].trim();
+            raw.java_path = (!java_path.is_empty()).then(|| java_path.to_owned());
             raw.legacy_java_path = None;
-            if !self.values[2].trim().is_empty() {
-                raw.automatic_java = Some(false);
-            }
+            // An empty per-instance Java path means automatic selection; a
+            // manually entered or detected binary is explicit.
+            raw.automatic_java = Some(java_path.is_empty());
         }
+        // IgnoreJavaCompatibility is grouped with the Java location upstream.
+        // Unlike the legacy key-preserving values, this one must be removed
+        // while inheritance is enabled because launch.rs reads it directly.
+        raw.ignore_java_compatibility = self
+            .overrides[1]
+            .then_some(self.ignore_java_compatibility);
         if self.overrides[2] {
             prism_core::launch::split_args(&self.values[3])
                 .map_err(|error| format!("Invalid JVM arguments: {error}"))?;
@@ -265,6 +321,32 @@ impl SettingsForm {
             }
             raw.env = Some(env);
         }
+
+        raw.join_server_on_launch = Some(self.quick_join);
+        if self.quick_join {
+            if self.quick_world {
+                let world = self.quick_world_name.trim();
+                prism_core::launch_options::validate_world_name(world)?;
+                raw.join_world_on_launch = Some(world.to_owned());
+                raw.join_server_on_launch_address = None;
+            } else {
+                let address = self.quick_server.trim();
+                if address.is_empty() {
+                    return Err("Enter a server address to join on launch.".into());
+                }
+                prism_core::launch::QuickPlayTarget::parse_server(address)?;
+                raw.join_server_on_launch_address = Some(address.to_owned());
+                raw.join_world_on_launch = None;
+            }
+        } else {
+            raw.join_server_on_launch_address = None;
+            raw.join_world_on_launch = None;
+        }
+
+        raw.use_account_for_instance = Some(self.use_instance_account);
+        raw.instance_account_id = (self.use_instance_account
+            && !self.instance_account_id.trim().is_empty())
+        .then(|| self.instance_account_id.trim().to_owned());
         Ok(raw)
     }
 }
@@ -297,6 +379,13 @@ fn form(st: &State) -> SettingsForm {
             .iter()
             .map(|(key, value)| (key.text.clone(), value.text.clone()))
             .collect(),
+        ignore_java_compatibility: st.ignore_java_compatibility,
+        quick_join: st.quick_join,
+        quick_world: st.quick_world,
+        quick_server: st.quick_server.text.clone(),
+        quick_world_name: st.quick_world_name.text.clone(),
+        use_instance_account: st.use_instance_account,
+        instance_account_id: st.instance_account_id.clone(),
     }
 }
 
@@ -317,9 +406,25 @@ fn load(s: &mut InstanceWin) {
     };
     match InstanceSettings::load(&inst.root) {
         Ok(baseline) => {
-            let resolved =
+            let inherited = SettingsForm::inherited(&paths);
+            let mut resolved =
                 SettingsForm::resolved(&LaunchSettings::for_instance(&inst, &paths), &baseline);
-            let draft = SettingsForm::local(&baseline, &SettingsForm::inherited(&paths));
+            if resolved.overrides[1] {
+                let configured = baseline
+                    .legacy_java_path
+                    .clone()
+                    .or_else(|| baseline.java_path.clone())
+                    .unwrap_or_default();
+                if baseline.automatic_java == Some(true) || configured.trim().is_empty() {
+                    resolved.values[2].clear();
+                } else {
+                    resolved.values[2] = configured;
+                }
+            } else {
+                resolved.values[2] = inherited.values[2].clone();
+            }
+            resolved.loaded_java_path = resolved.values[2].clone();
+            let draft = SettingsForm::local(&baseline, &inherited);
             st.root = inst.root.clone();
             st.loaded_java_path = resolved.loaded_java_path.clone();
             st.overrides = resolved.overrides;
@@ -333,6 +438,13 @@ fn load(s: &mut InstanceWin) {
                 .into_iter()
                 .map(|(key, value)| (TextEdit::new(key), TextEdit::new(value)))
                 .collect();
+            st.ignore_java_compatibility = resolved.ignore_java_compatibility;
+            st.quick_join = resolved.quick_join;
+            st.quick_world = resolved.quick_world;
+            st.quick_server = TextEdit::new(resolved.quick_server.clone());
+            st.quick_world_name = TextEdit::new(resolved.quick_world_name.clone());
+            st.use_instance_account = resolved.use_instance_account;
+            st.instance_account_id = resolved.instance_account_id.clone();
             st.draft = Some(draft);
             st.baseline = Some(baseline);
             st.status.clear();
@@ -347,6 +459,31 @@ fn load(s: &mut InstanceWin) {
 }
 
 pub fn poll(s: &mut InstanceWin) {
+    if !s.settings.java_detection_started {
+        s.settings.java_detection_started = true;
+        let (runtime, java_dir, handle) = {
+            let shared = state::lock(&s.shared);
+            (
+                shared.runtime.clone(),
+                shared.paths.java_dir(),
+                s.shared.clone(),
+            )
+        };
+        let slot = state::task_slot::<Vec<JavaInstall>>();
+        s.settings.java_task = Some(slot.clone());
+        runtime.handle().spawn_blocking(move || {
+            let installs = prism_core::java::detect_installs(&[java_dir]);
+            *state::slot_lock(&slot) = Some(installs);
+            state::wake(&handle);
+        });
+    }
+    if let Some(slot) = s.settings.java_task.clone() {
+        let installs = { state::slot_lock(&slot).take() };
+        if let Some(installs) = installs {
+            s.settings.java_installs = installs;
+            s.settings.java_task = None;
+        }
+    }
     if s.settings.loaded_for.as_deref() != Some(s.instance_id.as_str()) {
         load(s);
     }
@@ -375,6 +512,9 @@ fn toggle_group(s: &mut InstanceWin, group: usize, enabled: bool) {
             .into_iter()
             .map(|(key, value)| (TextEdit::new(key), TextEdit::new(value)))
             .collect();
+    }
+    if group == 1 {
+        st.ignore_java_compatibility = current.ignore_java_compatibility;
     }
     st.overrides[group] = enabled;
     st.status.clear();
@@ -524,8 +664,143 @@ fn env_input(edit: &TextEdit, index: usize, key_side: bool, enabled: bool, p: &P
         }))
 }
 
+fn checkbox_row(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    checked: bool,
+    enabled: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut InstanceWin) + 'static,
+) -> El {
+    let label = label.into();
+    let mut mark = el()
+        .size(16.0, 16.0)
+        .radius(4.0)
+        .border(1.0, if checked { p.accent } else { p.border })
+        .center();
+    if checked {
+        mark = mark
+            .fill(p.accent)
+            .child(rune::icon(&crate::icons::CHECK, 11.0).color(p.window));
+    }
+    let mut row_el = row()
+        .key(key.into())
+        .role("checkbox")
+        .label(label.clone())
+        .checked(checked)
+        .w_full()
+        .h(24.0)
+        .gap(8.0)
+        .center_y()
+        .radius(4.0)
+        .child(mark)
+        .child(
+            text(label)
+                .font(type_::BODY)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
+    if enabled {
+        row_el = row_el
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    }
+    row_el
+}
+
+fn radio_row(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    checked: bool,
+    enabled: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut InstanceWin) + 'static,
+) -> El {
+    let label = label.into();
+    let mut control = el()
+        .size(16.0, 16.0)
+        .radius(8.0)
+        .border(1.0, if checked { p.accent } else { p.border })
+        .center();
+    if checked {
+        control = control.child(el().size(7.0, 7.0).radius(4.0).fill(p.accent));
+    }
+    let mut row_el = row()
+        .key(key.into())
+        .role("radio")
+        .label(label.clone())
+        .checked(checked)
+        .w_full()
+        .min_h(24.0)
+        .py(2.0)
+        .gap(8.0)
+        .center_y()
+        .radius(4.0)
+        .child(control)
+        .child(
+            text(label)
+                .font(type_::BODY)
+                .color(if enabled { p.text } else { p.muted_text })
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    if enabled {
+        row_el = row_el
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    }
+    row_el
+}
+
+fn single_input(
+    edit: &TextEdit,
+    key: &'static str,
+    placeholder: &'static str,
+    enabled: bool,
+    p: &Palette,
+    access: impl for<'a> Fn(&'a mut InstanceWin) -> &'a mut TextEdit + 'static,
+) -> El {
+    text_input(edit, type_::BODY)
+        .key(key)
+        .single_line()
+        .w_full()
+        .h(30.0)
+        .px(6.0)
+        .fill(p.base)
+        .border(1.0, p.border)
+        .radius(6.0)
+        .color(if enabled { p.text } else { p.muted_text })
+        .disabled(!enabled)
+        .placeholder(placeholder, p.muted_text)
+        .on_edit(edit_access(access))
+}
+
+fn section_card(key: &str, title: &str, p: &Palette) -> El {
+    col()
+        .key(key)
+        .gap(8.0)
+        .padding(12.0)
+        .fill(p.panel)
+        .radius(8.0)
+        .border(1.0, p.hover)
+        .child(text(title.to_owned()).font(type_::SECTION).color(p.text))
+}
+
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let st = &s.settings;
+    let (accounts, worlds) = {
+        let shared = state::lock(&s.shared);
+        (
+            shared.accounts.clone(),
+            shared
+                .instances
+                .get(&s.instance_id)
+                .map(|inst| inst.worlds())
+                .unwrap_or_default(),
+        )
+    };
 
     let page = col()
         .key("settings-page")
@@ -625,6 +900,72 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     .child(field_input(&st.inputs[i], i, enabled, p)),
             );
         }
+        if group == 1 {
+            section = section
+                .child(
+                    text("Leave the Java executable empty to select a compatible Java automatically.")
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                )
+                .child(checkbox_row(
+                    "ignore-java-compatibility",
+                    "Skip Java compatibility check",
+                    st.ignore_java_compatibility,
+                    enabled,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.settings.ignore_java_compatibility = !s.settings.ignore_java_compatibility;
+                        s.settings.status.clear();
+                    },
+                ))
+                .child(
+                    text("Detected Java installations")
+                        .font(type_::LABEL)
+                        .color(p.secondary_text),
+                )
+                .child(radio_row(
+                    "java-auto",
+                    "Automatic selection",
+                    st.inputs[2].text.trim().is_empty(),
+                    enabled,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.settings.inputs[2].replace_text("");
+                        s.settings.status.clear();
+                    },
+                ));
+            if st.java_task.is_some() {
+                section = section.child(
+                    text("Detecting Java installations…")
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                );
+            } else if st.java_installs.is_empty() {
+                section = section.child(
+                    text("No Java installations were detected; enter a path manually.")
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                );
+            } else {
+                for (index, install) in st.java_installs.iter().enumerate() {
+                    let path = install.path.to_string_lossy().into_owned();
+                    let selected = st.inputs[2].text.trim() == path;
+                    let label = format!("Java {} — {}", install.version.raw, path);
+                    let picked = path.clone();
+                    section = section.child(radio_row(
+                        format!("java-choice-{index}"),
+                        label,
+                        selected,
+                        enabled,
+                        p,
+                        move |s: &mut InstanceWin| {
+                            s.settings.inputs[2].replace_text(picked.clone());
+                            s.settings.status.clear();
+                        },
+                    ));
+                }
+            }
+        }
         if group == 4 {
             section = section.child(
                 text("Use $INST_NAME, $INST_ID, $INST_DIR, $INST_MC_DIR, $INST_JAVA and $INST_JAVA_ARGS in shell commands.")
@@ -690,6 +1031,200 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         list = list.child(section);
     }
 
+    // Quick play is intentionally not a global override: upstream stores it
+    // only on the instance and a one-shot Quick Play/CLI target takes
+    // precedence for that launch.
+    let mut quick = section_card("quick-play-settings", "Quick Play", p).child(checkbox_row(
+        "quick-join-enabled",
+        "Join a world or server on launch",
+        st.quick_join,
+        true,
+        p,
+        |s: &mut InstanceWin| {
+            s.settings.quick_join = !s.settings.quick_join;
+            s.settings.status.clear();
+        },
+    ));
+    let quick_enabled = st.quick_join;
+    quick = quick
+        .child(radio_row(
+            "quick-target-server",
+            "Join server",
+            !st.quick_world,
+            quick_enabled,
+            p,
+            |s: &mut InstanceWin| {
+                s.settings.quick_world = false;
+                s.settings.status.clear();
+            },
+        ))
+        .child(
+            row()
+                .key("quick-server-row")
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .child(
+                    text("Server address")
+                        .w(200.0)
+                        .shrink()
+                        .font(type_::LABEL)
+                        .color(p.secondary_text),
+                )
+                .child(single_input(
+                    &st.quick_server,
+                    "quick-server-input",
+                    "mc.example.com:25565",
+                    quick_enabled && !st.quick_world,
+                    p,
+                    |s: &mut InstanceWin| &mut s.settings.quick_server,
+                )),
+        )
+        .child(radio_row(
+            "quick-target-world",
+            "Start into world",
+            st.quick_world,
+            quick_enabled,
+            p,
+            |s: &mut InstanceWin| {
+                s.settings.quick_world = true;
+                s.settings.status.clear();
+            },
+        ))
+        .child(
+            row()
+                .key("quick-world-row")
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .child(
+                    text("World name")
+                        .w(200.0)
+                        .shrink()
+                        .font(type_::LABEL)
+                        .color(p.secondary_text),
+                )
+                .child(single_input(
+                    &st.quick_world_name,
+                    "quick-world-input",
+                    "World folder name",
+                    quick_enabled && st.quick_world,
+                    p,
+                    |s: &mut InstanceWin| &mut s.settings.quick_world_name,
+                )),
+        );
+    if !worlds.is_empty() {
+        quick = quick.child(
+            text("Detected worlds; choose one to fill the world name:")
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        );
+        let mut choices = row().key("quick-world-choices").w_full().flex_wrap().gap(6.0);
+        for world in worlds.iter().take(8) {
+            let picked = world.clone();
+            choices = choices.child(button(
+                format!("quick-world-choice-{world}"),
+                world.clone(),
+                p,
+                quick_enabled,
+                move |s: &mut InstanceWin| {
+                    s.settings.quick_world = true;
+                    s.settings.quick_world_name.replace_text(picked.clone());
+                    s.settings.status.clear();
+                },
+            ));
+        }
+        quick = quick.child(choices);
+    }
+    quick = quick.child(
+        text("A one-shot Quick Play launch overrides this saved target for that launch only.")
+            .font(type_::MONO_CAPTION)
+            .color(p.muted_text),
+    );
+    list = list.child(quick);
+
+    let default_account = accounts.active_account();
+    let default_account_id = default_account.map(|account| account.id.clone());
+    let mut account_section = section_card("instance-account-settings", "Account", p).child(checkbox_row(
+        "use-instance-account",
+        "Use an account for this instance",
+        st.use_instance_account,
+        !accounts.accounts.is_empty(),
+        p,
+        move |s: &mut InstanceWin| {
+            let enabled = !s.settings.use_instance_account;
+            s.settings.use_instance_account = enabled;
+            if enabled && s.settings.instance_account_id.is_empty() {
+                if let Some(id) = default_account_id.clone() {
+                    s.settings.instance_account_id = id;
+                }
+            }
+            s.settings.status.clear();
+        },
+    ));
+    if accounts.accounts.is_empty() {
+        account_section = account_section.child(
+            text("No accounts are configured. Add an offline or Microsoft account in the Accounts window.")
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        );
+    } else {
+        if let Some(account) = default_account {
+            account_section = account_section.child(
+                text(format!(
+                    "Launcher default: {} ({})",
+                    account.player_name,
+                    match account.account_type {
+                        prism_core::auth::AccountType::Msa => "Microsoft",
+                        prism_core::auth::AccountType::Offline => "offline",
+                    }
+                ))
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+            );
+        }
+        for (index, account) in accounts.accounts.iter().enumerate() {
+            let account_id = account.id.clone();
+            let label = format!(
+                "{} — {}",
+                account.player_name,
+                match account.account_type {
+                    prism_core::auth::AccountType::Msa => "Microsoft",
+                    prism_core::auth::AccountType::Offline => "offline",
+                }
+            );
+            account_section = account_section.child(radio_row(
+                format!("instance-account-{index}"),
+                label,
+                st.instance_account_id == account.id || st.instance_account_id == account.profile_id,
+                st.use_instance_account,
+                p,
+                move |s: &mut InstanceWin| {
+                    s.settings.instance_account_id = account_id.clone();
+                    s.settings.status.clear();
+                },
+            ));
+        }
+        if st.use_instance_account
+            && !st.instance_account_id.is_empty()
+            && !accounts.accounts.iter().any(|account| {
+                account.id == st.instance_account_id || account.profile_id == st.instance_account_id
+            })
+        {
+            account_section = account_section.child(
+                text("The configured account no longer exists; the launcher default will be used.")
+                    .font(type_::MONO_CAPTION)
+                    .color(p.danger),
+            );
+        }
+    }
+    account_section = account_section.child(
+        text("Offline accounts launch without Microsoft authentication; with no account, launch metadata falls back to an offline player.")
+            .font(type_::MONO_CAPTION)
+            .color(p.muted_text),
+    );
+    list = list.child(account_section);
+
     let status_color = if st.status_ok { p.success } else { p.danger };
     page.child(
         list.scroll(ScrollSpec::default())
@@ -742,4 +1277,72 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     .truncate(),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_form() -> SettingsForm {
+        SettingsForm {
+            overrides: [false; 6],
+            loaded_java_path: String::new(),
+            ignore_java_compatibility: false,
+            values: (0..LABELS.len()).map(|_| String::new()).collect(),
+            env: Vec::new(),
+            quick_join: false,
+            quick_world: false,
+            quick_server: String::new(),
+            quick_world_name: String::new(),
+            use_instance_account: false,
+            instance_account_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn automatic_java_draft_does_not_become_a_manual_pin() {
+        let mut raw = InstanceSettings::default();
+        raw.automatic_java = Some(true);
+        raw.java_path = Some("/opt/auto-java/bin/java".into());
+        let local = SettingsForm::local(&raw, &empty_form());
+        assert_eq!(local.values[2], "");
+    }
+
+    #[test]
+    fn convert_validates_and_keeps_quick_play_and_account_fields() {
+        let mut form = empty_form();
+        form.quick_join = true;
+        form.quick_server = "mc.example.org".into();
+        form.use_instance_account = true;
+        form.instance_account_id = "profile-id".into();
+        let raw = form.convert(&InstanceSettings::default()).unwrap();
+        assert_eq!(raw.join_server_on_launch, Some(true));
+        assert_eq!(raw.join_server_on_launch_address.as_deref(), Some("mc.example.org"));
+        assert_eq!(raw.join_world_on_launch, None);
+        assert_eq!(raw.use_account_for_instance, Some(true));
+        assert_eq!(raw.instance_account_id.as_deref(), Some("profile-id"));
+
+        form.quick_world = true;
+        form.quick_world_name = "bad/name".into();
+        assert!(form.convert(&InstanceSettings::default()).is_err());
+        form.quick_world_name = "World".into();
+        let raw = form.convert(&InstanceSettings::default()).unwrap();
+        assert_eq!(raw.join_world_on_launch.as_deref(), Some("World"));
+        assert_eq!(raw.join_server_on_launch_address, None);
+    }
+
+    #[test]
+    fn convert_writes_manual_or_automatic_java_selection() {
+        let mut form = empty_form();
+        form.overrides[1] = true;
+        form.values[2] = "/opt/java/bin/java".into();
+        let raw = form.convert(&InstanceSettings::default()).unwrap();
+        assert_eq!(raw.java_path.as_deref(), Some("/opt/java/bin/java"));
+        assert_eq!(raw.automatic_java, Some(false));
+
+        form.values[2].clear();
+        let raw = form.convert(&InstanceSettings::default()).unwrap();
+        assert_eq!(raw.java_path, None);
+        assert_eq!(raw.automatic_java, Some(true));
+    }
 }

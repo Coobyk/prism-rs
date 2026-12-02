@@ -12,6 +12,12 @@ pub struct InstanceSettings {
     pub override_window: Option<bool>,
     pub override_commands: Option<bool>,
     pub override_env: Option<bool>,
+    pub ignore_java_compatibility: Option<bool>,
+    pub join_server_on_launch: Option<bool>,
+    pub join_server_on_launch_address: Option<String>,
+    pub join_world_on_launch: Option<String>,
+    pub use_account_for_instance: Option<bool>,
+    pub instance_account_id: Option<String>,
     pub min_memory_mb: Option<u32>,
     pub max_memory_mb: Option<u32>,
     pub java_path: Option<String>,
@@ -587,6 +593,14 @@ impl InstanceSettings {
             override_window: flag("OverrideWindow"),
             override_commands: flag("OverrideCommands"),
             override_env: flag("OverrideEnv"),
+            ignore_java_compatibility: flag("IgnoreJavaCompatibility"),
+            join_server_on_launch: flag("JoinServerOnLaunch"),
+            join_server_on_launch_address: cfg
+                .get("JoinServerOnLaunchAddress")
+                .map(str::to_owned),
+            join_world_on_launch: cfg.get("JoinWorldOnLaunch").map(str::to_owned),
+            use_account_for_instance: flag("UseAccountForInstance"),
+            instance_account_id: cfg.get("InstanceAccountId").map(str::to_owned),
             min_memory_mb: cfg.get("MinMemAlloc").and_then(|v| v.parse().ok()),
             max_memory_mb: cfg.get("MaxMemAlloc").and_then(|v| v.parse().ok()),
             java_path: cfg.get("JavaPath").map(str::to_owned),
@@ -641,6 +655,36 @@ impl InstanceSettings {
             cfg.set("OverrideEnv", value.to_string());
         } else {
             cfg.remove("OverrideEnv");
+        }
+        if let Some(value) = self.ignore_java_compatibility {
+            cfg.set("IgnoreJavaCompatibility", value.to_string());
+        } else {
+            cfg.remove("IgnoreJavaCompatibility");
+        }
+        if let Some(value) = self.join_server_on_launch {
+            cfg.set("JoinServerOnLaunch", value.to_string());
+        } else {
+            cfg.remove("JoinServerOnLaunch");
+        }
+        if let Some(value) = &self.join_server_on_launch_address {
+            cfg.set("JoinServerOnLaunchAddress", value);
+        } else {
+            cfg.remove("JoinServerOnLaunchAddress");
+        }
+        if let Some(value) = &self.join_world_on_launch {
+            cfg.set("JoinWorldOnLaunch", value);
+        } else {
+            cfg.remove("JoinWorldOnLaunch");
+        }
+        if let Some(value) = self.use_account_for_instance {
+            cfg.set("UseAccountForInstance", value.to_string());
+        } else {
+            cfg.remove("UseAccountForInstance");
+        }
+        if let Some(value) = &self.instance_account_id {
+            cfg.set("InstanceAccountId", value);
+        } else {
+            cfg.remove("InstanceAccountId");
         }
         if let Some(value) = &self.min_memory_mb {
             cfg.set("MinMemAlloc", value.to_string());
