@@ -355,6 +355,27 @@ mod tests {
     }
 
     #[test]
+    fn profile_id_lookup_returns_the_canonical_account_id() {
+        let mut accounts = AccountList::default();
+        accounts.accounts.push(crate::auth::MinecraftAccount {
+            id: "account-key".into(),
+            account_type: AccountType::Msa,
+            player_name: "Online".into(),
+            profile_id: "profile-key".into(),
+            access_token: "token".into(),
+            refresh_token: None,
+            expires_at: 0,
+            skin_url: None,
+        });
+        let mut raw = InstanceSettings::default();
+        raw.use_account_for_instance = Some(true);
+        raw.instance_account_id = Some("profile-key".into());
+        let resolved = resolve_account(&raw, &accounts);
+        assert_eq!(resolved.account_id(), Some("account-key"));
+        assert_eq!(resolved.player_name(), "Online");
+    }
+
+    #[test]
     fn hook_command_and_environment_composition() {
         assert_eq!(
             compose_wrapped_command("env 'A=b c' /bin/sh -c", &["java".into(), "-jar".into()])

@@ -47,9 +47,15 @@ pub fn launch(
         return Ok(wait_for_game(child)?);
     }
 
-    let mut settings = LaunchSettings::for_instance(instance, &paths);
     let accounts_path = paths.accounts_file();
-    let account_id = AccountList::load(&accounts_path).active_account().map(|account| account.id.clone());
+    let accounts = AccountList::load(&accounts_path);
+    let resolved = prism_core::launch_options::resolve_for_instance(
+        LaunchSettings::for_instance(instance, &paths),
+        &instance.root,
+        &accounts,
+    )?;
+    let account_id = resolved.account.account_id().map(str::to_owned);
+    let mut settings = resolved.settings;
     println!(
         "Launching instance {:?} (Minecraft {})",
         instance.name, settings.mc_version

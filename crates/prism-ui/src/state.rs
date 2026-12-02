@@ -373,17 +373,30 @@ impl Shared {
             return;
         }
 
-        let (mut settings, tool_settings, accounts_path, account_id, launcher) = {
+        let resolved = {
             let shared = lock(handle);
             let mut settings = LaunchSettings::for_instance(&inst, &shared.paths);
             settings.quick_play = quick_play;
             let tool_settings = prism_core::settings::Settings::load(&shared.paths.global_config());
             let accounts_path = shared.paths.accounts_file();
-            let account_id = AccountList::load(&accounts_path).active_account().map(|account| account.id.clone());
+            let accounts = AccountList::load(&accounts_path);
             let launcher = prism_core::launch::Launcher::new(shared.paths.clone(), shared.runtime.downloader.clone());
-            (settings, tool_settings, accounts_path, account_id, launcher)
+            prism_core::launch_options::resolve_for_instance(settings, &inst.root, &accounts)
+                .map(|resolved| {
+                    let account_id = resolved.account.account_id().map(str::to_owned);
+                    (resolved.settings, tool_settings, accounts_path, account_id, launcher)
+                })
         };
         let log = running.log.clone();
+        let (mut settings, tool_settings, accounts_path, account_id, launcher) = match resolved {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                log_lock(&log).push(format!("Fatal: {error}"));
+                mark_crashed(&running, error, Vec::new());
+                wake(handle);
+                return;
+            }
+        };
 
         log_lock(&log).push(format!(
             "Launching instance \"{}\" (Minecraft {})",

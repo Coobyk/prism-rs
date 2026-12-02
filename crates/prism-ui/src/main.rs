@@ -272,8 +272,24 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
         }
     };
     paths.ensure().expect("failed to create data dirs");
+    let mut instance_account_id = None;
     let mut settings = if let Some(instance) = &instance {
-        prism_core::launch::LaunchSettings::for_instance(instance, &paths)
+        let accounts = prism_core::AccountList::load(&paths.accounts_file());
+        let resolved = prism_core::launch_options::resolve_for_instance(
+            prism_core::launch::LaunchSettings::for_instance(instance, &paths),
+            &instance.root,
+            &accounts,
+        );
+        match resolved {
+            Ok(resolved) => {
+                instance_account_id = resolved.account.account_id().map(str::to_owned);
+                resolved.settings
+            }
+            Err(error) => {
+                eprintln!("Launch preparation failed: {error}");
+                return 1;
+            }
+        }
     } else {
         prism_core::launch::LaunchSettings {
             quick_play,
@@ -356,14 +372,24 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
         launcher.prepare_files(&profile, &settings).await.expect("prepare failed");
         drop(metadata_lock);
 
-        let mut accounts = prism_core::AccountList::load(&paths.accounts_file());
-        let session = match accounts.session_for_launch(&paths.accounts_file()).await {
-            Ok(session) => {
-                session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player"))
+        let session = if let Some(account_id) = instance_account_id.as_deref() {
+            match prism_core::AccountList::session_for_account(&paths.accounts_file(), account_id).await {
+                Ok(session) => session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player")),
+                Err(error) => {
+                    eprintln!("Launch preparation failed: {error}");
+                    return 1;
+                }
             }
-            Err(error) => {
-                eprintln!("Launch preparation failed: {error}");
-                return 1;
+        } else {
+            let mut accounts = prism_core::AccountList::load(&paths.accounts_file());
+            match accounts.session_for_launch(&paths.accounts_file()).await {
+                Ok(session) => {
+                    session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player"))
+                }
+                Err(error) => {
+                    eprintln!("Launch preparation failed: {error}");
+                    return 1;
+                }
             }
         };
         let prepared = launcher.build_command(&settings, Some(&session), &profile);

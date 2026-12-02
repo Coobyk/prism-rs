@@ -44,16 +44,41 @@ pub struct AccountList {
 }
 
 impl AccountList {
+    /// Build a launch session for a specific account without changing the
+    /// launcher-wide active account. Refreshed credentials are still persisted
+    /// through the normal locked account-file edit path.
     pub async fn session_for_account(
         path: &Path,
         account_id: &str,
     ) -> Result<Option<crate::launch::AuthSession>, AuthError> {
+        Self::session_for_account_with(path, account_id, now_unix(), |account| async move {
+            MsaClient::new().refresh(&account).await
+        })
+        .await
+    }
+
+    async fn session_for_account_with<F, Fut>(
+        path: &Path,
+        account_id: &str,
+        now: u64,
+        refresh: F,
+    ) -> Result<Option<crate::launch::AuthSession>, AuthError>
+    where
+        F: FnOnce(MinecraftAccount) -> Fut,
+        Fut: std::future::Future<Output = Result<MinecraftAccount, AuthError>>,
+    {
         let mut accounts = Self::load(path);
-        if !accounts.accounts.iter().any(|account| account.id == account_id) {
+        let Some(account) = accounts
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .cloned()
+        else {
             return Err(AuthError::AccountRemoved);
-        }
-        accounts.active = Some(account_id.to_owned());
-        accounts.session_for_launch(path).await
+        };
+        accounts
+            .session_for_identity_with(path, account, now, refresh)
+            .await
     }
 
     pub async fn session_for_launch(
@@ -79,6 +104,20 @@ impl AccountList {
         let Some(account) = self.active_account().cloned() else {
             return Ok(None);
         };
+        self.session_for_identity_with(path, account, now, refresh).await
+    }
+
+    async fn session_for_identity_with<F, Fut>(
+        &mut self,
+        path: &Path,
+        account: MinecraftAccount,
+        now: u64,
+        refresh: F,
+    ) -> Result<Option<crate::launch::AuthSession>, AuthError>
+    where
+        F: FnOnce(MinecraftAccount) -> Fut,
+        Fut: std::future::Future<Output = Result<MinecraftAccount, AuthError>>,
+    {
         if !account.needs_refresh(now) {
             return Ok(Some(self.to_session(&account)));
         }
@@ -508,6 +547,47 @@ mod tests {
         accounts.accounts.remove(0);
         accounts.save(&path).unwrap();
         assert!(matches!(AccountList::session_for_account(&path, &player_id).await, Err(AuthError::AccountRemoved)));
+    }
+
+    #[tokio::test]
+    async fn refreshing_a_specific_launch_account_preserves_the_active_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("accounts.json");
+        let mut accounts = AccountList::default();
+        let active_id = accounts.add_offline("Default").id.clone();
+        accounts.accounts.push(MinecraftAccount {
+            id: "msa-account-id".into(),
+            account_type: AccountType::Msa,
+            player_name: "InstancePlayer".into(),
+            profile_id: "msa-profile-id".into(),
+            access_token: "old-access".into(),
+            refresh_token: Some("old-refresh".into()),
+            expires_at: 100,
+            skin_url: None,
+        });
+        accounts.active = Some(active_id.clone());
+        accounts.save(&path).unwrap();
+        let session = AccountList::session_for_account_with(
+            &path,
+            "msa-account-id",
+            1000,
+            |mut account| async {
+                account.access_token = "refreshed-access".into();
+                account.refresh_token = Some("refreshed-refresh".into());
+                account.expires_at = 5000;
+                Ok(account)
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(session.player_name, "InstancePlayer");
+        assert_eq!(session.access_token, "refreshed-access");
+        let saved = AccountList::load(&path);
+        assert_eq!(saved.active.as_deref(), Some(active_id.as_str()));
+        let target = saved.accounts.iter().find(|account| account.id == "msa-account-id").unwrap();
+        assert_eq!(target.access_token, "refreshed-access");
+        assert_eq!(target.refresh_token.as_deref(), Some("refreshed-refresh"));
     }
 
     #[test]
