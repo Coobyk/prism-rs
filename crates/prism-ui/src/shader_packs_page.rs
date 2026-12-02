@@ -1,26 +1,49 @@
-//! Instance window page: shader_packs — STUB, being ported.
-//!
-//! Contract (do not change these signatures; the instance window pre-wires them):
-//!   - `State`: page-local view and background-task state, owned by InstanceWin
-//!   - `view`: render the page content area
-//!   - `poll`: drain background task slots; called at frame starts, cheap when idle
+//! Instance window page: shader packs — installed pack list plus the
+//! Modrinth shader-pack browser. Same engine as the Mods page
+//! (`mods_page::resources` / `mods_page::browser`).
 
 use crate::instance_window::InstanceWin;
-use crate::ui::Palette;
-use rune::tok::type_;
-use rune::{col, text, El};
+use crate::mods_page::browser::{self, Browser, Provider};
+use crate::mods_page::resources::{self, Host, ListState};
+use crate::ui::{self, Palette};
+use prism_core::modplatform::ResourceType;
+use rune::El;
 
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    pub list: ListState,
+    pub browser: Option<Browser>,
+}
 
-pub fn poll(_s: &mut InstanceWin) {}
+pub fn poll(s: &mut InstanceWin) {
+    resources::poll(
+        &mut s.shader_packs.list,
+        &s.shared,
+        &s.instance_id,
+        ResourceType::ShaderPack,
+    );
+    if let Some(b) = s.shader_packs.browser.as_mut() {
+        browser::poll(b, &s.shared);
+        if b.take_installed() {
+            s.shader_packs.list.mark_dirty();
+        }
+    }
+}
 
-pub fn view(_s: &InstanceWin, p: &Palette) -> El {
-    col()
-        .key("shader-packs-page")
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .center()
-        .child(text("This page is being ported").font(type_::BODY).color(p.muted_text))
+pub fn view(s: &InstanceWin, p: &Palette) -> El {
+    if let Some(b) = s.shader_packs.browser.as_ref() {
+        return browser::view(s, p, Host::ShaderPacks, b);
+    }
+    let actions = vec![ui::button(
+        "browse-shaderpacks",
+        "Browse Modrinth",
+        p,
+        true,
+        |s: &mut InstanceWin| {
+            s.shader_packs.browser = Some(Browser::new(Provider::Modrinth(
+                ResourceType::ShaderPack,
+            )));
+        },
+    )];
+    resources::view(s, p, Host::ShaderPacks, ResourceType::ShaderPack, actions)
 }
