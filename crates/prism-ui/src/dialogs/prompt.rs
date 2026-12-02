@@ -153,7 +153,7 @@ pub fn width(d: &Prompt) -> f32 {
     }
 }
 
-pub fn view(d: &Prompt, s: &MainWin, p: &Palette) -> El {
+pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
     let mut content = col()
         .key("prompt-dialog")
         .gap(8.0)

@@ -434,11 +434,6 @@ impl Shared {
             }
         }
     }
-
-    /// Block on a future using the core runtime (for small sync calls).
-    pub fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
-        self.runtime.handle().block_on(fut)
-    }
 }
 
 impl Default for Shared {

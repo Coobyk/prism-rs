@@ -388,7 +388,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
 
     // Pack list column.
     let query = s.query.text.to_lowercase();
-    let mut packs = col()
+    let packs = col()
         .key("atl-packs")
         .w(300.0)
         .h_full()

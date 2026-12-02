@@ -6,7 +6,7 @@
 //! renders into the content area and owns a slice of `InstanceWin` state.
 
 use crate::state::{self, SharedHandle};
-use crate::ui::{self, Palette};
+use crate::ui;
 use rune::tok::type_;
 use rune::{col, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
 
