@@ -1,47 +1,329 @@
-//! Instance log page: live console output for a running (or finished) instance.
+//! Instance window page: Minecraft Log — the live console output of the
+//! running (or last run) instance. Ported from `legacy/logs_page.rs`'s
+//! `Source::Console` viewer.
+//!
+//! RUNE-PORT: `InstanceWin` has no dedicated state slot or `poll` call for
+//! this page, so the console viewer lives in `other_logs_page::State::console`
+//! and is serviced by `other_logs_page::poll`, which the window calls every
+//! frame. Everything else about the page is self-contained here.
+
+pub(crate) mod viewer;
 
 use crate::instance_window::InstanceWin;
+use crate::logs_page::viewer::Viewer;
 use crate::state;
-use crate::ui::Palette;
+use crate::ui::{self, Palette};
+use prism_core::logs::upload_log;
 use rune::tok::type_;
-use rune::{col, text, El, ScrollSpec};
+use rune::{col, row, text, text_input, El, GrowthSpec, ScrollSpec, Tx};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
-pub fn view(s: &InstanceWin, p: &Palette) -> El {
-    let shared = state::lock(&s.shared);
-    let lines: Vec<String> = shared
-        .running
-        .get(&s.instance_id)
-        .map(|r| state::log_lock(&r.log).clone())
-        .unwrap_or_default();
-    let run_state = shared.run_state(&s.instance_id);
-    let locale = shared.locale;
-    drop(shared);
+/// Console-log state. Stored inside `other_logs_page::State` — see module docs.
+#[derive(Default)]
+pub struct Console {
+    pub viewer: Viewer,
+    /// The `RunningInstance::log` currently mirrored, and how many entries
+    /// have been appended (each entry may hold several `\n`-separated lines).
+    pub log: Option<Arc<Mutex<Vec<String>>>>,
+    pub len: usize,
+    /// `(content_revision, text)` snapshot awaiting upload confirmation.
+    pub upload_confirm: Option<(u64, String)>,
+}
 
-    let mut list = col().key("log-lines").gap(1.0).px(8.0);
-    let start = lines.len().saturating_sub(2000);
-    for line in &lines[start..] {
-        list = list.child(text(line.clone()).font(type_::MONO_CAPTION).color(p.secondary_text));
+/// Sync the console viewer with the live log and drain its upload slot.
+/// Called every frame from `other_logs_page::poll`.
+pub(crate) fn poll_console(s: &mut InstanceWin) {
+    let console = &mut s.other_logs.console;
+
+    let current = {
+        let shared = state::lock(&s.shared);
+        shared
+            .running
+            .get(&s.instance_id)
+            .map(|running| running.log.clone())
+    };
+    let unchanged = match (&current, &console.log) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
+        console.viewer.replace(None);
+        console.viewer.status.clear();
+        console.len = 0;
+        console.log = current.clone();
+        state::lock(&s.shared).touch();
     }
-    if lines.is_empty() {
-        list = list.child(
-            text(match run_state {
-                state::InstanceRunState::Idle => locale.text("The instance is not running").to_owned(),
-                _ => locale.text("Waiting for output…").to_owned(),
-            })
-            .font(type_::BODY)
-            .color(p.muted_text),
+    if let Some(current) = current {
+        let new_entries: Vec<String> = match current.lock() {
+            Ok(log) => {
+                if console.len == log.len() {
+                    Vec::new()
+                } else {
+                    let entries = log[console.len..].to_vec();
+                    console.len = log.len();
+                    entries
+                }
+            }
+            Err(_) => Vec::new(),
+        };
+        if !new_entries.is_empty() {
+            console.viewer.extend(&new_entries);
+            // Live log growth must trigger a redraw even when the window is
+            // otherwise idle (`poll`'s `changed` only tracks `shared.revision`).
+            state::lock(&s.shared).touch();
+        }
+    }
+
+    console.viewer.poll();
+    if console.viewer.drain_upload() {
+        state::lock(&s.shared).touch();
+    }
+}
+
+fn start_console_upload(s: &mut InstanceWin) {
+    let Some((rev, text)) = s.other_logs.console.upload_confirm.take() else {
+        return;
+    };
+    let viewer = &mut s.other_logs.console.viewer;
+    if viewer.uploading || viewer.lines.is_empty() {
+        return;
+    }
+    viewer.uploading = true;
+    viewer.upload_rev = rev;
+    viewer.url = None;
+    viewer.status = "Uploading log…".into();
+    let slot = state::task_slot::<(u64, Result<String, String>)>();
+    viewer.upload_slot = Some(slot.clone());
+    let handle = s.shared.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    runtime.spawn(async move {
+        let result = upload_log(&text)
+            .await
+            .map(|url| url.to_string())
+            .map_err(|error| error);
+        *state::slot_lock(&slot) = Some((rev, result));
+        state::wake(&handle);
+    });
+}
+
+fn step_match(s: &mut InstanceWin, previous: bool, tx: &mut Tx) {
+    if let Some(line) = s.other_logs.console.viewer.step(previous) {
+        tx.scroll_into_view(format!("log-line-{line}"));
+    }
+}
+
+fn console_viewer(s: &InstanceWin) -> &Viewer {
+    &s.other_logs.console.viewer
+}
+
+/// The scrollable log document. `viewer_of` selects which viewer the
+/// `virtual_rows` builder reads (the closures only receive `&InstanceWin`).
+pub(crate) fn document(
+    viewer: &Viewer,
+    viewer_of: fn(&InstanceWin) -> &Viewer,
+    follow: bool,
+    empty_message: &str,
+    p: &Palette,
+) -> El {
+    if viewer.lines.is_empty() {
+        return col()
+            .key("log-empty")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .padding(12.0)
+            .child(text(empty_message.to_owned()).font(type_::BODY).color(p.muted_text));
+    }
+    let spec = if follow {
+        ScrollSpec::stick_bottom()
+    } else {
+        ScrollSpec::default()
+    };
+    let mut scroll = col()
+        .key("log-scroll")
+        .scroll(spec)
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .fill(p.base);
+    if !viewer.wrap {
+        // Unwrapped lines keep their natural width and scroll sideways.
+        scroll = scroll.scroll_xy();
+    }
+    let count = viewer.lines.len();
+    let version = (count, viewer.content_revision, viewer.wrap);
+    let palette = p.clone();
+    scroll.child(
+        col()
+            .key("log-rows")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                18.0,
+                |_s: &InstanceWin, i| Cow::Owned(format!("log-line-{i}")),
+                move |s: &InstanceWin, i| viewer::line_el(viewer_of(s), i, &palette),
+            )
+            .virtual_rows_version(version),
+    )
+}
+
+/// Status line and share-link row shared by both log viewers.
+/// `viewer_of_mut` selects which viewer "Copy Link" writes its status into.
+pub(crate) fn status_and_url(
+    viewer: &Viewer,
+    viewer_of_mut: for<'a> fn(&'a mut InstanceWin) -> &'a mut Viewer,
+    p: &Palette,
+) -> El {
+    let mut col_el = col().key("log-meta").w_full().gap(2.0);
+    if !viewer.status.is_empty() {
+        col_el = col_el.child(
+            text(viewer.status.clone())
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text),
         );
     }
+    if let Some(url) = &viewer.url {
+        let open_url = url.clone();
+        let copy_url = url.clone();
+        col_el = col_el.child(
+            row()
+                .key("log-url-row")
+                .gap(8.0)
+                .center_y()
+                .child(viewer::button_tx(
+                    "open-log-url",
+                    url.clone(),
+                    p,
+                    true,
+                    move |_s: &mut InstanceWin, tx: &mut Tx| {
+                        let _ = tx.open_url(&open_url);
+                    },
+                ))
+                .child(viewer::button_tx("copy-log-url", "Copy Link", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
+                    tx.copy(copy_url.clone());
+                    viewer_of_mut(s).status = "Link copied to clipboard.".into();
+                })),
+        );
+    }
+    col_el
+}
 
-    col()
+pub(crate) fn console_viewer_mut(s: &mut InstanceWin) -> &mut Viewer {
+    &mut s.other_logs.console.viewer
+}
+
+pub fn view(s: &InstanceWin, p: &Palette) -> El {
+    let viewer = &s.other_logs.console.viewer;
+    let searchable = !viewer.matches.is_empty();
+    let empty = viewer.lines.is_empty();
+    let follow = s.log_follow;
+
+    let toolbar = row()
+        .key("log-toolbar")
+        .w_full()
+        .px(8.0)
+        .py(4.0)
+        .gap(8.0)
+        .center_y()
+        .flex_wrap()
+        .child(
+            text_input(&viewer.query, type_::LABEL)
+                .key("log-search")
+                .single_line()
+                .placeholder("Find in log…", p.muted_text)
+                .w(160.0)
+                .h(28.0)
+                .px(6.0)
+                .border(1.0, p.border)
+                .radius(6.0)
+                .on_edit(|s: &mut InstanceWin| &mut s.other_logs.console.viewer.query)
+                .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
+        )
+        .child(viewer::button_tx("prev-log-match", "Previous", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
+            step_match(s, true, tx);
+        }))
+        .child(viewer::button_tx("next-log-match", "Next", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
+            step_match(s, false, tx);
+        }))
+        .child(
+            text(viewer.match_count_label())
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        )
+        .child(viewer::button_tx("copy-log", "Copy All", p, !empty, |s: &mut InstanceWin, tx: &mut Tx| {
+            let viewer = &mut s.other_logs.console.viewer;
+            tx.copy(viewer.text());
+            viewer.status = "Log copied to clipboard.".into();
+        }))
+        .child(viewer::button_tx("upload-log", "Upload", p, !empty && !viewer.uploading, |s: &mut InstanceWin, _tx: &mut Tx| {
+            let viewer = &s.other_logs.console.viewer;
+            if viewer.uploading || viewer.lines.is_empty() {
+                return;
+            }
+            let rev = viewer.content_revision;
+            let text_snapshot = viewer.text();
+            s.other_logs.console.upload_confirm = Some((rev, text_snapshot));
+        }))
+        .child(ui::button("log-wrap", if viewer.wrap { "Unwrap" } else { "Wrap" }, p, true, |s: &mut InstanceWin| {
+            s.other_logs.console.viewer.wrap = !s.other_logs.console.viewer.wrap;
+        }))
+        .child(ui::button("log-follow", if follow { "Following" } else { "Follow" }, p, true, |s: &mut InstanceWin| {
+            s.log_follow = !s.log_follow;
+        }));
+
+    let mut page = col()
         .key("log-page")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .fill(p.window)
         .child(
-            list.scroll(ScrollSpec::stick_bottom())
-                .grow(1.0)
-                .min_h(0.0)
-                .w_full(),
+            row()
+                .key("log-header")
+                .w_full()
+                .h(36.0)
+                .px(12.0)
+                .center_y()
+                .fill(p.panel)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+                .child(text("Console output").font(type_::TITLE).color(p.text)),
         )
+        .child(toolbar)
+        .child(status_and_url(viewer, console_viewer_mut, p))
+        .child(document(viewer, console_viewer, follow, "No console output yet. Launch the instance to see its log.", p));
+
+    if s.other_logs.console.upload_confirm.is_some() {
+        page = page.child(upload_confirm_overlay(s, p));
+    }
+    page
+}
+
+fn upload_confirm_overlay(_s: &InstanceWin, p: &Palette) -> El {
+    let content = col()
+        .key("upload-confirm")
+        .gap(10.0)
+        .child(text("Upload this log to mclo.gs?").font(type_::TITLE).color(p.text))
+        .child(
+            text("Anyone with the link can read it.\nKnown private data is redacted.\nOther private data may remain.")
+                .font(type_::BODY)
+                .color(p.secondary_text),
+        )
+        .child(
+            row()
+                .key("upload-confirm-buttons")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(ui::button("upload-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
+                    s.other_logs.console.upload_confirm = None;
+                }))
+                .child(ui::button("upload-confirm", "Upload", p, true, |s: &mut InstanceWin| {
+                    start_console_upload(s);
+                })),
+        );
+    ui::modal_backdrop::<InstanceWin>(content, p, 420.0, |s: &mut InstanceWin| {
+        s.other_logs.console.upload_confirm = None;
+    })
 }
