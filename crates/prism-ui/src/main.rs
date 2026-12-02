@@ -18,6 +18,7 @@ mod screenshots_page;
 mod settings_page;
 mod settings_window;
 mod shader_packs_page;
+mod skins_window;
 mod version_page;
 mod worlds_page;
 #[cfg(target_os = "linux")]
