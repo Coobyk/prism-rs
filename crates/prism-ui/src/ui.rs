@@ -208,6 +208,7 @@ pub fn modal_backdrop<S: 'static>(
         .child(content);
     col()
         .key("modal-backdrop")
+        .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .center()
