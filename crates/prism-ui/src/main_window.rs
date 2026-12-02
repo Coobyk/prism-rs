@@ -9,7 +9,6 @@
 
 mod about;
 mod help;
-mod icon_picker;
 mod prompts;
 
 use crate::state::{self, Shared, SharedHandle};
@@ -28,7 +27,6 @@ pub struct MainWin {
     /// One-field/multi-field prompts owned by this window (rename, group,
     /// copy, export, cache clearing).
     pub prompt: Option<prompts::Prompt>,
-    pub icon_picker: Option<icon_picker::IconPicker>,
     /// Help dropdown menu state.
     pub help_open: bool,
     /// Launch-options (profiler) dropdown state and the last computed
@@ -55,7 +53,6 @@ impl MainWin {
             cache: None,
             dialog: None,
             prompt: None,
-            icon_picker: None,
             help_open: false,
             launch_options_open: false,
             launch_tools: None,
@@ -200,10 +197,6 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
         let content = prompts::content(prompt, s, &p, &kit);
         let width = if prompt.kind == prompts::PromptKind::Export { 460.0 } else { 400.0 };
         layer.push(ui::modal_backdrop::<MainWin>(content, &p, width, prompts::close));
-    }
-    if let Some(picker) = &s.icon_picker {
-        let content = icon_picker::content(picker, s, &p, &kit);
-        layer.push(ui::modal_backdrop::<MainWin>(content, &p, 580.0, icon_picker::close));
     }
     if let Some(tab) = s.about_tab {
         let _ = tab;
@@ -555,7 +548,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El) -> El {
                     (shared.instances.get(id).cloned(), shared.paths.icons_dir())
                 };
                 if let Some(inst) = inst {
-                    s.icon_picker = Some(icon_picker::IconPicker::new(&inst, &icons_dir));
+                    s.dialog = Some(crate::dialogs::Dialog::icon_picker(&inst, &icons_dir));
                 }
             }
         }));
