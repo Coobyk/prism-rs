@@ -594,7 +594,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         }
     }
 
-    let mut content = col().key("instance-content").grow(1.0).min_h(0.0).w_full().child(container);
+    let mut content = col().key("instance-content").grow(1.0).min_h(0.0).w_full();
     if s.cat_on {
         if let Some(cat) = &s.cat_visual {
             let cat_el = if cat.fit == "fill" || cat.fit == "stretch" {
@@ -621,10 +621,10 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                     .size(width, height)
                     .pixels_fit(cat.image.pixels(), rune::SurfaceFit::Fit)
             };
-            content = content.child(cat_el.pixels_tint(p.text).opacity(cat.opacity * 0.35));
+            content = content.child(cat_el.pixels_tint(p.text).opacity(cat.opacity));
         }
     }
-    column.child(content)
+    column.child(content.child(container))
 }
 
 fn instance_row(

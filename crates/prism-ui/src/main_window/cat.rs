@@ -26,10 +26,14 @@ pub fn load(cache: &ImageCache, paths: &prism_core::Paths) -> CatVisual {
         Some(path) => cache.file(path, 512.0, 2.0),
         None => cache.load_scaled(DEFAULT_CAT, 256.0, 2.0),
     };
+    let fit = match settings.get_or("CatFit", "fit").as_str() {
+        "strech" => "stretch".to_string(),
+        fit => fit.to_string(),
+    };
     CatVisual {
         image,
         opacity,
-        fit: settings.get_or("CatFit", "fit"),
+        fit,
     }
 }
 
