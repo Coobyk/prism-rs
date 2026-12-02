@@ -90,7 +90,8 @@ fn crash_info(s: &InstanceWin) -> Option<Arc<CrashInfo>> {
         let shared = state::lock(&s.shared);
         shared.running.get(&s.instance_id)?.crash.clone()
     };
-    crash.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    let info = crash.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    info
 }
 
 fn combined_crash_reports(info: &CrashInfo) -> String {
