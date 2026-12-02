@@ -9,7 +9,15 @@ mod instance_lock;
 mod instance_window;
 mod logs_page;
 mod main_window;
+mod mods_page;
+mod notes_page;
+mod resource_packs_page;
+mod screenshots_page;
+mod settings_page;
 mod settings_window;
+mod shader_packs_page;
+mod version_page;
+mod worlds_page;
 #[cfg(target_os = "linux")]
 mod shortcut;
 mod state;

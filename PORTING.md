@@ -47,6 +47,9 @@ first**; your job is to port its behavior, not reinvent it. `prism-core` is unch
 - `/home/servitrum/Projects/rune-ref/examples/todo/src/main.rs` — keyed lists, scroll.
 - `/home/servitrum/Projects/rune-ref/crates/rune-kit/README.md` — kit components.
 - `/home/servitrum/Projects/rune-ref/crates/rune-kit/src/overlays/dialog.rs` — Dialog usage.
+- Colors: `rune::color::hex("a1b2c3") -> Option<Color>` (NOT `rune::hex`); `color.alpha(f)`
+  for opacity. `Color::WHITE/BLACK/TRANSPARENT` constants exist.
+- `text_input(...).placeholder("hint", color)` takes TWO arguments (text + color).
 - Element builders: `col()/row()/el()/text()`; `.key() .w() .h() .size() .w_full() .h_full()
   .grow() .shrink() .min_w() .min_h() .max_w() .max_h() .padding() .px() .py() .pt() .pb()
   .pl() .pr() .mx() .my() .mt() .mb() .ml() .mr() .gap() .fill() .radius() .border(w, color)
@@ -74,13 +77,18 @@ other agents. `.cargo/config.toml` already supplies `-L /tmp/xkbdev` rustflags; 
 override RUSTFLAGS. Never run plain `cargo build` in your worktree root without that env
 var or you will rebuild the world and blow the disk.
 
-Headless verification (debug builds include Rune tooling):
+Headless verification (debug builds include Rune tooling). This machine has no GPU —
+software Vulkan (lavapipe) is installed user-space; BOTH env vars are required for any
+`--snap`/`--tree` run:
 
 ```sh
+export LD_LIBRARY_PATH=/home/servitrum/Projects/vulkan-local/usr/lib/x86_64-linux-gnu
+export VK_ICD_FILENAMES=/home/servitrum/Projects/vulkan-local/lvp_icd_abs.json
 CARGO_TARGET_DIR=/home/servitrum/Projects/rune-target cargo run -p prism-ui --bin prism-rs -- \
   --snap /tmp/snap-main.png
 # then view the png; dump the element tree with --tree /tmp/tree.json;
 # multi-window: --window <key>; scripted input: --script script.json --frames N
+# GPU init takes ~8s under lavapipe — don't panic, do use generous timeouts.
 ```
 
 The GUI must not be launched without `--snap`/`--tree` on this machine — there may be no
@@ -97,3 +105,45 @@ display. Instance-window scenes: `prism-rs --window instance-<id> --snap out.png
 - Text inputs, lists and dialogs must be keyboard accessible (`.role()`, `.label()`).
 - Verify: `cargo check` clean (warnings in YOUR files fixed), plus a headless `--snap`
   render when your slice has a visible window/page. Iterate until it renders correctly.
+
+## Instance-window page contract (pre-wired — signatures are fixed)
+
+Every page module (`version_page.rs`, `mods_page.rs`, `resource_packs_page.rs`,
+`shader_packs_page.rs`, `worlds_page.rs`, `screenshots_page.rs`, `notes_page.rs`,
+`settings_page.rs`) is already registered in `main.rs` and wired into
+`instance_window.rs`. Each exposes:
+
+```rust
+#[derive(Default)]
+pub struct State { /* yours to fill: selections, TextEdits, TaskSlots, expanded rows */ }
+
+pub fn poll(s: &mut InstanceWin) { /* drain task slots, cheap when idle */ }
+
+pub fn view(s: &InstanceWin, p: &Palette) -> El { /* page content */ }
+```
+
+`InstanceWin` owns one field per page (`s.version`, `s.mods`, `s.worlds`, ...). Keep the
+signatures exactly; everything else in the file is yours. Page-local modals: render them
+inside your page tree as an absolutely-filled overlay (see `ui::modal_backdrop` usage in
+`dialogs.rs`) or, for window-level overlays, store your dialog state in your `State` and
+compose in `view`.
+
+Background work pattern for pages:
+
+```rust
+// start: store slot in your State, spawn on the core runtime, wake when done
+let slot = state::task_slot::<Result<Vec<Thing>, String>>();
+s.worlds.load = Some(slot.clone());
+let handle = s.shared.clone();
+state::lock(&s.shared).runtime.spawn(async move {
+    let result = do_io().await.map_err(|e| e.to_string());
+    *state::slot_lock(&slot) = Some(result);
+    state::wake(&handle);
+});
+// drain in poll(): take out of the slot, apply to State, request redraw via touch if shared
+```
+
+Helper: `state::lock(&handle)` gives `MutexGuard<Shared>` — all `Shared` fields are pub,
+so you can implement page operations entirely in your own files. Use
+`prism_core`'s APIs for real work (worlds, screenshots, mods, versions all live there —
+read `crates/prism-core/src/` before writing any IO yourself).

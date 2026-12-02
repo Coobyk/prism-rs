@@ -17,6 +17,14 @@ pub struct InstanceWin {
     pub cache: Option<ImageCache>,
     pub last_revision: u64,
     pub log_follow: bool,
+    pub version: crate::version_page::State,
+    pub mods: crate::mods_page::State,
+    pub resource_packs: crate::resource_packs_page::State,
+    pub shader_packs: crate::shader_packs_page::State,
+    pub worlds: crate::worlds_page::State,
+    pub screenshots: crate::screenshots_page::State,
+    pub notes: crate::notes_page::State,
+    pub settings: crate::settings_page::State,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,6 +61,14 @@ impl InstanceWin {
             cache: None,
             last_revision: 0,
             log_follow: true,
+            version: Default::default(),
+            mods: Default::default(),
+            resource_packs: Default::default(),
+            shader_packs: Default::default(),
+            worlds: Default::default(),
+            screenshots: Default::default(),
+            notes: Default::default(),
+            settings: Default::default(),
         }
     }
 
@@ -71,6 +87,14 @@ impl InstanceWin {
         }
         let changed = revision != s.last_revision;
         s.last_revision = revision;
+        crate::version_page::poll(s);
+        crate::mods_page::poll(s);
+        crate::resource_packs_page::poll(s);
+        crate::shader_packs_page::poll(s);
+        crate::worlds_page::poll(s);
+        crate::screenshots_page::poll(s);
+        crate::notes_page::poll(s);
+        crate::settings_page::poll(s);
         changed
     }
 }
@@ -137,14 +161,14 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
 
     let content = match s.page {
         Page::Log => crate::logs_page::view(s, &p),
-        Page::Version => placeholder_page("version", &inst.name, &p),
-        Page::Mods => placeholder_page("mods", &inst.name, &p),
-        Page::ResourcePacks => placeholder_page("resource-packs", &inst.name, &p),
-        Page::ShaderPacks => placeholder_page("shader-packs", &inst.name, &p),
-        Page::Worlds => placeholder_page("worlds", &inst.name, &p),
-        Page::Screenshots => placeholder_page("screenshots", &inst.name, &p),
-        Page::Notes => placeholder_page("notes", &inst.name, &p),
-        Page::Settings => placeholder_page("settings", &inst.name, &p),
+        Page::Version => crate::version_page::view(s, &p),
+        Page::Mods => crate::mods_page::view(s, &p),
+        Page::ResourcePacks => crate::resource_packs_page::view(s, &p),
+        Page::ShaderPacks => crate::shader_packs_page::view(s, &p),
+        Page::Worlds => crate::worlds_page::view(s, &p),
+        Page::Screenshots => crate::screenshots_page::view(s, &p),
+        Page::Notes => crate::notes_page::view(s, &p),
+        Page::Settings => crate::settings_page::view(s, &p),
     };
 
     col()
@@ -172,14 +196,4 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                 .child(page_list)
                 .child(content),
         )
-}
-
-fn placeholder_page(key: &'static str, _name: &str, p: &Palette) -> El {
-    col()
-        .key(key)
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .center()
-        .child(text("This page is being ported").font(type_::BODY).color(p.muted_text))
 }
