@@ -1,8 +1,16 @@
-//! Create-instance dialog, mirroring the legacy `CreateInstanceState`:
-//! name/group fields, Java vs Horizon game type, a filterable Minecraft
-//! version list (release/snapshot), optional loader selection and an icon
-//! picker. Java creation is synchronous; Horizon creation runs on a blocking
-//! thread and reports through `horizon_slot`.
+//! New-instance wizard, following PrismLauncher's `NewInstanceDialog` layout:
+//! a fixed icon/name/group header, a left page list (Custom, Import and the
+//! modpack platforms), a page area on the right, and Help/Cancel/OK buttons.
+//!
+//! Custom instances are still created synchronously. Import and modpack
+//! installation are asynchronous: OK closes the wizard immediately and the
+//! completion is reported through the shared toast.
+
+mod atlauncher;
+mod browser;
+mod ftb;
+mod technic;
+mod widgets;
 
 use crate::dialogs::{self, Dialog};
 use crate::main_window::MainWin;
@@ -10,386 +18,598 @@ use crate::state::{self, TaskSlot};
 use crate::ui::{self, Palette};
 use prism_core::loaders::Loader;
 use rune::tok::type_;
-use rune::{col, row, text, El, ScrollSpec, TextEdit};
+use rune::{col, el, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit, TextStyle};
+use std::path::Path;
+
+use super::icon_picker::IconPicker;
+use browser::PlatformState;
+
+const PAGE_TITLE: TextStyle = TextStyle::new(16.0, 700.0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LoaderKind {
-    Vanilla,
-    Fabric,
-    Quilt,
-    Forge,
-    NeoForge,
+pub enum Page {
+    Custom,
+    Import,
+    Ftb,
+    Technic,
+    AtLauncher,
 }
 
-impl LoaderKind {
-    const ALL: [LoaderKind; 5] = [
-        LoaderKind::Vanilla,
-        LoaderKind::Fabric,
-        LoaderKind::Quilt,
-        LoaderKind::Forge,
-        LoaderKind::NeoForge,
+impl Page {
+    const ALL: [Page; 5] = [
+        Page::Custom,
+        Page::Import,
+        Page::Ftb,
+        Page::Technic,
+        Page::AtLauncher,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            LoaderKind::Vanilla => "Vanilla",
+            Page::Custom => "Custom",
+            Page::Import => "Import",
+            Page::Ftb => "FTB",
+            Page::Technic => "Technic",
+            Page::AtLauncher => "ATLauncher",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Page::Custom => "custom",
+            Page::Import => "import",
+            Page::Ftb => "ftb",
+            Page::Technic => "technic",
+            Page::AtLauncher => "atlauncher",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoaderKind {
+    Vanilla,
+    NeoForge,
+    Forge,
+    Fabric,
+    Quilt,
+}
+
+impl LoaderKind {
+    const WIZARD_ORDER: [LoaderKind; 5] = [
+        LoaderKind::Vanilla,
+        LoaderKind::NeoForge,
+        LoaderKind::Forge,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            LoaderKind::Vanilla => "None",
+            LoaderKind::NeoForge => "NeoForge",
+            LoaderKind::Forge => "Forge",
             LoaderKind::Fabric => "Fabric",
             LoaderKind::Quilt => "Quilt",
-            LoaderKind::Forge => "Forge",
-            LoaderKind::NeoForge => "NeoForge",
         }
     }
 
     fn loader(self, version: &str) -> Option<Loader> {
         match self {
             LoaderKind::Vanilla => None,
+            LoaderKind::NeoForge => Some(Loader::NeoForge { version: version.to_string() }),
+            LoaderKind::Forge => Some(Loader::Forge { version: version.to_string() }),
             LoaderKind::Fabric => Some(Loader::Fabric { version: version.to_string() }),
             LoaderKind::Quilt => Some(Loader::Quilt { version: version.to_string() }),
-            LoaderKind::Forge => Some(Loader::Forge { version: version.to_string() }),
-            LoaderKind::NeoForge => Some(Loader::NeoForge { version: version.to_string() }),
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ReleaseFilter {
-    All,
-    Release,
-    Snapshot,
-}
-
 /// `(generation, result)` written by loader-version fetches; the generation
 /// lets the view ignore stale responses.
-pub type LoaderVersions = (u64, Result<Vec<String>, String>);
+type LoaderVersions = (u64, Result<Vec<String>, String>);
 
 pub struct CreateInstance {
+    page: Page,
     name: TextEdit,
     group: TextEdit,
+    /// Once the user types in the name field, automatic version/pack name
+    /// suggestions stop replacing it.
+    name_edited: bool,
+    error: Option<String>,
+    icon_key: String,
+    /// Whether the user explicitly chose an icon. Modpack installers keep
+    /// their own artwork unless this is set.
+    icon_customized: bool,
+    icon_picker: Option<IconPicker>,
+
     version_filter: TextEdit,
     selected_version: Option<String>,
-    release_filter: ReleaseFilter,
-    horizon: bool,
-    creating: bool,
-    error: Option<String>,
-    /// Set once the async Horizon creation finishes; `Ok` hides the dialog.
-    horizon_slot: TaskSlot<Result<(), String>>,
+    show_releases: bool,
+    show_snapshots: bool,
+    show_betas: bool,
+    show_alphas: bool,
     loader_kind: LoaderKind,
-    /// Latest loader-version request `(gen, kind, minecraft version)`.
+    /// Latest loader-version request `(gen, kind, Minecraft version)`.
     loader_request: Option<(u64, LoaderKind, String)>,
     loader_selected: Option<String>,
     loader_slot: TaskSlot<LoaderVersions>,
     loader_gen: u64,
-    icon_key: String,
-    icons: Vec<prism_core::icons::Icon>,
-    icons_error: Option<String>,
-    show_icons: bool,
+
+    import_field: TextEdit,
+    platforms: PlatformState,
 }
 
 impl CreateInstance {
     pub fn new() -> CreateInstance {
         CreateInstance {
+            page: Page::Custom,
             name: TextEdit::new(""),
             group: TextEdit::new(""),
+            name_edited: false,
+            error: None,
+            icon_key: "default".to_string(),
+            icon_customized: false,
+            icon_picker: None,
             version_filter: TextEdit::new(""),
             selected_version: None,
-            release_filter: ReleaseFilter::All,
-            horizon: false,
-            creating: false,
-            error: None,
-            horizon_slot: state::task_slot(),
+            show_releases: true,
+            show_snapshots: false,
+            show_betas: false,
+            show_alphas: false,
             loader_kind: LoaderKind::Vanilla,
             loader_request: None,
             loader_selected: None,
             loader_slot: state::task_slot(),
             loader_gen: 0,
-            icon_key: "default".to_string(),
-            icons: Vec::new(),
-            icons_error: None,
-            show_icons: false,
+            import_field: TextEdit::new(""),
+            platforms: PlatformState::new(),
         }
     }
 }
 
-/// `Some((content, width))` to render, `None` when the dialog is finished
-/// (a completed Horizon create closes itself).
-pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
-    let horizon_done = state::slot_lock(&d.horizon_slot)
-        .as_ref()
-        .is_some_and(|r| r.is_ok());
-    if horizon_done {
-        return None;
+fn create_mut(s: &mut MainWin) -> Option<&mut CreateInstance> {
+    match s.dialog.as_mut() {
+        Some(Dialog::CreateInstance(d)) => Some(d),
+        _ => None,
     }
-    let horizon_error = state::slot_lock(&d.horizon_slot)
-        .as_ref()
-        .and_then(|r| r.as_ref().err().cloned());
-    let creating = d.creating && horizon_error.is_none();
-    let error = d.error.clone().or(horizon_error);
+}
 
+/// Replace the name with an automatic suggestion until the user edits it.
+fn suggest_name(d: &mut CreateInstance, suggestion: &str) {
+    if !d.name_edited && !suggestion.trim().is_empty() {
+        d.name.replace_text(suggestion.trim().to_owned());
+    }
+}
+
+fn suggest_custom_name(d: &mut CreateInstance) {
+    let Some(version) = d.selected_version.clone() else {
+        return;
+    };
+    let suggestion = if d.loader_kind == LoaderKind::Vanilla {
+        version
+    } else {
+        format!("{version} {}", d.loader_kind.label())
+    };
+    suggest_name(d, &suggestion);
+}
+
+/// `Some((content, width))` to render. The wizard no longer closes itself
+/// asynchronously, so this is always `Some`; the `Option` keeps the dialog
+/// dispatch shape used by the rest of the window.
+pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
+    let header = header_view(d, s, p);
+    let page_content = match d.page {
+        Page::Custom => custom_view(d, s, p),
+        Page::Import => import_view(d, p),
+        Page::Ftb => ftb::view(d, s, p),
+        Page::Technic => technic::view(d, s, p),
+        Page::AtLauncher => atlauncher::view(d, s, p),
+    };
+
+    let mut pages = col()
+        .key("wizard-pages")
+        .w(138.0)
+        .h_full()
+        .py(2.0)
+        .gap(2.0);
+    for page in Page::ALL {
+        let selected = d.page == page;
+        pages = pages.child(
+            row()
+                .key(format!("wizard-page-{}", page.key()))
+                .role("button")
+                .label(page.label())
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .center_y()
+                .radius(5.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
+                .press_fill(p.press)
+                .on_press(move |s: &mut MainWin| {
+                    if let Some(d) = create_mut(s) {
+                        if d.page != page {
+                            d.page = page;
+                            d.error = None;
+                        }
+                    }
+                    browser::start_for_page(s, page);
+                })
+                .child(
+                    text(page.label())
+                        .font(type_::BODY)
+                        .color(p.text),
+                ),
+        );
+    }
+
+    let middle = row()
+        .key("wizard-middle")
+        .w_full()
+        .h(440.0)
+        .gap(12.0)
+        .child(pages)
+        .child(ui::v_separator(p))
+        .child(
+            col()
+                .key("wizard-page-content")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .min_h(0.0)
+                .gap(8.0)
+                .child(text(d.page.label()).font(PAGE_TITLE).color(p.text))
+                .child(page_content.grow(1.0).min_h(0.0)),
+        );
+
+    let mut content = col()
+        .key("new-instance-wizard")
+        .w_full()
+        .gap(10.0)
+        .child(header)
+        .child(ui::h_separator(p))
+        .child(middle);
+
+    if let Some(error) = &d.error {
+        content = content.child(text(error.clone()).font(type_::LABEL).color(p.danger));
+    }
+
+    let can_ok = !d.name.text.trim().is_empty() && page_valid(d);
+    content = content.child(
+        row()
+            .key("wizard-buttons")
+            .w_full()
+            .h(32.0)
+            .gap(8.0)
+            .center_y()
+            .child(ui::button("wizard-help", "Help", p, true, |_s: &mut MainWin| {
+                let _ = std::process::Command::new("xdg-open")
+                    .arg("https://prismlauncher.org/wiki/getting-started/create-instance/")
+                    .spawn();
+            }))
+            .child(el().grow(1.0).min_w(0.0))
+            .child(ui::button("wizard-cancel", "Cancel", p, true, dialogs::close_dialog))
+            .child(ui::button("wizard-ok", "OK", p, can_ok, confirm_create)),
+    );
+    Some((content, 900.0))
+}
+
+fn page_valid(d: &CreateInstance) -> bool {
+    match d.page {
+        Page::Custom => {
+            d.selected_version.is_some()
+                && (d.loader_kind == LoaderKind::Vanilla || effective_loader_version(d).is_some())
+        }
+        Page::Import => !d.import_field.text.trim().is_empty(),
+        Page::Ftb | Page::Technic | Page::AtLauncher => browser::selection_valid(d, d.page),
+    }
+}
+
+// -- fixed icon/name/group header --------------------------------------------
+
+fn header_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
+    let icons_dir = state::lock(&s.shared).paths.icons_dir();
+    let icon_path = if d.icon_key == "default" {
+        None
+    } else {
+        super::icon_picker::icon_file(&icons_dir, &d.icon_key)
+    };
+    let icon = icon_visual(
+        icon_path.as_deref(),
+        initial_for(&d.name.text),
+        s,
+        64.0,
+        p,
+    );
+    row()
+        .key("wizard-header")
+        .w_full()
+        .h(84.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            row()
+                .key("wizard-icon")
+                .role("button")
+                .label("Choose instance icon")
+                .size(80.0, 80.0)
+                .center()
+                .radius(8.0)
+                .fill(p.base)
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .press_fill(p.press)
+                .on_press(|s: &mut MainWin| {
+                    let dir = state::lock(&s.shared).paths.icons_dir();
+                    if let Some(d) = create_mut(s) {
+                        let initial = initial_for(&d.name.text);
+                        let selected = d.icon_key.clone();
+                        d.icon_picker = Some(IconPicker::new_instance(initial, selected, &dir));
+                    }
+                })
+                .child(icon),
+        )
+        .child(
+            col()
+                .key("wizard-name-group")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(7.0)
+                .child(
+                    row()
+                        .key("wizard-name-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text("Name:").font(type_::LABEL).color(p.secondary_text).w(48.0))
+                        .child(name_field(d, p).grow(1.0).min_w(0.0)),
+                )
+                .child(
+                    row()
+                        .key("wizard-group-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text("Group:").font(type_::LABEL).color(p.secondary_text).w(48.0))
+                        .child(
+                            dialogs::field(
+                                &d.group,
+                                "wizard-group",
+                                "No group",
+                                p,
+                                rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                                    Some(Dialog::CreateInstance(d)) => &mut d.group,
+                                    _ => unreachable!(),
+                                }),
+                            )
+                            .grow(1.0)
+                            .min_w(0.0),
+                        ),
+                ),
+        )
+}
+
+/// The name field marks automatic suggestions as finished as soon as the user
+/// types. Programmatic `replace_text` calls do not fire this callback.
+fn name_field(d: &CreateInstance, p: &Palette) -> El {
+    text_input(&d.name, type_::BODY)
+        .key("wizard-name")
+        .single_line()
+        .w_full()
+        .h(30.0)
+        .px(6.0)
+        .border(1.0, p.border)
+        .radius(6.0)
+        .placeholder("Instance name", p.muted_text)
+        .on_edit(rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+            Some(Dialog::CreateInstance(d)) => &mut d.name,
+            _ => unreachable!(),
+        }))
+        .on_input_change(|s: &mut MainWin, _tx| {
+            if let Some(d) = create_mut(s) {
+                d.name_edited = true;
+            }
+        })
+}
+
+// -- Custom page --------------------------------------------------------------
+
+fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let manifest_loading = shared.manifest_loading;
     let versions: Vec<(String, String)> = shared
         .manifest
         .as_ref()
-        .map(|m| {
-            m.versions
+        .map(|manifest| {
+            manifest
+                .versions
                 .iter()
-                .take(300)
-                .map(|v| (v.id.clone(), v.version_type.clone()))
+                .map(|version| (version.id.clone(), version.version_type.clone()))
                 .collect()
         })
         .unwrap_or_default();
-    let icons_dir = shared.paths.icons_dir();
     drop(shared);
 
-    let filter = d.version_filter.text.to_lowercase();
+    let query = d.version_filter.text.trim().to_lowercase();
     let version_rows: Vec<(String, String)> = versions
-        .iter()
-        .filter(|(id, vtype)| {
-            (filter.is_empty() || id.to_lowercase().contains(&filter))
-                && match d.release_filter {
-                    ReleaseFilter::All => true,
-                    ReleaseFilter::Release => vtype == "release",
-                    ReleaseFilter::Snapshot => vtype == "snapshot",
-                }
+        .into_iter()
+        .filter(|(id, version_type)| {
+            (query.is_empty() || id.to_lowercase().contains(&query))
+                && version_type_allowed(d, version_type)
         })
-        .cloned()
         .collect();
 
-    let mut content = col()
-        .key("create-instance")
-        .gap(8.0)
-        .child(dialogs::dialog_title("Create Instance", p))
-        .child(dialogs::field(
-            &d.name,
-            "ci-name",
-            "Instance name",
-            p,
-            rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                Some(Dialog::CreateInstance(d)) => &mut d.name,
-                _ => unreachable!(),
-            }),
-        ))
-        .child(dialogs::field(
-            &d.group,
-            "ci-group",
-            "Group (optional)",
-            p,
-            rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                Some(Dialog::CreateInstance(d)) => &mut d.group,
-                _ => unreachable!(),
-            }),
-        ));
-
-    // Game type: Java or Horizon.
-    let mut types = row().key("ci-types").gap(8.0).items_center();
-    for (horizon, label) in [(false, "Minecraft: Java Edition"), (true, "Horizon")] {
-        let selected = horizon == d.horizon;
-        types = types.child(chip(
-            if horizon { "ci-type-horizon" } else { "ci-type-java" },
-            label,
-            selected,
-            !creating,
-            move |s: &mut MainWin| {
-                if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                    if d.horizon != horizon {
-                        d.horizon = horizon;
+    let mut list = col().key("wizard-version-list-rows").gap(2.0);
+    for (id, version_type) in &version_rows {
+        let selected = d.selected_version.as_deref() == Some(id.as_str());
+        let id_click = id.clone();
+        list = list.child(
+            row()
+                .key(format!("wizard-version-{id}"))
+                .role("button")
+                .label(id.clone())
+                .w_full()
+                .h(25.0)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(4.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
+                .on_press(move |s: &mut MainWin| {
+                    if let Some(d) = create_mut(s) {
+                        d.selected_version = Some(id_click.clone());
                         d.error = None;
+                        suggest_custom_name(d);
                     }
-                }
-            },
-            p,
-        ));
+                    refresh_loader(s);
+                })
+                .child(
+                    text(id.clone())
+                        .font(type_::BODY)
+                        .color(p.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    text(version_type_label(version_type))
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                ),
+        );
     }
-    content = content.child(row().gap(6.0).items_center().child(
-        text("Game:").font(type_::LABEL).color(p.secondary_text),
-    ).child(types));
-
-    if d.horizon {
-        content = content.child(
-            text("Creates a Horizon game folder through the official Horizon launcher. Install Horizon and sign in there before playing.")
-                .font(type_::LABEL)
-                .color(p.secondary_text),
+    if version_rows.is_empty() {
+        list = list.child(
+            text(if manifest_loading {
+                "Loading versions…"
+            } else {
+                "No versions match the selected filters."
+            })
+            .key("wizard-version-empty")
+            .font(type_::BODY)
+            .color(p.secondary_text)
+            .padding(8.0),
         );
-    } else {
-        content = content.child(
-            col()
-                .gap(4.0)
-                .child(dialogs::caption(
-                    &if manifest_loading {
-                        "Loading versions…".to_string()
-                    } else {
-                        format!(
-                            "Minecraft Version{}",
-                            d.selected_version
-                                .as_ref()
-                                .map(|v| format!(": {v}"))
-                                .unwrap_or_default()
-                        )
-                    },
-                    p,
-                ))
-                .child(dialogs::field(
-                    &d.version_filter,
-                    "ci-version-filter",
-                    "Filter versions…",
-                    p,
-                    rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                        Some(Dialog::CreateInstance(d)) => &mut d.version_filter,
-                        _ => unreachable!(),
-                    }),
-                )),
-        );
+    }
 
-        // Release/snapshot filter chips.
-        let mut rf = row().key("ci-rf").gap(6.0);
-        for (filter, label) in [
-            (ReleaseFilter::All, "All"),
-            (ReleaseFilter::Release, "Release"),
-            (ReleaseFilter::Snapshot, "Snapshot"),
-        ] {
-            rf = rf.child(chip(
-                match filter {
-                    ReleaseFilter::All => "ci-rf-all",
-                    ReleaseFilter::Release => "ci-rf-release",
-                    ReleaseFilter::Snapshot => "ci-rf-snapshot",
-                },
-                label,
-                d.release_filter == filter,
-                !creating,
-                move |s: &mut MainWin| {
-                    if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                        d.release_filter = filter;
-                    }
-                },
-                p,
-            ));
-        }
-        content = content.child(rf);
-
-        let mut list = col().key("ci-versions").gap(2.0);
-        for (id, vtype) in &version_rows {
-            let selected = d.selected_version.as_deref() == Some(id.as_str());
-            let id_click = id.clone();
-            list = list.child(
-                row()
-                    .key(format!("ci-ver-{id}"))
-                    .role("button")
-                    .label(id.clone())
-                    .w_full()
-                    .h(26.0)
-                    .px(8.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(4.0)
-                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
-                    .hover_fill(p.hover)
-                    .on_press(move |s: &mut MainWin| {
-                        if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                            d.selected_version = Some(id_click.clone());
-                            d.error = None;
-                        }
-                        refresh_loader(s);
-                    })
-                    .child(text(id.clone()).font(type_::BODY).color(p.text).grow(1.0).min_w(0.0).truncate())
-                    .child(
-                        text(vtype.clone())
-                            .font(type_::MONO_CAPTION)
-                            .color(p.muted_text),
-                    ),
-            );
-        }
-        content = content.child(
+    let left = col()
+        .key("wizard-custom-left")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .gap(6.0)
+        .child(
             list.scroll(ScrollSpec::default())
-                .h(170.0)
+                .grow(1.0)
+                .min_h(0.0)
                 .w_full()
                 .border(1.0, p.border)
                 .radius(6.0),
-        );
+        )
+        .child(dialogs::field(
+            &d.version_filter,
+            "wizard-version-filter",
+            "Search versions…",
+            p,
+            rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                Some(Dialog::CreateInstance(d)) => &mut d.version_filter,
+                _ => unreachable!(),
+            }),
+        ));
 
-        content = content.child(loader_section(d, s, p));
-        content = content.child(icon_section(d, s, &icons_dir, p));
-    }
+    let right = col()
+        .key("wizard-custom-right")
+        .w(230.0)
+        .h_full()
+        .min_h(0.0)
+        .gap(6.0)
+        .scroll(ScrollSpec::default())
+        .child(widgets::section("Filter", p))
+        .child(widgets::check_row(
+            "wizard-filter-releases",
+            "Releases",
+            d.show_releases,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_releases = !d.show_releases;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-snapshots",
+            "Snapshots",
+            d.show_snapshots,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_snapshots = !d.show_snapshots;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-betas",
+            "Betas",
+            d.show_betas,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_betas = !d.show_betas;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-alphas",
+            "Alphas",
+            d.show_alphas,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_alphas = !d.show_alphas;
+                }
+            },
+        ))
+        .child(ui::h_separator(p).my(4.0))
+        .child(loader_section(d, p));
 
-    if let Some(err) = error {
-        content = content.child(text(err).font(type_::LABEL).color(p.danger));
-    }
-    if creating {
-        content = content.child(text("Creating…").font(type_::LABEL).color(p.secondary_text));
-    }
-
-    let name_valid = !d.name.text.trim().is_empty();
-    let version_valid = d.horizon || d.selected_version.is_some();
-    let loader_valid = d.horizon
-        || d.loader_kind == LoaderKind::Vanilla
-        || d.loader_selected.is_some();
-    let can_create = name_valid && version_valid && loader_valid && !creating;
-    let ok_label = if creating { "Creating…" } else { "OK" };
-    Some((
-        content.child(dialogs::buttons(ok_label, can_create, confirm_create, p)),
-        640.0,
-    ))
+    row()
+        .key("wizard-custom-page")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(12.0)
+        .child(left)
+        .child(right)
 }
 
-/// Small toggle-style button used for the game-type, release-filter and
-/// loader-kind pickers.
-fn chip(
-    key: &'static str,
-    label: &str,
-    selected: bool,
-    enabled: bool,
-    on_press: impl Fn(&mut MainWin) + 'static,
-    p: &Palette,
-) -> El {
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.to_owned())
-        .h(26.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .child(
-            text(label.to_owned())
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
-    if enabled {
-        b = b
-            .fill(if selected { p.selection } else { p.panel })
-            .border(1.0, if selected { p.accent } else { p.border })
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(on_press);
-    } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+fn version_type_allowed(d: &CreateInstance, version_type: &str) -> bool {
+    match version_type {
+        "release" => d.show_releases,
+        "snapshot" => d.show_snapshots,
+        "old_beta" | "beta" => d.show_betas,
+        "old_alpha" | "alpha" => d.show_alphas,
+        _ => false,
     }
-    b
 }
 
-// -- loader selection --------------------------------------------------------
+fn version_type_label(version_type: &str) -> String {
+    match version_type {
+        "release" => "release",
+        "snapshot" => "snapshot",
+        "old_beta" | "beta" => "beta",
+        "old_alpha" | "alpha" => "alpha",
+        other => other,
+    }
+    .to_string()
+}
+
+// -- loader selection ---------------------------------------------------------
 
 /// Re-fetch loader versions whenever the kind or Minecraft version changes.
-/// Cheap to call from any dialog handler; it no-ops for Vanilla/Horizon.
 fn refresh_loader(s: &mut MainWin) {
-    let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() else {
-        return;
-    };
-    let request = if d.horizon || d.loader_kind == LoaderKind::Vanilla {
-        None
-    } else {
-        d.selected_version.clone().map(|mc| {
-            d.loader_gen += 1;
-            (d.loader_gen, d.loader_kind, mc)
-        })
-    };
-    let Some((gen, kind, mc)) = request else {
-        d.loader_request = None;
-        d.loader_selected = None;
-        *state::slot_lock(&d.loader_slot) = None;
-        return;
-    };
-    d.loader_request = Some((gen, kind, mc.clone()));
-    let slot = d.loader_slot.clone();
     let (runtime, client, handle) = {
         let shared = state::lock(&s.shared);
         (
@@ -398,19 +618,40 @@ fn refresh_loader(s: &mut MainWin) {
             s.shared.clone(),
         )
     };
+    let Some(d) = create_mut(s) else {
+        return;
+    };
+    let request = if d.loader_kind == LoaderKind::Vanilla {
+        None
+    } else {
+        d.selected_version.clone().map(|minecraft| {
+            d.loader_gen += 1;
+            (d.loader_gen, d.loader_kind, minecraft)
+        })
+    };
+    let Some((gen, kind, minecraft)) = request else {
+        d.loader_request = None;
+        d.loader_selected = None;
+        *state::slot_lock(&d.loader_slot) = None;
+        return;
+    };
+    d.loader_request = Some((gen, kind, minecraft.clone()));
+    let slot = d.loader_slot.clone();
     runtime.spawn(async move {
         let result = match kind {
             LoaderKind::Fabric | LoaderKind::Quilt => {
                 let probe = kind.loader("").expect("fabric/quilt loader");
-                prism_core::loaders::loader_versions(&client, &probe, &mc).await
+                prism_core::loaders::loader_versions(&client, &probe, &minecraft).await
             }
-            LoaderKind::Forge => prism_core::loaders::forge_versions(&client, &mc).await,
-            LoaderKind::NeoForge => prism_core::loaders::neoforge_versions(&client, &mc).await,
+            LoaderKind::Forge => prism_core::loaders::forge_versions(&client, &minecraft).await,
+            LoaderKind::NeoForge => {
+                prism_core::loaders::neoforge_versions(&client, &minecraft).await
+            }
             LoaderKind::Vanilla => Ok(Vec::new()),
         };
         // Only the newest request may write its result.
         let mut guard = state::slot_lock(&slot);
-        if guard.as_ref().map(|(g, _)| *g).unwrap_or(0) < gen {
+        if guard.as_ref().map(|(existing, _)| *existing).unwrap_or(0) < gen {
             *guard = Some((gen, result));
         }
         drop(guard);
@@ -418,77 +659,85 @@ fn refresh_loader(s: &mut MainWin) {
     });
 }
 
-fn loader_section(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
-    let mut kinds = row().key("ci-loader-kinds").gap(6.0).flex_wrap();
-    for kind in LoaderKind::ALL {
-        let kind_copy = kind;
-        kinds = kinds.child(chip(
-            match kind {
-                LoaderKind::Vanilla => "ci-loader-vanilla",
-                LoaderKind::Fabric => "ci-loader-fabric",
-                LoaderKind::Quilt => "ci-loader-quilt",
-                LoaderKind::Forge => "ci-loader-forge",
-                LoaderKind::NeoForge => "ci-loader-neoforge",
-            },
+fn select_loader(s: &mut MainWin, kind: LoaderKind) {
+    if let Some(d) = create_mut(s) {
+        if d.loader_kind != kind {
+            d.loader_kind = kind;
+            d.loader_selected = None;
+            d.error = None;
+            suggest_custom_name(d);
+        }
+    }
+    refresh_loader(s);
+}
+
+fn current_loader_versions(d: &CreateInstance) -> Option<Result<Vec<String>, String>> {
+    let request_gen = d.loader_request.as_ref().map(|(gen, _, _)| *gen)?;
+    match state::slot_lock(&d.loader_slot).clone() {
+        Some((gen, result)) if gen == request_gen => Some(result),
+        _ => None,
+    }
+}
+
+/// The explicit loader choice, or the newest loaded version when the user has
+/// not picked one. Mirroring upstream, the first entry is the default.
+fn effective_loader_version(d: &CreateInstance) -> Option<String> {
+    let versions = current_loader_versions(d)?.ok()?;
+    if let Some(selected) = &d.loader_selected {
+        if versions.iter().any(|version| version == selected) {
+            return Some(selected.clone());
+        }
+    }
+    versions.first().cloned()
+}
+
+fn loader_section(d: &CreateInstance, p: &Palette) -> El {
+    let mut section = col()
+        .key("wizard-loader-section")
+        .gap(5.0)
+        .child(widgets::section("Mod loader", p));
+    for kind in LoaderKind::WIZARD_ORDER {
+        section = section.child(widgets::radio_row(
+            format!("wizard-loader-{}", kind.label().to_lowercase()),
             kind.label(),
             d.loader_kind == kind,
-            true,
-            move |s: &mut MainWin| {
-                if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                    d.loader_kind = kind_copy;
-                    d.loader_selected = None;
-                    d.error = None;
-                }
-                refresh_loader(s);
-            },
             p,
+            move |s: &mut MainWin| select_loader(s, kind),
         ));
     }
-    let mut section = col()
-        .gap(4.0)
-        .child(row().gap(6.0).items_center().child(
-            text("Loader:").font(type_::LABEL).color(p.secondary_text),
-        ).child(kinds));
 
     if d.loader_kind != LoaderKind::Vanilla {
-        let request_gen = d.loader_request.as_ref().map(|(gen, _, _)| *gen);
-        let payload = state::slot_lock(&d.loader_slot).clone();
-        let current = payload
-            .filter(|(gen, _)| Some(*gen) == request_gen)
-            .map(|(_, result)| result);
-        match current {
+        match current_loader_versions(d) {
             Some(Ok(versions)) if !versions.is_empty() => {
-                let mut list = col().key("ci-loader-versions").gap(2.0);
-                for version in versions.iter().take(200) {
-                    let selected = d.loader_selected.as_deref() == Some(version.as_str());
+                let effective = effective_loader_version(d);
+                let mut list = col().key("wizard-loader-versions").gap(2.0);
+                for version in versions.iter().take(100) {
+                    let selected = effective.as_deref() == Some(version.as_str());
                     let version_click = version.clone();
                     list = list.child(
                         row()
-                            .key(format!("ci-loader-{version}"))
+                            .key(format!("wizard-loader-version-{version}"))
                             .role("button")
                             .label(version.clone())
                             .w_full()
-                            .h(24.0)
+                            .h(23.0)
                             .px(8.0)
                             .center_y()
                             .radius(4.0)
                             .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                             .hover_fill(p.hover)
                             .on_press(move |s: &mut MainWin| {
-                                if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
+                                if let Some(d) = create_mut(s) {
                                     d.loader_selected = Some(version_click.clone());
+                                    d.error = None;
                                 }
                             })
-                            .child(
-                                text(version.clone())
-                                    .font(type_::BODY)
-                                    .color(p.text),
-                            ),
+                            .child(text(version.clone()).font(type_::BODY).color(p.text)),
                     );
                 }
                 section = section.child(
                     list.scroll(ScrollSpec::default())
-                        .h(110.0)
+                        .h(92.0)
                         .w_full()
                         .border(1.0, p.border)
                         .radius(6.0),
@@ -498,17 +747,22 @@ fn loader_section(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 section = section.child(
                     text("No loader versions found for this Minecraft version.")
                         .font(type_::LABEL)
-                        .color(p.muted_text),
+                        .color(p.muted_text)
+                        .wrap(),
                 );
             }
-            Some(Err(e)) => {
-                section = section.child(text(e).font(type_::LABEL).color(p.danger));
+            Some(Err(error)) => {
+                section = section.child(text(error).font(type_::LABEL).color(p.danger).wrap());
             }
             None => {
                 section = section.child(
-                    text("Loading loaders…")
-                        .font(type_::LABEL)
-                        .color(p.secondary_text),
+                    text(if d.selected_version.is_some() {
+                        "Loading loaders…"
+                    } else {
+                        "Select a Minecraft version first."
+                    })
+                    .font(type_::LABEL)
+                    .color(p.secondary_text),
                 );
             }
         }
@@ -516,108 +770,108 @@ fn loader_section(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
     section
 }
 
-// -- icon choice -------------------------------------------------------------
+// -- Import page ---------------------------------------------------------------
 
-fn icon_section(d: &CreateInstance, s: &MainWin, icons_dir: &std::path::Path, p: &Palette) -> El {
-    let preview_path = if d.icon_key == "default" {
-        None
-    } else {
-        super::icon_picker::icon_file(icons_dir, &d.icon_key)
-    };
-    let preview = icon_visual(
-        preview_path.as_deref(),
-        initial_for(&d.name.text),
-        s,
-        28.0,
-        p,
-    );
-    let mut section = col().gap(4.0).child(
-        row()
-            .key("ci-icon-row")
-            .gap(8.0)
-            .items_center()
-            .child(dialogs::caption("Icon:", p))
-            .child(preview)
-            .child(ui::button(
-                "ci-icon-choose",
-                if d.show_icons { "Done" } else { "Choose…" },
-                p,
-                true,
-                move |s: &mut MainWin| {
-                    if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                        d.show_icons = !d.show_icons;
-                        if d.show_icons {
-                            let dir = state::lock(&s.shared).paths.icons_dir();
-                            match super::icon_picker::scan_icons(&dir) {
-                                Ok(icons) => {
-                                    d.icons = icons;
-                                    d.icons_error = None;
-                                }
-                                Err(e) => d.icons_error = Some(e.to_string()),
-                            }
-                        }
-                    }
-                },
-            )),
-    );
-    if d.show_icons {
-        // The "default" tile plus every scanned icon.
-        let mut tiles: Vec<(String, Option<std::path::PathBuf>)> =
-            vec![("default".to_string(), None)];
-        tiles.extend(d.icons.iter().map(|i| (i.key.clone(), Some(i.path.clone()))));
-        let mut wrap = row().key("ci-icon-wrap").w_full().flex_wrap().gap(6.0);
-        for (key, path) in tiles {
-            let selected = d.icon_key == key;
-            let key_click = key.clone();
-            let fallback = initial_for(&key);
-            wrap = wrap.child(
-                col()
-                    .key(format!("ci-icon-{key}"))
-                    .w(72.0)
-                    .padding(4.0)
-                    .gap(2.0)
-                    .items_center()
-                    .radius(6.0)
-                    .fill(if selected { p.selection } else { p.hover })
-                    .role("button")
-                    .label(key.clone())
-                    .on_press(move |s: &mut MainWin| {
-                        if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                            d.icon_key = key_click.clone();
-                        }
-                    })
-                    .child(icon_visual(
-                        path.as_deref(),
-                        fallback,
-                        s,
-                        44.0,
+fn import_view(d: &CreateInstance, p: &Palette) -> El {
+    col()
+        .key("wizard-import-page")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(10.0)
+        .child(
+            text("Local file or link to a direct download:")
+                .font(type_::BODY)
+                .color(p.text),
+        )
+        .child(
+            row()
+                .key("wizard-import-input-row")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    dialogs::field(
+                        &d.import_field,
+                        "wizard-import-path",
+                        "Path or URL",
                         p,
-                    ))
-                    .child(
-                        text(key.clone())
-                            .font(type_::MONO_CAPTION)
-                            .color(p.secondary_text)
-                            .max_w(64.0)
-                            .truncate(),
-                    ),
-            );
-        }
-        section = section.child(
+                        rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                            Some(Dialog::CreateInstance(d)) => &mut d.import_field,
+                            _ => unreachable!(),
+                        }),
+                    )
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(import_browse_button(p)),
+        )
+        .child(
             col()
-                .key("ci-icon-grid")
-                .gap(4.0)
-                .child(wrap.scroll(ScrollSpec::default()).h(120.0).w_full())
-                .children(d.icons_error.as_ref().map(|e| {
-                    text(e.clone()).font(type_::LABEL).color(p.danger)
-                })),
-        );
-    }
-    section
+                .key("wizard-import-explanation")
+                .grow(1.0)
+                .min_h(0.0)
+                .center()
+                .gap(8.0)
+                .child(
+                    text("Supported file types")
+                        .font(type_::SECTION)
+                        .color(p.secondary_text),
+                )
+                .child(
+                    col()
+                        .gap(4.0)
+                        .items_center()
+                        .child(text("CurseForge zip").font(type_::BODY).color(p.text))
+                        .child(text("Modrinth mrpack or zip").font(type_::BODY).color(p.text))
+                        .child(text("Prism Launcher / MultiMC zip").font(type_::BODY).color(p.text))
+                        .child(text("Technic zip").font(type_::BODY).color(p.text)),
+                ),
+        )
 }
+
+/// Browse needs `Tx::open_file`, so it cannot use `ui::button`.
+fn import_browse_button(p: &Palette) -> El {
+    row()
+        .key("wizard-import-browse")
+        .role("button")
+        .label("Browse…")
+        .h(30.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .child(text("Browse…").font(type_::LABEL).color(p.text))
+        .on_press_tx(|_s: &mut MainWin, tx: &mut rune::Tx| {
+            let options = FileDialogOptions {
+                title: "Import Instance".into(),
+                ..Default::default()
+            }
+            .filter("Modpacks and instances", &["zip", "mrpack"]);
+            tx.open_file(options, |s: &mut MainWin, result, _tx| {
+                let Some(d) = create_mut(s) else {
+                    return;
+                };
+                match result {
+                    Ok(Some(path)) => {
+                        d.import_field.replace_text(path.to_string_lossy().into_owned());
+                        d.error = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => d.error = Some(error.to_string()),
+                }
+            });
+        })
+}
+
+// -- icon helpers ----------------------------------------------------------------
 
 /// Icon pixels when the file loads, otherwise the letter fallback tile.
 fn icon_visual(
-    path: Option<&std::path::Path>,
+    path: Option<&Path>,
     initial: String,
     s: &MainWin,
     size: f32,
@@ -626,9 +880,9 @@ fn icon_visual(
     if let (Some(cache), Some(path)) = (&s.cache, path) {
         if let Ok(bytes) = std::fs::read(path) {
             let image = cache.load_scaled(bytes, size, 2.0);
-            return rune::el()
+            return el()
                 .size(size, size)
-                .radius(6.0)
+                .radius(8.0)
                 .clip_soft(0.0)
                 .pixels(image.pixels());
         }
@@ -636,10 +890,10 @@ fn icon_visual(
     letter_tile(initial, size, p)
 }
 
-fn letter_tile(initial: String, size: f32, p: &Palette) -> rune::El {
-    rune::el()
+fn letter_tile(initial: String, size: f32, p: &Palette) -> El {
+    el()
         .size(size, size)
-        .radius(6.0)
+        .radius(8.0)
         .fill(p.success_bg)
         .center()
         .child(text(initial).font(type_::TITLE).color(p.success))
@@ -652,70 +906,81 @@ fn initial_for(name: &str) -> String {
         .unwrap_or_else(|| "?".to_string())
 }
 
-// -- confirm ------------------------------------------------------------------
+// -- nested icon picker glue ------------------------------------------------------
+
+pub(crate) fn nested_icon_picker(d: &CreateInstance) -> Option<&IconPicker> {
+    d.icon_picker.as_ref()
+}
+
+pub(crate) fn icon_picker_mut(d: &mut CreateInstance) -> Option<&mut IconPicker> {
+    d.icon_picker.as_mut()
+}
+
+pub(crate) fn close_icon_picker(d: &mut CreateInstance) {
+    d.icon_picker = None;
+}
+
+pub(crate) fn confirm_icon_picker(d: &mut CreateInstance, key: String) {
+    d.icon_key = key;
+    d.icon_customized = true;
+    d.icon_picker = None;
+}
+
+// -- confirm ----------------------------------------------------------------------
 
 fn confirm_create(s: &mut MainWin) {
-    // Surface a finished Horizon attempt before doing anything else.
-    let horizon_error = {
-        let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() else {
+    let page = {
+        let Some(d) = create_mut(s) else {
             return;
         };
-        let err = state::slot_lock(&d.horizon_slot)
-            .as_ref()
-            .and_then(|r| r.as_ref().err().cloned());
-        if let Some(e) = err.clone() {
-            *state::slot_lock(&d.horizon_slot) = None;
-            d.error = Some(e);
-            d.creating = false;
+        if d.name.text.trim().is_empty() {
+            d.error = Some("Please enter a name.".to_string());
+            return;
         }
-        err
+        d.page
     };
-    if horizon_error.is_some() {
-        return;
-    }
-
-    let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() else {
-        return;
-    };
-    if d.creating {
-        return;
-    }
-    let name = d.name.text.trim().to_owned();
-    let group = d.group.text.trim().to_owned();
-    if name.is_empty() {
-        d.error = Some("Please enter a name.".to_string());
-        return;
-    }
-
-    if d.horizon {
-        start_horizon_create(s, name, group);
-        return;
-    }
-
-    let Some(version) = d.selected_version.clone() else {
-        d.error = Some("Please select a Minecraft version.".to_string());
-        return;
-    };
-    let loader = if d.loader_kind == LoaderKind::Vanilla {
-        None
-    } else {
-        match &d.loader_selected {
-            Some(v) => d.loader_kind.loader(v),
-            None => {
-                d.error = Some("Please select a loader version.".to_string());
-                return;
+    match page {
+        Page::Custom => confirm_custom(s),
+        Page::Import => confirm_import(s),
+        Page::Ftb | Page::Technic | Page::AtLauncher => {
+            if browser::confirm(s, page) {
+                s.dialog = None;
             }
         }
+    }
+}
+
+fn confirm_custom(s: &mut MainWin) {
+    let paths = state::lock(&s.shared).paths.clone();
+    let (name, group, version, loader, icon_key) = {
+        let Some(d) = create_mut(s) else {
+            return;
+        };
+        let name = d.name.text.trim().to_owned();
+        let group = d.group.text.trim().to_owned();
+        let Some(version) = d.selected_version.clone() else {
+            d.error = Some("Please select a Minecraft version.".to_string());
+            return;
+        };
+        let loader = if d.loader_kind == LoaderKind::Vanilla {
+            None
+        } else {
+            let Some(loader_version) = effective_loader_version(d) else {
+                d.error = Some("Please select a loader version.".to_string());
+                return;
+            };
+            d.loader_kind.loader(&loader_version)
+        };
+        (name, group, version, loader, d.icon_key.clone())
     };
 
-    let paths = state::lock(&s.shared).paths.clone();
-    match prism_core::InstanceList::create(&paths, &name, &d.icon_key, &version) {
+    match prism_core::InstanceList::create(&paths, &name, &icon_key, &version) {
         Ok(inst) => {
             if let Some(loader) = loader {
-                if let Err(e) = prism_core::instance::set_loader(&inst, &loader) {
+                if let Err(error) = prism_core::instance::set_loader(&inst, &loader) {
                     let mut shared = state::lock(&s.shared);
                     shared.toast = Some((
-                        format!("Created, but could not set the loader: {e}"),
+                        format!("Created, but could not set the loader: {error}"),
                         std::time::Instant::now(),
                     ));
                     shared.touch();
@@ -735,61 +1000,35 @@ fn confirm_create(s: &mut MainWin) {
             shared.reload_instances();
             shared.selected = Some(inst.id.clone());
             shared.touch();
+            drop(shared);
             s.dialog = None;
         }
-        Err(e) => {
-            if let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() {
-                d.error = Some(format!("Failed to create instance: {e}"));
+        Err(error) => {
+            if let Some(d) = create_mut(s) {
+                d.error = Some(format!("Failed to create instance: {error}"));
             }
         }
     }
 }
 
-/// Horizon creation is blocking IPC with the Horizon launcher; run it off
-/// the UI thread and report through `horizon_slot`.
-fn start_horizon_create(s: &mut MainWin, name: String, group: String) {
-    let Some(Dialog::CreateInstance(d)) = s.dialog.as_mut() else {
-        return;
-    };
-    d.creating = true;
-    d.error = None;
-    let slot = d.horizon_slot.clone();
-    *state::slot_lock(&slot) = None;
-    let (paths, runtime, handle) = {
-        let shared = state::lock(&s.shared);
+fn confirm_import(s: &mut MainWin) {
+    let handle = s.shared.clone();
+    let (value, name, group, icon) = {
+        let Some(d) = create_mut(s) else {
+            return;
+        };
+        let value = d.import_field.text.trim().to_owned();
+        if value.is_empty() {
+            d.error = Some("Enter a local file path or direct download link.".to_string());
+            return;
+        }
         (
-            shared.paths.clone(),
-            shared.runtime.clone(),
-            s.shared.clone(),
+            value,
+            d.name.text.trim().to_owned(),
+            d.group.text.trim().to_owned(),
+            browser::icon_override(d),
         )
     };
-    runtime.handle().spawn_blocking(move || {
-        let result = (|| -> Result<(), String> {
-            let settings = prism_core::settings::Settings::load(&paths.global_config());
-            let launcher = prism_core::horizon::HorizonLauncher::from_settings(&settings);
-            let horizon = launcher.create(&name).map_err(|e| e.to_string())?;
-            let inst = prism_core::InstanceList::link_horizon(&paths, horizon)
-                .map_err(|e| {
-                    format!("Horizon created the game folder, but Prism could not save its link: {e}")
-                })?;
-            let mut shared = state::lock(&handle);
-            if !group.is_empty() {
-                shared
-                    .instances
-                    .groups
-                    .set_group(&inst.id, Some(group.as_str()));
-                let _ = shared
-                    .instances
-                    .groups
-                    .save(&shared.paths.instances_dir());
-            }
-            shared.reload_instances();
-            shared.selected = Some(inst.id.clone());
-            shared.touch();
-            drop(shared);
-            Ok(())
-        })();
-        *state::slot_lock(&slot) = Some(result);
-        state::wake(&handle);
-    });
+    s.dialog = None;
+    super::import::start_import(&handle, value, Some(name), group, icon);
 }

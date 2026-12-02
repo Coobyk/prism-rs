@@ -2,10 +2,12 @@
 //! `prism_core::import::import_source` handles (.mrpack, CurseForge zips,
 //! MultiMC/Prism exports, FTB ids) plus Modrinth modpack URLs, which go
 //! through `managed_pack::install_modrinth` like the legacy prompt did.
+//!
+//! `start_import` is shared with the new-instance wizard's Import page.
 
 use crate::dialogs::{self, Dialog};
 use crate::main_window::MainWin;
-use crate::state;
+use crate::state::{self, Shared, SharedHandle};
 use crate::ui::Palette;
 use rune::tok::type_;
 use rune::{col, text, El, TextEdit};
@@ -51,30 +53,81 @@ pub fn view(d: &ImportPath, _s: &MainWin, p: &Palette) -> El {
     content.child(dialogs::buttons("Import", valid, confirm_import, p))
 }
 
-fn confirm_import(s: &mut MainWin) {
-    let value = {
-        let Some(Dialog::ImportPath(d)) = s.dialog.as_ref() else {
-            return;
-        };
-        d.field.text.trim().to_owned()
-    };
-    if value.is_empty() {
+/// Apply wizard-provided display metadata to a newly installed instance and
+/// make it the selected instance in shared state. Renaming only changes the
+/// display name in `instance.cfg`; the already-created directory/id stays as
+/// the installer created it, matching PrismLauncher's rename semantics.
+pub(crate) fn apply_instance_metadata(
+    shared: &mut Shared,
+    instance: &mut prism_core::Instance,
+    requested_name: Option<&str>,
+    group: &str,
+    icon_key: Option<&str>,
+) -> Result<(), String> {
+    let mut problem = None;
+    if let Some(name) = requested_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        if name != instance.name {
+            if let Err(error) = instance.rename(name.to_string()) {
+                problem = Some(format!("could not rename the instance: {error}"));
+            }
+        }
+    }
+    if let Some(key) = icon_key.filter(|key| !key.trim().is_empty()) {
+        if instance.icon_key != key {
+            instance.icon_key = key.to_string();
+            if let Err(error) = instance.save() {
+                problem = Some(format!("could not set the instance icon: {error}"));
+            }
+        }
+    }
+    let group = group.trim();
+    if !group.is_empty() {
+        shared
+            .instances
+            .groups
+            .set_group(&instance.id, Some(group));
+        if let Err(error) = shared
+            .instances
+            .groups
+            .save(&shared.paths.instances_dir())
+        {
+            problem = Some(format!("could not save the instance group: {error}"));
+        }
+    }
+    shared.reload_instances();
+    shared.selected = Some(instance.id.clone());
+    shared.touch();
+    match problem {
+        Some(problem) => Err(problem),
+        None => Ok(()),
+    }
+}
+
+/// Start an asynchronous import. The caller closes its dialog immediately;
+/// completion is reported through `shared.toast`.
+pub(crate) fn start_import(
+    handle: &SharedHandle,
+    value: String,
+    requested_name: Option<String>,
+    group: String,
+    icon_key: Option<String>,
+) {
+    if value.trim().is_empty() {
         return;
     }
-    let (paths, runtime, handle) = {
-        let shared = state::lock(&s.shared);
-        (
-            shared.paths.clone(),
-            shared.runtime.clone(),
-            s.shared.clone(),
-        )
+    let (paths, runtime) = {
+        let shared = state::lock(handle);
+        (shared.paths.clone(), shared.runtime.clone())
     };
     {
-        let mut shared = state::lock(&handle);
+        let mut shared = state::lock(handle);
         shared.toast = Some(("Importing instance…".into(), std::time::Instant::now()));
         shared.touch();
     }
-    s.dialog = None;
+    let handle = handle.clone();
     runtime.spawn(async move {
         let downloader = state::lock(&handle).runtime.downloader.clone();
         let result = if let Some((project, version)) =
@@ -97,10 +150,21 @@ fn confirm_import(s: &mut MainWin) {
         };
         let mut shared = state::lock(&handle);
         let message = match result {
-            Ok(outcome) => {
-                shared.reload_instances();
-                shared.selected = Some(outcome.instance.id.clone());
-                let mut message = format!("Imported: {}", outcome.instance.name);
+            Ok(mut outcome) => {
+                let metadata = apply_instance_metadata(
+                    &mut shared,
+                    &mut outcome.instance,
+                    requested_name.as_deref(),
+                    &group,
+                    icon_key.as_deref(),
+                );
+                let mut message = match metadata {
+                    Ok(()) => format!("Imported: {}", outcome.instance.name),
+                    Err(error) => format!(
+                        "Imported {}, but the instance metadata could not be updated: {error}",
+                        outcome.instance.name
+                    ),
+                };
                 if !outcome.missing_files.is_empty() {
                     message.push_str(" — ");
                     if let Some(issue) = outcome.curseforge_key_issue {
@@ -121,4 +185,19 @@ fn confirm_import(s: &mut MainWin) {
         shared.touch();
         shared.wake_all();
     });
+}
+
+fn confirm_import(s: &mut MainWin) {
+    let value = {
+        let Some(Dialog::ImportPath(d)) = s.dialog.as_ref() else {
+            return;
+        };
+        d.field.text.trim().to_owned()
+    };
+    if value.is_empty() {
+        return;
+    }
+    let handle = s.shared.clone();
+    s.dialog = None;
+    start_import(&handle, value, None, String::new(), None);
 }
