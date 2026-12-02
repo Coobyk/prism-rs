@@ -19,8 +19,12 @@ pub struct ImportPath {
 
 impl ImportPath {
     pub fn new() -> ImportPath {
+        Self::with_path("")
+    }
+
+    pub fn with_path(path: impl Into<String>) -> ImportPath {
         ImportPath {
-            field: TextEdit::new(""),
+            field: TextEdit::new(path.into()),
             error: None,
         }
     }

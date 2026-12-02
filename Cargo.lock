@@ -3062,6 +3062,7 @@ dependencies = [
  "prism-core",
  "rune",
  "rune-kit",
+ "serde",
  "serde_json",
  "sys-locale",
  "tempfile",

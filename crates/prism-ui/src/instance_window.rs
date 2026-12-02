@@ -32,6 +32,8 @@ pub struct InstanceWin {
     /// validity (JProfiler, JVisualVM), computed when the menu first opens.
     pub launch_options_open: bool,
     pub launch_tools: Option<(bool, bool)>,
+    /// Close confirmation while this instance is running.
+    pub close_prompt: bool,
     pub version: crate::version_page::State,
     pub mods: crate::mods_page::State,
     pub resource_packs: crate::resource_packs_page::State,
@@ -91,6 +93,7 @@ impl InstanceWin {
             window_title: String::new(),
             launch_options_open: false,
             launch_tools: None,
+            close_prompt: false,
             version: Default::default(),
             mods: Default::default(),
             resource_packs: Default::default(),
@@ -145,6 +148,51 @@ impl InstanceWin {
     }
 }
 
+
+fn close_request(s: &mut InstanceWin, _tx: &mut Tx) -> rune::CloseResponse {
+    if !state::lock(&s.shared).is_running(&s.instance_id) {
+        return rune::CloseResponse::Close;
+    }
+    s.close_prompt = true;
+    rune::CloseResponse::Defer
+}
+
+fn close_prompt_cancel(s: &mut InstanceWin) {
+    s.close_prompt = false;
+}
+
+fn close_prompt_content(_s: &InstanceWin, p: &Palette) -> El {
+    col()
+        .key("instance-close-running")
+        .gap(10.0)
+        .child(text("Instance is still running").font(type_::TITLE).color(p.text))
+        .child(
+            text("Closing this window does not have to stop the game. Choose whether to kill it or keep it running.")
+                .font(type_::BODY)
+                .color(p.secondary_text),
+        )
+        .child(
+            row()
+                .key("instance-close-buttons")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(button_tx("instance-close-cancel", "Cancel", p, true, |s: &mut InstanceWin, _| {
+                    s.close_prompt = false;
+                }))
+                .child(button_tx("instance-close-keep", "Keep Running", p, true, |s: &mut InstanceWin, tx| {
+                    s.close_prompt = false;
+                    tx.close_window();
+                }))
+                .child(button_tx("instance-close-kill", "Kill and Close", p, true, |s: &mut InstanceWin, tx| {
+                    let id = s.instance_id.clone();
+                    state::lock(&s.shared).kill_instance(&id);
+                    s.close_prompt = false;
+                    tx.close_window();
+                })),
+        )
+}
+
 /// Open (or focus) the window for an instance.
 pub fn open(shared: &SharedHandle, instance_id: &str) {
     let key = format!("instance-{instance_id}");
@@ -157,7 +205,9 @@ pub fn open(shared: &SharedHandle, instance_id: &str) {
         // once the instance name is known.
         ..AppSpec::new("Console window", (900.0, 600.0), || unreachable!(), view)
     };
-    let app = rune::App::new(app_spec).init(move || InstanceWin::new(shared2, id));
+    let app = rune::App::new(app_spec)
+        .init(move || InstanceWin::new(shared2, id))
+        .on_close_request(close_request);
     rune::open_window(rune::WindowSpec::from_app(key, app));
 }
 
@@ -435,9 +485,18 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .child(ui::icon_button("kill", &crate::icons::X, locale.text("Kill"), &p, running, move |s: &mut InstanceWin| {
             state::lock(&s.shared).kill_instance(&kill_id);
         }))
-        .child(button_tx("close", locale.text("Close"), &p, true, |_: &mut InstanceWin, tx: &mut Tx| {
-            tx.close_window();
+        .child(button_tx("close", locale.text("Close"), &p, true, |s: &mut InstanceWin, tx: &mut Tx| {
+            if state::lock(&s.shared).is_running(&s.instance_id) {
+                s.close_prompt = true;
+            } else {
+                tx.close_window();
+            }
         }));
+
+    if s.close_prompt {
+        let content = close_prompt_content(s, &p);
+        layer.push(ui::modal_backdrop::<InstanceWin>(content, &p, 430.0, close_prompt_cancel));
+    }
 
     let body = row()
         .key("instance-window")
