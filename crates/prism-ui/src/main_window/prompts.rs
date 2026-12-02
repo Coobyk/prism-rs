@@ -16,6 +16,7 @@ pub enum PromptKind {
     Copy,
     Export,
     ClearCache,
+    Delete,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -131,6 +132,19 @@ impl Prompt {
         }
     }
 
+    pub fn delete(id: String) -> Prompt {
+        Prompt {
+            kind: PromptKind::Delete,
+            target_id: id,
+            field: TextEdit::new(""),
+            group: None,
+            flags: [true; 8],
+            export_fields: Vec::new(),
+            export_format: ExportFormat::Prism,
+            error: None,
+        }
+    }
+
     pub fn clear_cache() -> Prompt {
         Prompt {
             kind: PromptKind::ClearCache,
@@ -156,6 +170,7 @@ fn title(kind: PromptKind) -> &'static str {
         PromptKind::Copy => "Copy Instance",
         PromptKind::Export => "Export Instance",
         PromptKind::ClearCache => "Clear the metadata cache?",
+        PromptKind::Delete => "Delete Instance",
     }
 }
 
@@ -164,7 +179,7 @@ fn field_placeholder(kind: PromptKind) -> &'static str {
         PromptKind::Rename | PromptKind::Copy => "Instance name",
         PromptKind::ChangeGroup => "Group name (empty = none)",
         PromptKind::Export => "Destination path (must not already exist)",
-        PromptKind::ClearCache => "",
+        PromptKind::ClearCache | PromptKind::Delete => "",
     }
 }
 
@@ -240,6 +255,13 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
                 )
                 .font(type_::BODY)
                 .color(p.secondary_text),
+            );
+        }
+        PromptKind::Delete => {
+            body = body.child(
+                text("This instance will be moved to the trash. This cannot be undone from the launcher.")
+                    .font(type_::BODY)
+                    .color(p.secondary_text),
             );
         }
         PromptKind::Copy => {
@@ -318,6 +340,7 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
 
     let ok_label = match d.kind {
         PromptKind::ClearCache => locale.text("Clear Cache"),
+        PromptKind::Delete => locale.text("Delete"),
         _ => locale.text("OK"),
     };
     body.child(
@@ -350,6 +373,11 @@ pub fn confirm(s: &mut MainWin) {
     let value = d.field.text.trim().to_string();
 
     match kind {
+        PromptKind::Delete => {
+            s.prompt = None;
+            super::delete_instance(s, &target);
+            return;
+        }
         PromptKind::ClearCache => {
             s.prompt = None;
             let paths = state::lock(&s.shared).paths.clone();

@@ -8,10 +8,13 @@
 //! - bottom news bar, status bar and a live console panel.
 
 mod about;
+mod cat;
+mod dnd;
 mod accounts;
 mod folders;
 mod help;
 mod prompts;
+mod shortcuts;
 
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
@@ -37,8 +40,18 @@ pub struct MainWin {
     pub accounts_open: bool,
     /// Collapsed instance groups in the grid.
     pub collapsed_groups: std::collections::HashSet<String>,
-    /// The cat toggle (upstream `TheCat` setting); visual state only.
+    /// The cat toggle (upstream `TheCat` setting); persisted in launcher settings.
     pub cat_on: bool,
+    /// Cached decoded cat image, loaded once in setup.
+    pub cat_visual: Option<cat::CatVisual>,
+    /// True for detailed rows, false for the icon grid (persisted).
+    pub list_view: bool,
+    /// Window-space layout rectangles of tiles/group headers, refreshed during view.
+    pub layout_rects: std::cell::RefCell<dnd::LayoutRects>,
+    /// Active in-window tile drag.
+    pub tile_drag: Option<dnd::TileDrag>,
+    /// Close confirmation shown while one or more instances are running.
+    pub close_prompt: bool,
     /// Export-format dropdown state.
     pub export_options_open: bool,
     /// Launch-options (profiler) dropdown state and the last computed
@@ -70,6 +83,11 @@ impl MainWin {
             accounts_open: false,
             collapsed_groups: std::collections::HashSet::new(),
             cat_on: false,
+            cat_visual: None,
+            list_view: false,
+            layout_rects: std::cell::RefCell::new(std::collections::HashMap::new()),
+            tile_drag: None,
+            close_prompt: false,
             export_options_open: false,
             launch_options_open: false,
             launch_tools: None,
@@ -111,6 +129,14 @@ impl MainWin {
         s.cache = Some(ImageCache::new(waker.clone()));
         {
             let mut shared = state::lock(&s.shared);
+            let settings = prism_core::settings::Settings::load(&shared.paths.global_config());
+            s.cat_on = settings.get_bool("TheCat", false);
+            s.list_view = settings.get_or("InstanceViewMode", "icon") == "list";
+            if let Some(cache) = &s.cache {
+                if settings.get_bool("EnableCat", true) {
+                    s.cat_visual = Some(cat::load(cache, &shared.paths));
+                }
+            }
             shared.register_waker(waker);
             s.warnings = prism_core::themes::ThemeCatalog::load(&shared.paths).warnings;
         }
@@ -123,6 +149,7 @@ pub fn spec(_shared: SharedHandle) -> AppSpec<MainWin> {
     AppSpec {
         setup: Some(MainWin::setup),
         poll: Some(MainWin::poll),
+        on_key: Some(shortcuts::on_key),
         ..AppSpec::new("prism-rs", (1000.0, 640.0), move || unreachable!(), view)
     }
 }
@@ -131,7 +158,9 @@ pub fn spec(_shared: SharedHandle) -> AppSpec<MainWin> {
 pub fn app(shared: SharedHandle) -> rune::App<MainWin> {
     let mut spec = spec(shared.clone());
     spec.init = || unreachable!();
-    rune::App::new(spec).init(move || MainWin::new(shared))
+    rune::App::new(spec)
+        .init(move || MainWin::new(shared))
+        .on_close_request(close_request)
 }
 
 fn theme(s: &MainWin, cx: &Cx<MainWin>) -> (bool, Palette) {
@@ -144,6 +173,104 @@ fn theme(s: &MainWin, cx: &Cx<MainWin>) -> (bool, Palette) {
 /// `xdg-open`, matching the folder buttons already in this window.
 fn open_url(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Persist one global launcher setting. Settings writes are user-event work,
+/// never frame-loop work; errors surface as launcher toasts.
+fn save_global_setting(s: &mut MainWin, key: &str, value: impl Into<String>) {
+    let paths = state::lock(&s.shared).paths.clone();
+    let path = paths.global_config();
+    let mut settings = prism_core::settings::Settings::load(&path);
+    settings.set(key, value);
+    if let Err(error) = settings.save(&path) {
+        let mut shared = state::lock(&s.shared);
+        shared.toast = Some((format!("Could not save settings: {error}"), std::time::Instant::now()));
+        shared.touch();
+    }
+}
+
+
+fn close_request(s: &mut MainWin, _tx: &mut Tx) -> rune::CloseResponse {
+    if !state::lock(&s.shared).any_running() {
+        return rune::CloseResponse::Close;
+    }
+    s.close_prompt = true;
+    rune::CloseResponse::Defer
+}
+
+fn close_prompt_cancel(s: &mut MainWin) {
+    s.close_prompt = false;
+}
+
+fn close_button(
+    key: &'static str,
+    label: &'static str,
+    p: &Palette,
+    on_press: impl Fn(&mut MainWin, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_press_tx(on_press)
+        .child(text(label).font(type_::LABEL).color(p.text))
+}
+
+fn close_prompt_content(s: &MainWin, p: &Palette) -> El {
+    let running = {
+        let shared = state::lock(&s.shared);
+        shared
+            .running
+            .keys()
+            .filter(|id| shared.is_running(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let count = running.len();
+    col()
+        .key("close-running-prompt")
+        .gap(10.0)
+        .child(text("Instances are still running").font(type_::TITLE).color(p.text))
+        .child(
+            text(format!(
+                "{count} instance{} still running. What should happen when the launcher closes?",
+                if count == 1 { " is" } else { "s are" }
+            ))
+            .font(type_::BODY)
+            .color(p.secondary_text),
+        )
+        .child(
+            row()
+                .key("close-running-buttons")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(close_button("close-cancel", "Cancel", p, |s: &mut MainWin, _| {
+                    s.close_prompt = false;
+                }))
+                .child(close_button("close-keep", "Keep Running", p, |s: &mut MainWin, tx| {
+                    s.close_prompt = false;
+                    tx.close_window();
+                }))
+                .child(close_button("close-kill", "Kill and Close", p, move |s: &mut MainWin, tx| {
+                    {
+                        let mut shared = state::lock(&s.shared);
+                        for id in &running {
+                            shared.kill_instance(id);
+                        }
+                    }
+                    s.close_prompt = false;
+                    tx.close_window();
+                })),
+        )
 }
 
 pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
@@ -160,6 +287,14 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
         .w_full()
         .h_full()
         .fill(p.window)
+        .accepts_files(|path: &std::path::Path| dnd::is_modpack(path))
+        .on_drop_files(|s: &mut MainWin, files, _tx| {
+            if let Some(path) = dnd::first_modpack(files) {
+                s.dialog = Some(crate::dialogs::Dialog::ImportPath(
+                    crate::dialogs::ImportPath::with_path(path.to_string_lossy().into_owned()),
+                ));
+            }
+        })
         .child(toolbar_el);
     for warning in &s.warnings {
         body = body.child(
@@ -180,7 +315,7 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(instance_grid(s, &p))
+                .child(instance_grid(s, &p, cx))
                 .child(instance_sidebar(s, &p, launch_options, export_options)),
         )
         .child(console_panel(s, &p))
@@ -221,6 +356,10 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
         let content = about::content(s, &p);
         layer.push(ui::modal_backdrop::<MainWin>(content, &p, 560.0, about::close));
     }
+    if s.close_prompt {
+        let content = close_prompt_content(s, &p);
+        layer.push(ui::modal_backdrop::<MainWin>(content, &p, 430.0, close_prompt_cancel));
+    }
     rune_kit::root(body, layer)
 }
 
@@ -251,9 +390,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .child(help_trigger)
         .child(ui::v_separator(p).h(24.0))
         .child(
-            // The cat: upstream's `actionCAT` (enabled by default, hidden
-            // setting `EnableCat`). No cat-pack imagery exists in the port,
-            // so the toggle only persists its state for now.
+            // Upstream `actionCAT`; `EnableCat` is the hidden availability setting.
             row()
                 .key("cat")
                 .role("button")
@@ -266,8 +403,30 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .fill(if s.cat_on { p.selection } else { p.panel })
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
-                .on_press(|s: &mut MainWin| s.cat_on = !s.cat_on)
+                .on_press(|s: &mut MainWin| {
+                    s.cat_on = !s.cat_on;
+                    save_global_setting(s, "TheCat", if s.cat_on { "true" } else { "false" });
+                })
                 .child(rune::icon(&crate::icons::CAT, 16.0).color(p.text)),
+        )
+        .child(
+            row()
+                .key("view-mode")
+                .role("button")
+                .label(if s.list_view { "List view" } else { "Icon view" })
+                .help("Toggle detailed list view")
+                .h(28.0)
+                .px(6.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if s.list_view { p.selection } else { p.panel })
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .on_press(|s: &mut MainWin| {
+                    s.list_view = !s.list_view;
+                    save_global_setting(s, "InstanceViewMode", if s.list_view { "list" } else { "icon" });
+                })
+                .child(rune::icon(&crate::icons::LAYERS, 16.0).color(p.text)),
         )
         .child(el().grow(1.0).h(1.0))
         .child(accounts_trigger)
@@ -275,7 +434,8 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
 
 // -- instance grid ----------------------------------------------------------
 
-fn instance_grid(s: &MainWin, p: &Palette) -> El {
+fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
+    s.layout_rects.borrow_mut().clear();
     let shared = state::lock(&s.shared);
     let filter = s.search.text.trim().to_lowercase();
     let instances: Vec<(String, String, Option<String>, bool)> = shared
@@ -301,14 +461,33 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         .map(|(id, ..)| id.clone())
         .filter(|id| shared.is_running(id))
         .collect();
+    let group_order: std::collections::HashMap<String, Vec<String>> = shared
+        .instances
+        .groups
+        .groups
+        .iter()
+        .map(|(name, group)| (name.clone(), group.instances.clone()))
+        .collect();
     let locale = shared.locale;
     drop(shared);
 
-    let column = col()
+    // InstanceList itself is alphabetical for stable scanning. The view applies
+    // the persisted per-group order from instgroups.json, which is what tile
+    // dragging edits; ids absent from that list keep their alphabetical place.
+
+    let mut column = col()
         .key("instance-list")
         .grow(1.0)
         .min_w(0.0)
-        .h_full();
+        .h_full()
+        .accepts_files(|path: &std::path::Path| dnd::is_modpack(path))
+        .on_drop_files(|s: &mut MainWin, files, _tx| {
+            if let Some(path) = dnd::first_modpack(files) {
+                s.dialog = Some(crate::dialogs::Dialog::ImportPath(
+                    crate::dialogs::ImportPath::with_path(path.to_string_lossy().into_owned()),
+                ));
+            }
+        });
 
     if instances.is_empty() {
         return column.child(
@@ -330,13 +509,21 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         );
     }
 
-    // Group instances, preserving group order then ungrouped.
+    // Group instances, preserving first-seen group order then ungrouped.
     let mut ordered: Vec<(String, Vec<usize>)> = Vec::new();
     for (idx, (_, _, group, _)) in instances.iter().enumerate() {
         let key = group.clone().unwrap_or_default();
         match ordered.iter_mut().find(|(g, _)| *g == key) {
             Some((_, list)) => list.push(idx),
             None => ordered.push((key, vec![idx])),
+        }
+    }
+    for (group, indices) in &mut ordered {
+        if let Some(order) = group_order.get(group) {
+            indices.sort_by_key(|idx| {
+                let id = &instances[*idx].0;
+                order.iter().position(|entry| entry == id).unwrap_or(usize::MAX / 2)
+            });
         }
     }
 
@@ -351,10 +538,14 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
     for (group, indices) in ordered {
         let label = if group.is_empty() { locale.text("Ungrouped").to_owned() } else { group.clone() };
         let collapsed = s.collapsed_groups.contains(&group);
+        let group_key = format!("group-{group}");
+        if let Some(rect) = cx.window_layout(&group_key) {
+            s.layout_rects.borrow_mut().insert(group_key.clone(), rect);
+        }
         let g2 = group.clone();
         container = container.child(
             row()
-                .key(format!("group-{group}"))
+                .key(group_key)
                 .role("button")
                 .label(label.clone())
                 .w_full()
@@ -380,21 +571,183 @@ fn instance_grid(s: &MainWin, p: &Palette) -> El {
         if collapsed {
             continue;
         }
-        let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(5.0);
-        for idx in indices {
-            let (id, name, _, horizon) = instances[idx].clone();
-            let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
-            let is_selected = selected.as_deref() == Some(id.as_str());
-            let is_running = running.contains(&id);
-            grid = grid.child(instance_tile(s, id, name, icon, horizon, is_selected, is_running, p));
+        if s.list_view {
+            let mut rows = col().key(format!("list-{group}")).w_full().gap(2.0);
+            for idx in indices {
+                let (id, name, group_name, horizon) = instances[idx].clone();
+                let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
+                let is_selected = selected.as_deref() == Some(id.as_str());
+                let is_running = running.contains(&id);
+                rows = rows.child(instance_row(s, cx, id, name, group_name, icon, horizon, is_selected, is_running, p));
+            }
+            container = container.child(rows);
+        } else {
+            let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(5.0);
+            for idx in indices {
+                let (id, name, _, horizon) = instances[idx].clone();
+                let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
+                let is_selected = selected.as_deref() == Some(id.as_str());
+                let is_running = running.contains(&id);
+                grid = grid.child(instance_tile(s, cx, id, name, icon, horizon, is_selected, is_running, p));
+            }
+            container = container.child(grid);
         }
-        container = container.child(grid);
     }
-    column.child(container)
+
+    let mut content = col().key("instance-content").grow(1.0).min_h(0.0).w_full();
+    if s.cat_on {
+        if let Some(cat) = &s.cat_visual {
+            let cat_el = if cat.fit == "fill" || cat.fit == "stretch" {
+                let base = el()
+                    .key("cat-background")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+                if cat.fit == "fill" {
+                    base.pixels_fit(cat.image.pixels(), rune::SurfaceFit::Fill)
+                } else {
+                    base.pixels(cat.image.pixels())
+                }
+            } else {
+                let (width, height) = cat
+                    .image
+                    .intrinsic_size()
+                    .map(|[w, h]| {
+                        let scale = (256.0 / w.max(1.0)).min(1.0);
+                        (w * scale, h * scale)
+                    })
+                    .unwrap_or((192.0, 168.0));
+                el()
+                    .key("cat-background")
+                    .pin(None, None, Some(18.0), Some(18.0))
+                    .size(width, height)
+                    .pixels_fit(cat.image.pixels(), rune::SurfaceFit::Fit)
+            };
+            content = content.child(cat_el.pixels_tint(p.text).opacity(cat.opacity));
+        }
+    }
+    column.child(content.child(container))
+}
+
+fn instance_row(
+    s: &MainWin,
+    cx: &mut Cx<MainWin>,
+    id: String,
+    name: String,
+    group: Option<String>,
+    icon_path: Option<std::path::PathBuf>,
+    horizon: bool,
+    selected: bool,
+    running: bool,
+    p: &Palette,
+) -> El {
+    let key = format!("tile-{id}");
+    if let Some(rect) = cx.window_layout(&key) {
+        s.layout_rects.borrow_mut().insert(key.clone(), rect);
+    }
+    let icon_el = match (&s.cache, &icon_path) {
+        (Some(cache), Some(path)) => {
+            let image = cache.file(path, 20.0, 2.0);
+            el().size(20.0, 20.0).radius(4.0).clip_soft(0.0).fill(p.panel).pixels(image.pixels())
+        }
+        _ => el().size(20.0, 20.0).radius(4.0).fill(p.success_bg).center()
+            .child(text(name.chars().next().unwrap_or('?').to_uppercase().to_string()).font(type_::MONO_CAPTION).color(p.success)),
+    };
+    instance_interactive_row(
+        key,
+        id,
+        selected,
+        running,
+        p,
+        row()
+            .w_full()
+            .h(32.0)
+            .px(6.0)
+            .gap(8.0)
+            .center_y()
+            .child(icon_el)
+            .child(text(name).font(type_::LABEL).color(p.text).w(220.0).truncate())
+            .child(text(group.unwrap_or_else(|| "-".into())).font(type_::MONO_CAPTION).color(p.secondary_text).w(130.0).truncate())
+            .child(text(if horizon { "Horizon" } else { "Java" }).font(type_::MONO_CAPTION).color(p.muted_text).grow(1.0)),
+    )
+}
+
+fn instance_interactive_row(key: String, id: String, selected: bool, running: bool, p: &Palette, content: El) -> El {
+    let tile_bg = if selected { p.selection } else { p.panel };
+    let id_press = id.clone();
+    let id_open = id.clone();
+    let id_drag = id.clone();
+    content
+        .key(key)
+        .radius(6.0)
+        .fill(tile_bg)
+        .border(1.0, if running { p.success } else { rune::Color::TRANSPARENT })
+        .hover_fill(p.hover)
+        .on_press(move |s: &mut MainWin| {
+            let mut shared = state::lock(&s.shared);
+            shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
+                None
+            } else {
+                Some(id_press.clone())
+            };
+            shared.touch();
+        })
+        .on_double_press(move |s: &mut MainWin| {
+            let mut shared = state::lock(&s.shared);
+            shared.selected = Some(id_open.clone());
+            shared.touch();
+            drop(shared);
+            crate::instance_window::open(&s.shared, &id_open);
+        })
+        .on_drag(move |s: &mut MainWin, drag: &mut rune::Drag, _tx: &mut Tx| {
+            handle_tile_drag(s, &id_drag, drag);
+        })
+}
+
+fn handle_tile_drag(s: &mut MainWin, id: &str, drag: &mut rune::Drag) {
+    match drag.phase {
+        rune::Phase::Down => {
+            let start = {
+                let rects = s.layout_rects.borrow();
+                rects.get(&format!("tile-{id}")).map(|rect| (rect[0] + drag.x, rect[1] + drag.y))
+            };
+            if let Some(start) = start {
+                s.tile_drag = Some(dnd::TileDrag { id: id.to_string(), start });
+            }
+        }
+        rune::Phase::Move => {}
+        rune::Phase::Up => {
+            let Some(active) = s.tile_drag.take() else { return };
+            if drag.cancelled() || active.id != id {
+                return;
+            }
+            let point = dnd::point(&active, drag);
+            let (target_tile, target_group) = {
+                let rects = s.layout_rects.borrow();
+                (dnd::tile_at(&rects, point).filter(|hit| hit != id), dnd::group_at(&rects, point))
+            };
+            let result = if let Some(before) = target_tile {
+                let group = {
+                    let shared = state::lock(&s.shared);
+                    shared.instances.get(&before).and_then(|inst| inst.group.clone())
+                };
+                dnd::move_instance(&s.shared, id, group.as_deref(), Some(&before))
+            } else if let Some(group) = target_group {
+                let group = if group.is_empty() { None } else { Some(group.as_str()) };
+                dnd::move_instance(&s.shared, id, group, None)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result {
+                let mut shared = state::lock(&s.shared);
+                shared.toast = Some((error, std::time::Instant::now()));
+                shared.touch();
+            }
+        }
+    }
 }
 
 fn instance_tile(
     s: &MainWin,
+    cx: &mut Cx<MainWin>,
     id: String,
     name: String,
     icon_path: Option<std::path::PathBuf>,
@@ -403,9 +756,14 @@ fn instance_tile(
     running: bool,
     p: &Palette,
 ) -> El {
+    let key = format!("tile-{id}");
+    if let Some(rect) = cx.window_layout(&key) {
+        s.layout_rects.borrow_mut().insert(key.clone(), rect);
+    }
     let tile_bg = if selected { p.selection } else { p.panel };
     let id_press = id.clone();
     let id_open = id.clone();
+    let id_drag = id.clone();
 
     // Icon: the instance's icon file when it has one (the image cache decodes
     // png/jpg/webp/svg off-thread), otherwise a letter tile. There is no
@@ -449,6 +807,9 @@ fn instance_tile(
             shared.touch();
             drop(shared);
             crate::instance_window::open(&s.shared, &id_open);
+        })
+        .on_drag(move |s: &mut MainWin, drag: &mut rune::Drag, _tx: &mut Tx| {
+            handle_tile_drag(s, &id_drag, drag);
         })
         .child(icon_el)
         .child(
@@ -718,7 +1079,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
         enabled && !(horizon && is_running),
         move |s: &mut MainWin| {
             if let Some(id) = &delete_id {
-                delete_instance(s, id);
+                s.prompt = Some(prompts::Prompt::delete(id.clone()));
             }
         },
     ));
