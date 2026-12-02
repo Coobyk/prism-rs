@@ -35,8 +35,10 @@ pub struct InstanceWin {
     pub version: crate::version_page::State,
     pub mods: crate::mods_page::State,
     pub resource_packs: crate::resource_packs_page::State,
+    pub texture_packs: crate::texture_packs_page::State,
     pub shader_packs: crate::shader_packs_page::State,
     pub worlds: crate::worlds_page::State,
+    pub servers: crate::servers_page::State,
     pub screenshots: crate::screenshots_page::State,
     pub notes: crate::notes_page::State,
     pub settings: crate::settings_page::State,
@@ -50,8 +52,10 @@ pub enum Page {
     Version,
     Mods,
     ResourcePacks,
+    TexturePacks,
     ShaderPacks,
     Worlds,
+    Servers,
     Screenshots,
     Notes,
     Settings,
@@ -63,17 +67,19 @@ pub enum Page {
 /// version, the managed-pack page (Modrinth/CurseForge, only present for
 /// managed instances), mods, packs, notes, worlds, screenshots, settings and
 /// other logs.
-/// DEVIATION: upstream also has Servers, Texture Packs, Data Packs, CoreMods
-/// and Nilmods pages; the port does not implement them, so they are omitted.
+/// DEVIATION: upstream also has Data Packs, CoreMods and Nilmods pages;
+/// the port does not implement them, so they are omitted.
 pub const PAGES: &[(Page, &str)] = &[
     (Page::Log, "Minecraft Log"),
     (Page::Version, "Version"),
     (Page::ManagedPack, "Managed Pack"),
     (Page::Mods, "Mods"),
     (Page::ResourcePacks, "Resource Packs"),
+    (Page::TexturePacks, "Texture Packs"),
     (Page::ShaderPacks, "Shader Packs"),
     (Page::Notes, "Notes"),
     (Page::Worlds, "Worlds"),
+    (Page::Servers, "Servers"),
     (Page::Screenshots, "Screenshots"),
     (Page::Settings, "Settings"),
     (Page::OtherLogs, "Other Logs"),
@@ -94,8 +100,10 @@ impl InstanceWin {
             version: Default::default(),
             mods: Default::default(),
             resource_packs: Default::default(),
+            texture_packs: Default::default(),
             shader_packs: Default::default(),
             worlds: Default::default(),
+            servers: Default::default(),
             screenshots: Default::default(),
             notes: Default::default(),
             settings: Default::default(),
@@ -134,8 +142,10 @@ impl InstanceWin {
         crate::version_page::poll(s);
         crate::mods_page::poll(s);
         crate::resource_packs_page::poll(s);
+        crate::texture_packs_page::poll(s);
         crate::shader_packs_page::poll(s);
         crate::worlds_page::poll(s);
+        crate::servers_page::poll(s);
         crate::screenshots_page::poll(s);
         crate::notes_page::poll(s);
         crate::settings_page::poll(s);
@@ -325,9 +335,11 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
             Page::ManagedPack => &crate::icons::HARD_DRIVE,
             Page::Mods => &crate::icons::PUZZLE,
             Page::ResourcePacks => &crate::icons::LAYERS,
+            Page::TexturePacks => &crate::icons::IMAGE,
             Page::ShaderPacks => &crate::icons::SPARKLES,
             Page::Notes => &crate::icons::NOTE,
             Page::Worlds => &crate::icons::GLOBE,
+            Page::Servers => &crate::icons::SERVER,
             Page::Screenshots => &crate::icons::CAMERA,
             Page::Settings => &crate::icons::SETTINGS,
             Page::OtherLogs => &crate::icons::FILE_TEXT,
@@ -372,8 +384,10 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         Page::Version => crate::version_page::view(s, &p),
         Page::Mods => crate::mods_page::view(s, &p),
         Page::ResourcePacks => crate::resource_packs_page::view(s, &p),
+        Page::TexturePacks => crate::texture_packs_page::view(s, &p),
         Page::ShaderPacks => crate::shader_packs_page::view(s, &p),
         Page::Worlds => crate::worlds_page::view(s, &p),
+        Page::Servers => crate::servers_page::view(s, &p),
         Page::Screenshots => crate::screenshots_page::view(s, &p),
         Page::Notes => crate::notes_page::view(s, &p),
         Page::Settings => crate::settings_page::view(s, &p),

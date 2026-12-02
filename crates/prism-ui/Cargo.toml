@@ -16,7 +16,7 @@ sys-locale = "0.3"
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
-tokio = { version = "1", features = ["io-util", "rt"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 

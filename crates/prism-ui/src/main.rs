@@ -19,6 +19,7 @@ mod notes_page;
 mod other_logs_page;
 mod resource_packs_page;
 mod screenshots_page;
+mod servers_page;
 mod settings_page;
 mod settings_window;
 mod shader_packs_page;
@@ -29,6 +30,7 @@ mod worlds_page;
 mod shortcut;
 mod state;
 mod technic_window;
+mod texture_packs_page;
 mod ui;
 
 use prism_core::launch::QuickPlayTarget;
