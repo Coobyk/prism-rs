@@ -25,6 +25,8 @@ pub struct InstanceWin {
     pub screenshots: crate::screenshots_page::State,
     pub notes: crate::notes_page::State,
     pub settings: crate::settings_page::State,
+    pub other_logs: crate::other_logs_page::State,
+    pub managed_pack: crate::managed_pack_page::State,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +40,8 @@ pub enum Page {
     Screenshots,
     Notes,
     Settings,
+    OtherLogs,
+    ManagedPack,
 }
 
 pub const PAGES: &[(Page, &str)] = &[
@@ -50,6 +54,8 @@ pub const PAGES: &[(Page, &str)] = &[
     (Page::Screenshots, "Screenshots"),
     (Page::Notes, "Notes"),
     (Page::Settings, "Settings"),
+    (Page::OtherLogs, "Other Logs"),
+    (Page::ManagedPack, "Managed Pack"),
 ];
 
 impl InstanceWin {
@@ -69,6 +75,8 @@ impl InstanceWin {
             screenshots: Default::default(),
             notes: Default::default(),
             settings: Default::default(),
+            other_logs: Default::default(),
+            managed_pack: Default::default(),
         }
     }
 
@@ -95,6 +103,8 @@ impl InstanceWin {
         crate::screenshots_page::poll(s);
         crate::notes_page::poll(s);
         crate::settings_page::poll(s);
+        crate::other_logs_page::poll(s);
+        crate::managed_pack_page::poll(s);
         changed
     }
 }
@@ -169,6 +179,8 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         Page::Screenshots => crate::screenshots_page::view(s, &p),
         Page::Notes => crate::notes_page::view(s, &p),
         Page::Settings => crate::settings_page::view(s, &p),
+        Page::OtherLogs => crate::other_logs_page::view(s, &p),
+        Page::ManagedPack => crate::managed_pack_page::view(s, &p),
     };
 
     col()
