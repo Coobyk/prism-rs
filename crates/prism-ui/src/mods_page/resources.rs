@@ -5,10 +5,10 @@
 
 use crate::instance_window::InstanceWin;
 use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
-use crate::ui::Palette;
+use crate::ui::{self, Palette};
 use prism_core::modplatform::{LocalResource, ResourceType};
 use rune::tok::type_;
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text, text_input, TextEdit};
 use std::path::{Path, PathBuf};
 
 /// Which instance-window page slot a shared helper should read/write.
@@ -57,6 +57,11 @@ pub struct ListState {
     pub dirty: bool,
     pub error: Option<String>,
     pub toggle_error: Option<String>,
+    /// Selected row (by file path, stable across rescans); the action
+    /// strip's Remove/Enable/Disable act on it, like upstream's list.
+    pub selected: Option<PathBuf>,
+    /// Filter box below the list (upstream placement).
+    pub filter: TextEdit,
     slot: Option<TaskSlot<Vec<LocalResource>>>,
 }
 
@@ -127,73 +132,31 @@ pub fn delete(st: &mut ListState, path: &Path) {
     st.mark_dirty();
 }
 
-/// A small chrome button for list rows (ui::button requires a &'static key,
-/// which per-row buttons don't have).
-fn row_button<S: 'static>(
-    key: String,
-    label: impl Into<String>,
-    p: &Palette,
-    enabled: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let label = label.into();
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .h(26.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
-    if enabled {
-        b = b
-            .fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(on_press);
-    } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+/// Does `r` survive the filter box query? Matches file name, display title
+/// and version, case-insensitively.
+fn matches_filter(r: &LocalResource, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
     }
-    b
+    let title = r.title.clone().unwrap_or_default();
+    let version = r.version.clone().unwrap_or_default();
+    format!("{} {title} {version}", r.file_name)
+        .to_lowercase()
+        .contains(query)
 }
 
-/// The "Open Folder" toolbar action shared by all three pages.
-fn open_folder_button(host: Host, folder: PathBuf, p: &Palette) -> El {
-    row()
-        .key("open-folder")
-        .role("button")
-        .label("Open Folder")
-        .h(28.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .fill(p.panel)
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .press_fill(p.press)
-        .on_press_tx(move |s: &mut InstanceWin, tx: &mut Tx| {
-            if let Err(error) = tx.open_path(&folder) {
-                host.list_mut(s).error =
-                    Some(format!("Could not open {}: {error}", folder.display()));
-            }
-        })
-        .child(text("Open Folder").font(type_::LABEL).color(p.text))
-}
-
-/// Render the installed-resources page: header with `extra_actions` +
-/// "Open Folder", error lines, and the scrollable resource list.
+/// Render the installed-resources page: header, counts label, the
+/// click-to-select resource list with a filter box below it, and the
+/// right-hand action strip (upstream PrismLauncher layout). `extra_actions`
+/// go at the strip's top (download/update actions), `post_actions` after the
+/// Remove/Enable/Disable group (export actions).
 pub fn view(
     s: &InstanceWin,
     p: &Palette,
     host: Host,
     rtype: ResourceType,
     extra_actions: Vec<El>,
+    post_actions: Vec<El>,
 ) -> El {
     let (name, horizon, folder) = {
         let shared = state::lock(&s.shared);
@@ -221,12 +184,59 @@ pub fn view(
     }
 
     let st = host.list(s);
+    let filter_query = st.filter.text.trim().to_lowercase();
 
-    let mut action_row = row().key("resource-actions").gap(8.0);
+    // Resolve the selection against the scanned list; the strip's
+    // Remove/Enable/Disable act on it (upstream's selection-driven actions).
+    let selected = st
+        .selected
+        .as_ref()
+        .and_then(|path| st.resources.iter().find(|r| r.path == *path));
+    let sel_path = selected.map(|r| r.path.clone()).unwrap_or_default();
+    let sel_name = selected.map(|r| r.file_name.clone()).unwrap_or_default();
+    let sel_on = selected.is_some_and(|r| !r.file_name.ends_with(".disabled"));
+    let has_sel = selected.is_some();
+
+    // -- right-hand action strip ---------------------------------------------
+    let mut strip_top: Vec<El> = Vec::new();
     for action in extra_actions {
-        action_row = action_row.child(action);
+        strip_top.push(action);
     }
-    action_row = action_row.child(open_folder_button(host, folder.clone(), p));
+    if !strip_top.is_empty() {
+        strip_top.push(ui::strip_separator(p));
+    }
+    {
+        let path = sel_path.clone();
+        strip_top.push(ui::strip_button("resource-remove", "Remove", p, has_sel, move |s: &mut InstanceWin| {
+            delete(host.list_mut(s), &path);
+            host.list_mut(s).selected = None;
+        }));
+    }
+    for (key, label, active) in [
+        ("resource-enable", "Enable", has_sel && !sel_on),
+        ("resource-disable", "Disable", has_sel && sel_on),
+    ] {
+        let path = sel_path.clone();
+        let name = sel_name.clone();
+        strip_top.push(ui::strip_button(key, label, p, active, move |s: &mut InstanceWin| {
+            toggle(host.list_mut(s), path.clone(), name.clone(), sel_on);
+        }));
+    }
+    if !post_actions.is_empty() {
+        strip_top.push(ui::strip_separator(p));
+        for action in post_actions {
+            strip_top.push(action);
+        }
+    }
+    let strip_folder = folder.clone();
+    let strip_bottom: Vec<El> = vec![
+        ui::strip_button_tx("open-folder", "View Folder", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
+            if let Err(error) = tx.open_path(&strip_folder) {
+                host.list_mut(s).error =
+                    Some(format!("Could not open {}: {error}", strip_folder.display()));
+            }
+        }),
+    ];
 
     let header = row()
         .key("resource-header")
@@ -253,22 +263,47 @@ pub fn view(
                         .color(p.muted_text)
                         .truncate(),
                 ),
-        )
-        .child(action_row);
+        );
 
-    let mut page = col()
-        .key("resources-page")
+    let mut central = col()
+        .key("resources-central")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .min_h(0.0)
         .child(header);
 
     for error in [&st.error, &st.toggle_error].into_iter().flatten() {
-        page = page.child(
+        central = central.child(
             text(error.clone())
                 .key(format!("resource-error-{}", error.len()))
                 .font(type_::LABEL)
                 .color(p.danger)
+                .px(12.0)
+                .pt(8.0),
+        );
+    }
+
+    // Counts label at the top of the central content (upstream placement).
+    if st.loaded {
+        let noun = match rtype {
+            ResourceType::Mod => "mods",
+            ResourceType::ResourcePack => "resource packs",
+            ResourceType::ShaderPack => "shader packs",
+            _ => "resources",
+        };
+        let total = st.resources.len();
+        let visible = st.resources.iter().filter(|r| matches_filter(r, &filter_query)).count();
+        let counts = if visible == total {
+            format!("{total} {noun}")
+        } else {
+            format!("{visible} of {total} {noun}")
+        };
+        central = central.child(
+            text(counts)
+                .key("resource-counts")
+                .font(type_::LABEL)
+                .color(p.secondary_text)
                 .px(12.0)
                 .pt(8.0),
         );
@@ -289,18 +324,54 @@ pub fn view(
         );
     }
     for (index, r) in st.resources.iter().enumerate() {
-        list = list.child(resource_row(p, host, index, r));
+        if !matches_filter(r, &filter_query) {
+            continue;
+        }
+        let row_selected = st.selected.as_ref() == Some(&r.path);
+        list = list.child(resource_row(p, host, index, r, row_selected));
     }
 
-    page.child(
+    central = central.child(
         list.scroll(ScrollSpec::default())
             .grow(1.0)
             .min_h(0.0)
             .w_full(),
-    )
+    );
+
+    // Filter box at the very bottom of the central content (upstream
+    // placement). Rows already show the per-file details upstream's bottom
+    // pane would repeat, so no separate details pane.
+    central = central.child(
+        row()
+            .key("resources-filter-row")
+            .w_full()
+            .px(12.0)
+            .py(6.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+            .child(
+                text_input(&st.filter, type_::BODY)
+                    .key("resources-filter")
+                    .single_line()
+                    .w_full()
+                    .h(26.0)
+                    .px(6.0)
+                    .border(1.0, p.border)
+                    .radius(6.0)
+                    .placeholder("Filter", p.muted_text)
+                    .on_edit(move |s: &mut InstanceWin| &mut host.list_mut(s).filter),
+            ),
+    );
+
+    row()
+        .key("resources-page")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(central)
+        .child(ui::action_strip("resources-strip", p, strip_top, strip_bottom))
 }
 
-fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource) -> El {
+fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource, selected: bool) -> El {
     let enabled = !r.file_name.ends_with(".disabled");
     let display_title = r.title.clone().unwrap_or_else(|| r.file_name.clone());
     let title = if enabled {
@@ -315,20 +386,23 @@ fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource) -> El 
         r.loader.clone().unwrap_or_default()
     );
 
-    let toggle_path = r.path.clone();
-    let toggle_name = r.file_name.clone();
-    let delete_path = r.path.clone();
-    let toggle_label = if enabled { "Disable" } else { "Enable" };
+    let select_path = r.path.clone();
 
     row()
         .key(format!("resource-{index}"))
+        .role("button")
+        .label(title.clone())
         .w_full()
         .px(12.0)
         .py(8.0)
         .gap(8.0)
         .items_center()
-        .fill(p.panel)
+        .fill(if selected { p.selection } else { p.panel })
+        .hover_fill(p.hover)
         .radius(8.0)
+        .on_press(move |s: &mut InstanceWin| {
+            host.list_mut(s).selected = Some(select_path.clone());
+        })
         .child(
             col()
                 .key(format!("resource-text-{index}"))
@@ -342,22 +416,4 @@ fn resource_row(p: &Palette, host: Host, index: usize, r: &LocalResource) -> El 
                         .truncate(),
                 ),
         )
-        .child(row_button(
-            format!("toggle-{index}"),
-            toggle_label,
-            p,
-            true,
-            move |s: &mut InstanceWin| {
-                toggle(host.list_mut(s), toggle_path.clone(), toggle_name.clone(), enabled);
-            },
-        ))
-        .child(row_button(
-            format!("delete-{index}"),
-            "Delete",
-            p,
-            true,
-            move |s: &mut InstanceWin| {
-                delete(host.list_mut(s), &delete_path);
-            },
-        ))
 }
