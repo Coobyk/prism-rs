@@ -223,6 +223,8 @@ impl Downloader {
         }
         let parent = parent.to_owned();
         let dest = req.dest.clone();
+        let sha1 = req.sha1.clone();
+        let skip_if_exists = req.skip_if_exists;
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             use std::io::Write;
             let mut builder = tempfile::Builder::new();
@@ -233,7 +235,17 @@ impl Downloader {
             }
             let mut tmp = builder.tempfile_in(parent)?;
             tmp.write_all(&bytes)?;
-            tmp.persist(dest).map_err(|error| error.error)?;
+            if let Err(error) = tmp.persist(&dest) {
+                let concurrent_hit = std::fs::read(&dest)
+                    .map(|existing| match &sha1 {
+                        Some(sha1) => !existing.is_empty() && sha1_hex(&existing) == sha1.to_lowercase(),
+                        None => skip_if_exists && !existing.is_empty(),
+                    })
+                    .unwrap_or(false);
+                if !concurrent_hit {
+                    return Err(error.error);
+                }
+            }
             Ok(())
         })
         .await
