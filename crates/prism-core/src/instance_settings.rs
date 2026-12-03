@@ -516,7 +516,10 @@ mod tests {
         prepared.run_post_exit().unwrap();
         assert_eq!(
             std::fs::read_to_string(fixture.instance.root.join("pre.txt")).unwrap(),
-            format!("example:custom value:{}\n", fixture.instance.root.display())
+            format!(
+                "example:custom value:{}\n",
+                std::fs::canonicalize(&fixture.instance.root).unwrap().display()
+            )
         );
         assert!(
             std::fs::read_to_string(fixture.instance.root.join("post.txt"))
