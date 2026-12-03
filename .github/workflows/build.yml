@@ -9,6 +9,12 @@ on:
 permissions:
   contents: write
 
+# Release versioning is dependent on previously published tags, so pushes to the
+# same ref must be serialized rather than racing one another.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -42,14 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config cmake ninja-build \
-            libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev \
-            libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
-            libxrender-dev libxcb-icccm4-dev libxcb-image0-dev \
-            libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
+          sudo apt-get install -y --no-install-recommends             pkg-config cmake ninja-build             libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev             libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev             libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev             libxrender-dev libxcb-icccm4-dev libxcb-image0-dev             libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
 
       - name: Cache cargo registry and build artifacts
         uses: actions/cache@v4
@@ -80,44 +79,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - id: version
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           git fetch --tags --force
           current=$(sed -n '0,/^version = "[0-9.]*"/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -1)
+          latest=$(git tag -l | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
           base=${latest#v}
           [ -n "$base" ] || base=$current
           major=$(printf '%s' "$base" | cut -d. -f1)
           minor=$(printf '%s' "$base" | cut -d. -f2)
           patch=$(printf '%s' "$base" | cut -d. -f3)
           version="$major.$minor.$((patch + 1))"
-          tag="v$version"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag "$tag"
-          git push origin "$tag"
+          echo "Computed next release version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  create-release:
-    needs: version
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "v${{ needs.version.outputs.version }}" --generate-notes --verify-tag || gh release view "v${{ needs.version.outputs.version }}" >/dev/null
-
-  release:
+  release-build:
     name: ${{ matrix.name }} release
-    needs: [version, create-release]
+    needs: version
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ${{ matrix.os }}
     env:
-      TAG: v${{ needs.version.outputs.version }}
       VERSION: ${{ needs.version.outputs.version }}
     strategy:
       fail-fast: false
@@ -147,14 +130,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config cmake ninja-build \
-            libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev \
-            libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
-            libxrender-dev libxcb-icccm4-dev libxcb-image0-dev \
-            libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
+          sudo apt-get install -y --no-install-recommends             pkg-config cmake ninja-build             libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev             libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev             libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev             libxrender-dev libxcb-icccm4-dev libxcb-image0-dev             libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
 
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
@@ -178,14 +154,10 @@ jobs:
       - name: Stamp release version
         shell: bash
         run: |
-          python3 - "$VERSION" <<'PY'
-          import re
-          import sys
-          path = 'Cargo.toml'
-          text = open(path).read()
-          text = re.sub(r'(?m)^version = "[0-9.]+"', f'version = "{sys.argv[1]}"', text, count=1)
-          open(path, 'w').write(text)
-          PY
+          set -euo pipefail
+          sed -i.bak -E 's/^version = "[0-9]+\.[0-9]+\.[0-9]+"/version = "'"$VERSION"'"/' Cargo.toml
+          rm Cargo.toml.bak
+          grep -F "version = \"$VERSION\"" Cargo.toml
 
       - name: Build release binary
         run: cargo build --release -p prism-ui --target ${{ matrix.target }}
@@ -209,8 +181,51 @@ jobs:
         shell: pwsh
         run: packaging\windows.ps1 -Binary "target\${{ matrix.target }}\release\prism-rs.exe" -Version "${{ needs.version.outputs.version }}" -Arch x86_64 -OutDir dist
 
-      - name: Upload release asset
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: spectra-${{ matrix.asset }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish release
+    needs: [version, release-build]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: spectra-*
+          path: dist
+          merge-multiple: true
+
+      - name: Validate release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          find dist -maxdepth 1 -type f -printf '%f\n' | sort
+          count=$(find dist -maxdepth 1 -type f | wc -l)
+          [ "$count" -ge 6 ]
+          for pattern in 'linux-*.tar.gz' 'linux-*.tar.zst' 'linux-*.deb' 'macos-*.dmg' 'windows-*.exe' 'windows-*.msi'; do
+            compgen -G "dist/spectra-${VERSION}-${pattern}" >/dev/null
+          done
+
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
-        run: gh release upload "${TAG}" dist/* --clobber
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          shopt -s nullglob
+          assets=(dist/*)
+          [ "${#assets[@]}" -gt 0 ]
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}"               --title "$tag"               --generate-notes               --target "$GITHUB_SHA"
+          fi
