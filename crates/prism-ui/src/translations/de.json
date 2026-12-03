@@ -3,7 +3,6 @@
   "(find on PATH)": "(in PATH suchen)",
   "(optional)": "(optional)",
   "API Keys": "API-Schlüssel",
-  "About prism-rs": "Über prism-rs",
   "Accounts": "Konten",
   "Add Instance": "Instanz erstellen",
   "Add an instance to get started": "Erstelle eine Instanz, um loszulegen",
@@ -95,8 +94,6 @@
   "Window width": "Fensterbreite",
   "e.g. -Dexample=value": "z. B. -Dexample=value",
   "not found": "nicht gefunden",
-  "prism-rs Changelog": "Änderungen in prism-rs",
-  "prism-rs Help": "Hilfe zu prism-rs",
   "{0} is ready to use.": "{0} ist einsatzbereit.",
   "{0} — not set up; Settings → External Tools": "{0} — nicht eingerichtet; Einstellungen → Externe Werkzeuge",
   "{0} • Crashed: {1}": "{0} • Abgestürzt: {1}",
@@ -104,5 +101,8 @@
   "{0} • Preparing…": "{0} • Wird vorbereitet…",
   "{0} • Running": "{0} • Läuft",
   "{0}h {1}m": "{0} Std. {1} Min.",
-  "{0}m": "{0} Min."
+  "{0}m": "{0} Min.",
+  "About Spectra Launcher": "Über Spectra Launcher",
+  "Spectra Launcher Changelog": "Änderungen in Spectra Launcher",
+  "Spectra Launcher Help": "Hilfe zu Spectra Launcher"
 }

@@ -1,562 +1,70 @@
-use super::{Browser, BrowserTarget, InstanceWindow, Page};
-use crate::theme::Button;
-use gpui_kit::base::Disableable;
-use gpui_kit::*;
-use prism_core::datapacks::{DataPack, World};
-use prism_core::modplatform::modrinth::{ModrinthApi, SearchResult};
-use prism_core::modplatform::ResourceType;
-use std::io;
+//! Per-world data packs, shown as a section of the worlds page.
+//!
+//! RUNE-PORT: legacy had dedicated "Data Packs" and "Browse Data Packs"
+//! pages (`Page::DataPacks` / `Page::BrowseDataPacks`). The Rune instance
+//! window's page list is fixed and has no data packs page, so this UI lives
+//! inside the worlds page behind a section switch, and the Modrinth browser
+//! is approximated by an inline search panel in the packs pane. The native
+//! file picker for "Add ZIP…" is kept, with a paste-a-path fallback because
+//! Rune's `native-file-dialog` feature is not enabled in this build.
 
-const BROWSER: Browser = Browser::Modrinth(ResourceType::DataPack);
+use super::Section;
+use crate::instance_window::{InstanceWin, Page};
+use crate::state::{self, SharedHandle, TaskSlot};
+use crate::ui::{self, Palette};
+use prism_core::datapacks::{DataPack, World};
+use prism_core::instance::Instance;
+use prism_core::launch::LaunchSettings;
+use prism_core::modplatform::ResourceType;
+use prism_core::modplatform::modrinth::{ModrinthApi, SearchResult};
+use rune::tok::type_;
+use rune::{col, row, text, text_input, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx};
+use std::io;
+use std::path::PathBuf;
+
+type PacksSnapshot = (World, Result<Vec<DataPack>, String>);
 
 #[derive(Default)]
-pub(super) struct DataPacksPage {
-    selected: Option<String>,
-    revision: u64,
-    status: String,
-    packs: Option<(World, Result<Vec<DataPack>, String>)>,
+pub struct State {
+    /// Selected world folder name.
+    pub selected: Option<String>,
+    /// Bumped on every selection change so in-flight actions go stale.
+    pub revision: u64,
+    pub status: String,
+    /// `World::list_regular` result for the instance game root.
+    pub worlds: Option<Result<Vec<World>, String>>,
+    pub worlds_load: Option<TaskSlot<Result<Vec<World>, String>>>,
+    /// Cached packs for the selected world, like legacy `DataPacksPage::packs`.
+    pub packs: Option<PacksSnapshot>,
+    pub packs_load: Option<TaskSlot<Result<PacksSnapshot, String>>>,
+    pub packs_dirty: bool,
+    pub action: Option<TaskSlot<Result<String, String>>>,
+    pub busy: bool,
+    pub remove_confirm: Option<RemoveConfirm>,
+    /// Paste-a-path fallback for adding a datapack ZIP.
+    pub zip_path: TextEdit,
+    pub query: TextEdit,
+    pub search_results: Option<Result<Vec<SearchResult>, String>>,
+    pub search_load: Option<TaskSlot<Result<Vec<SearchResult>, String>>>,
+    pub searching: bool,
+    /// `(game_root, mc_version)` captured when the Modrinth search ran.
+    pub install_target: Option<(PathBuf, String)>,
+    pub installing: std::collections::HashSet<String>,
+    pub install_status: String,
+    /// `(project_id, success, message)` drained by `poll`.
+    pub install_load: Option<TaskSlot<(String, bool, String)>>,
+    /// A file drag the packs pane accepts is hovering it (drop highlight).
+    pub drop_over: bool,
 }
 
-#[derive(Clone)]
-pub(super) struct PackTarget {
-    pub(super) world: World,
-    revision: u64,
+pub struct RemoveConfirm {
+    pub revision: u64,
+    pub world: World,
+    pub pack: DataPack,
 }
 
-impl DataPacksPage {
-    fn select(&mut self, name: String) -> bool {
-        if self.selected.as_ref() == Some(&name) {
-            return false;
-        }
-        self.selected = Some(name);
-        self.revision += 1;
-        self.status.clear();
-        self.packs = None;
-        true
-    }
-
-    fn target(&self, world: World) -> PackTarget {
-        PackTarget {
-            world,
-            revision: self.revision,
-        }
-    }
-
-    fn matches(&self, target: &PackTarget) -> bool {
-        self.revision == target.revision && self.selected.as_deref() == Some(target.world.name())
-    }
-
-    fn load_packs(&mut self, world: World) {
-        let packs = world.packs().map_err(|error| error.to_string());
-        self.packs = Some((world, packs));
-    }
-
-    fn cached_packs(&self, world: &World) -> Option<&(World, Result<Vec<DataPack>, String>)> {
-        self.packs.as_ref().filter(|(cached_world, _)| {
-            cached_world.game_root() == world.game_root() && cached_world.name() == world.name()
-        })
-    }
-}
-
-impl InstanceWindow {
-    pub(super) fn datapack_target(&self, cx: &Context<Self>) -> Option<PackTarget> {
-        let instance = self.app.read(cx).instances.get(&self.instance_id)?;
-        if instance.is_horizon() {
-            return None;
-        }
-        let world =
-            World::open_regular(&instance.game_root(), self.datapacks.selected.as_deref()?).ok()?;
-        Some(self.datapacks.target(world))
-    }
-
-    fn refresh_datapacks(&mut self, cx: &Context<Self>) {
-        if let Some(target) = self.datapack_target(cx) {
-            self.datapacks.load_packs(target.world);
-        } else {
-            self.datapacks.packs = None;
-        }
-    }
-
-    fn edit_datapacks<T>(
-        &self,
-        target: &PackTarget,
-        cx: &Context<Self>,
-        edit: impl FnOnce(&World) -> io::Result<T>,
-    ) -> io::Result<T> {
-        if !self.datapacks.matches(target) {
-            return Err(io::Error::other("The selected world changed"));
-        }
-        let app = self.app.read(cx);
-        let instance = app
-            .instances
-            .get(&self.instance_id)
-            .filter(|instance| {
-                !instance.is_horizon() && instance.root.join("instance.cfg").is_file()
-            })
-            .ok_or_else(|| io::Error::other("The Java instance no longer exists"))?;
-        if instance.game_root() != target.world.game_root() {
-            return Err(io::Error::other("The instance game folder changed"));
-        }
-        if app.is_running(&self.instance_id) {
-            return Err(io::Error::other(
-                "Stop Minecraft before changing data packs",
-            ));
-        }
-        let _lock = crate::instance_lock::acquire(&app.paths, instance).map_err(|error| {
-            if error.kind() == io::ErrorKind::WouldBlock {
-                io::Error::other("The instance is running or another operation is in progress")
-            } else {
-                error
-            }
-        })?;
-        edit(&target.world)
-    }
-
-    fn datapack_action(
-        &mut self,
-        target: &PackTarget,
-        cx: &mut Context<Self>,
-        edit: impl FnOnce(&World) -> io::Result<()>,
-    ) {
-        if self.datapacks.matches(target) {
-            self.datapacks.status = match self.edit_datapacks(target, cx, edit) {
-                Ok(()) => String::new(),
-                Err(error) => error.to_string(),
-            };
-            self.refresh_datapacks(cx);
-            cx.notify();
-        }
-    }
-
-    fn choose_datapack(&mut self, target: PackTarget, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Add Data Pack ZIP".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let result = paths.await;
-            let _ = this.update(cx, |this, cx| {
-                if !this.datapacks.matches(&target) {
-                    return;
-                }
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.first() {
-                            this.datapack_action(&target, cx, |world| world.add_zip(path));
-                        }
-                    }
-                    Ok(Ok(None)) => {}
-                    Ok(Err(error)) => this.datapacks.status = error.to_string(),
-                    Err(error) => this.datapacks.status = error.to_string(),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn confirm_datapack_removal(
-        &mut self,
-        target: PackTarget,
-        pack: DataPack,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            &format!(
-                "Remove {:?} from world {:?}?",
-                pack.name(),
-                target.world.name()
-            ),
-            Some("This cannot be undone."),
-            &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::new("Remove"),
-            ],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(1) {
-                let _ = this.update(cx, |this, cx| {
-                    this.datapack_action(&target, cx, |world| world.remove(&pack));
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn install_datapack(
-        &mut self,
-        scope: PackTarget,
-        project: SearchResult,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .datapack_target(cx)
-            .is_none_or(|target| !self.datapacks.matches(&scope) || target.world != scope.world)
-        {
-            return;
-        }
-        let app = self.app.read(cx);
-        if app.is_running(&self.instance_id) {
-            return;
-        }
-        let Some(instance) = app.instances.get(&self.instance_id) else {
-            return;
-        };
-        let target = BrowserTarget::new(instance, app);
-        let runtime = app.runtime.clone();
-        let downloader = runtime.downloader.clone();
-        let Some(browser) = self.browsers.get_mut(&BROWSER) else {
-            return;
-        };
-        if browser.target.as_ref() != Some(&target) {
-            browser.install_status =
-                "The instance version or loader changed. Search again before installing.".into();
-            cx.notify();
-            return;
-        }
-        let project_id = project.project_id.clone();
-        if !browser.installing.insert(project_id.clone()) {
-            return;
-        }
-        browser.install_status.clear();
-        let title = project.title.clone();
-        let mc_version = target.mc_version.clone();
-        let task = runtime.spawn(async move {
-            ModrinthApi::with_client(downloader.client())
-                .download_datapack(&downloader, &project, &mc_version)
-                .await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-            let _ = this.update(cx, |this, cx| {
-                let status = this.datapacks.matches(&scope).then(|| {
-                    let current = this
-                        .app
-                        .read(cx)
-                        .instances
-                        .get(&this.instance_id)
-                        .map(|instance| BrowserTarget::new(instance, this.app.read(cx)));
-                    let result = if current.as_ref() != Some(&target) {
-                        Err("The instance changed during the download".into())
-                    } else {
-                        result.and_then(|pack| {
-                            let result =
-                                this.edit_datapacks(&scope, cx, |world| pack.install(world));
-                            this.refresh_datapacks(cx);
-                            result.map_err(|error| error.to_string())
-                        })
-                    };
-                    match result {
-                        Ok(()) => format!("Installed {title} in {}", scope.world.name()),
-                        Err(error) => format!("Could not install {title}: {error}"),
-                    }
-                });
-                if let Some(browser) = this.browsers.get_mut(&BROWSER) {
-                    browser.installing.remove(&project_id);
-                    if let Some(status) = status {
-                        browser.install_status = status;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub(super) fn render_datapacks(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let palette = crate::theme::Palette::get(cx);
-        let app = self.app.read(cx);
-        let mut page = div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .min_h_0()
-            .child(self.page_header(cx, "Data Packs · per world".into()));
-        let Some(instance) = app
-            .instances
-            .get(&self.instance_id)
-            .filter(|instance| !instance.is_horizon())
-        else {
-            return page
-                .child(div().p_3().child("This Java instance no longer exists."))
-                .into_any_element();
-        };
-        let running = app.is_running(&self.instance_id);
-        let worlds = match World::list_regular(&instance.game_root()) {
-            Ok(worlds) if worlds.is_empty() => {
-                return page
-                    .child(
-                        div()
-                            .p_3()
-                            .child("No saved worlds. Create a world in Minecraft first."),
-                    )
-                    .into_any_element();
-            }
-            Ok(worlds) => worlds,
-            Err(error) => {
-                return page
-                    .child(div().p_3().child(format!("Could not list worlds: {error}")))
-                    .into_any_element()
-            }
-        };
-        let selected = worlds
-            .iter()
-            .find(|world| self.datapacks.selected.as_deref() == Some(world.name()));
-        if running {
-            page = page.child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .text_color(palette.link)
-                    .child("Minecraft is running; data packs are read-only."),
-            );
-        }
-        let mut world_list = div()
-            .id("datapack-worlds")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1();
-        for world in &worlds {
-            let active = selected == Some(world);
-            let name = world.name().to_owned();
-            world_list = world_list.child(
-                div()
-                    .id(SharedString::from(format!("datapack-world-{name}")))
-                    .flex_shrink_0()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_ellipsis()
-                    .bg(if active {
-                        palette.selection
-                    } else {
-                        palette.panel
-                    })
-                    .hover(|style| style.bg(palette.hover))
-                    .child(name.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.datapacks.select(name.clone()) {
-                            if let Some(browser) = this.browsers.get_mut(&BROWSER) {
-                                browser.install_status.clear();
-                            }
-                        }
-                        this.datapacks.status.clear();
-                        this.refresh_datapacks(cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        let worlds_panel = div()
-            .w(px(170.))
-            .flex_shrink_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .border_r_1()
-            .border_color(palette.border)
-            .child(div().font_weight(FontWeight::BOLD).child("Worlds"))
-            .child(world_list);
-        let mut packs_panel = div()
-            .min_w_0()
-            .min_h_0()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2();
-        if let Some(world) = selected {
-            let scope = self.datapacks.target(world.clone());
-            let add_scope = scope.clone();
-            let folder_scope = scope.clone();
-            packs_panel = packs_panel
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_ellipsis()
-                        .child(format!("Data Packs in {}", world.name())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(Button::new("refresh-datapacks").label("Refresh").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.datapacks.status.clear();
-                                this.refresh_datapacks(cx);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(
-                            Button::new("add-datapack")
-                                .label("Add ZIP…")
-                                .disabled(running)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.choose_datapack(add_scope.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("open-datapack-folder")
-                                .label("Open Folder")
-                                .disabled(running)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.datapack_action(&folder_scope, cx, |world| {
-                                        let folder = world.ensure_pack_folder()?;
-                                        open_folder(&folder)
-                                    });
-                                })),
-                        )
-                        .child(
-                            Button::new("browse-datapacks")
-                                .label("Browse Modrinth")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.page = Page::BrowseDataPacks;
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            if !self.datapacks.status.is_empty() {
-                packs_panel = packs_panel.child(
-                    div()
-                        .text_color(palette.error)
-                        .child(self.datapacks.status.clone()),
-                );
-            }
-            match self.datapacks.cached_packs(world) {
-                Some((_, Ok(packs))) if packs.is_empty() => {
-                    packs_panel = packs_panel.child(
-                        div()
-                            .text_color(palette.secondary_text)
-                            .child("No data packs installed in this world."),
-                    );
-                }
-                Some((snapshot, Ok(packs))) => {
-                    let scope = self.datapacks.target(snapshot.clone());
-                    let mut list = div()
-                        .id("datapack-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_1();
-                    for pack in packs {
-                        let name = pack.name().to_owned();
-                        let enabled = pack.enabled();
-                        let disabled_in_world = pack.disabled_in_world();
-                        let toggle = pack.clone();
-                        let remove = pack.clone();
-                        let toggle_scope = scope.clone();
-                        let remove_scope = scope.clone();
-                        list = list.child(
-                            div()
-                                .flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_2()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(palette.panel)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().text_ellipsis().child(name.clone()))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(palette.secondary_text)
-                                                .child(if disabled_in_world {
-                                                    "Disabled in world · manage in Minecraft"
-                                                } else if enabled {
-                                                    "Enabled"
-                                                } else {
-                                                    "Disabled"
-                                                }),
-                                        ),
-                                )
-                                .children((!disabled_in_world).then(|| {
-                                    Button::new(SharedString::from(format!(
-                                        "toggle-datapack-{enabled}-{name}"
-                                    )))
-                                    .label(if enabled { "Disable" } else { "Enable" })
-                                    .disabled(running)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.datapack_action(&toggle_scope, cx, |world| {
-                                            world.toggle(&toggle)
-                                        });
-                                    }))
-                                }))
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "remove-datapack-{enabled}-{disabled_in_world}-{name}"
-                                    )))
-                                    .label("Remove")
-                                    .disabled(running)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.confirm_datapack_removal(
-                                            remove_scope.clone(),
-                                            remove.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                                ),
-                        );
-                    }
-                    packs_panel = packs_panel.child(list);
-                }
-                Some((_, Err(error))) => {
-                    packs_panel = packs_panel.child(
-                        div()
-                            .text_color(palette.error)
-                            .child(format!("Could not list data packs: {error}")),
-                    );
-                }
-                None => {
-                    packs_panel = packs_panel.child(
-                        div()
-                            .text_color(palette.secondary_text)
-                            .child("Refresh to load this world's data packs."),
-                    );
-                }
-            }
-        } else {
-            packs_panel = packs_panel
-                .child(div().child("Select a world to manage its installed data packs."));
-        }
-        page.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(worlds_panel)
-                .child(packs_panel),
-        )
-        .into_any_element()
-    }
-}
-
-pub(crate) fn open_folder(path: &std::path::Path) -> io::Result<()> {
+/// Open a folder in the OS file manager (ported from legacy `open_folder`).
+pub fn open_folder(path: &std::path::Path) -> io::Result<()> {
     #[cfg(target_os = "windows")]
     let command = "explorer";
     #[cfg(target_os = "macos")]
@@ -570,70 +78,963 @@ pub(crate) fn open_folder(path: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{DataPacksPage, World};
-    use std::fs;
+fn java_instance(s: &InstanceWin) -> Option<Instance> {
+    state::lock(&s.shared)
+        .instances
+        .get(&s.instance_id)
+        .filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file())
+        .cloned()
+}
 
-    #[test]
-    fn switching_worlds_invalidates_in_flight_actions_even_after_switching_back() {
-        let root = tempfile::tempdir().unwrap();
-        let a = root.path().join("saves/Alpha");
-        fs::create_dir_all(&a).unwrap();
-        fs::write(a.join("level.dat"), "alpha").unwrap();
-        let world = World::open(root.path(), "Alpha").unwrap();
-        let mut page = DataPacksPage::default();
-        page.select("Alpha".into());
-        let pending = page.target(world.clone());
-        assert!(page.matches(&pending));
-        page.select("Beta".into());
-        assert!(!page.matches(&pending));
-        page.select("Alpha".into());
-        assert!(!page.matches(&pending));
-        assert!(page.matches(&page.target(world)));
+fn target_matches(s: &InstanceWin, name: &str, revision: u64) -> bool {
+    let dp = &s.worlds.datapacks;
+    dp.revision == revision && dp.selected.as_deref() == Some(name)
+}
+
+fn select(s: &mut InstanceWin, name: String) {
+    let dp = &mut s.worlds.datapacks;
+    if dp.selected.as_ref() == Some(&name) {
+        return;
+    }
+    dp.selected = Some(name);
+    dp.revision += 1;
+    dp.status.clear();
+    dp.packs = None;
+    dp.packs_dirty = true;
+    dp.remove_confirm = None;
+    dp.install_status.clear();
+    dp.search_results = None;
+    dp.drop_over = false;
+}
+
+fn start_worlds_load(s: &mut InstanceWin) {
+    let Some(inst) = java_instance(s) else {
+        s.worlds.datapacks.worlds = None;
+        return;
+    };
+    if inst.is_horizon() {
+        s.worlds.datapacks.worlds = Some(Ok(Vec::new()));
+        return;
+    }
+    let game_root = inst.game_root();
+    let slot = state::task_slot::<Result<Vec<World>, String>>();
+    s.worlds.datapacks.worlds_load = Some(slot.clone());
+    let handle = s.shared.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    runtime.handle().spawn_blocking(move || {
+        let result = World::list_regular(&game_root).map_err(|e| e.to_string());
+        *state::slot_lock(&slot) = Some(result);
+        state::wake(&handle);
+    });
+}
+
+fn start_packs_load(s: &mut InstanceWin) {
+    let name = {
+        let dp = &s.worlds.datapacks;
+        let Some(name) = dp.selected.clone() else {
+            return;
+        };
+        name
+    };
+    let Some(inst) = java_instance(s) else {
+        return;
+    };
+    let game_root = inst.game_root();
+    let slot = state::task_slot::<Result<PacksSnapshot, String>>();
+    {
+        let dp = &mut s.worlds.datapacks;
+        dp.packs_load = Some(slot.clone());
+        dp.packs_dirty = false;
+    }
+    let handle = s.shared.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    runtime.handle().spawn_blocking(move || {
+        let result = match World::open_regular(&game_root, &name) {
+            Ok(world) => {
+                let packs = world.packs().map_err(|e| e.to_string());
+                Ok((world, packs))
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        *state::slot_lock(&slot) = Some(result);
+        state::wake(&handle);
+    });
+}
+
+/// Validate the selection, instance and running state, take the instance
+/// lock, then run `edit` — the async equivalent of legacy `edit_datapacks`.
+fn run_edit(
+    handle: &SharedHandle,
+    instance_id: &str,
+    world: &World,
+    edit: impl FnOnce(&World) -> io::Result<()>,
+) -> Result<String, String> {
+    let (paths, inst, running) = {
+        let shared = state::lock(handle);
+        (
+            shared.paths.clone(),
+            shared.instances.get(instance_id).cloned(),
+            shared.is_running(instance_id),
+        )
+    };
+    let inst = inst
+        .filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file())
+        .ok_or_else(|| "The Java instance no longer exists".to_string())?;
+    if inst.game_root() != world.game_root() {
+        return Err("The instance game folder changed".into());
+    }
+    if running {
+        return Err("Stop Minecraft before changing data packs".into());
+    }
+    let lock = crate::instance_lock::acquire(&paths, &inst).map_err(|e| {
+        if e.kind() == io::ErrorKind::WouldBlock {
+            "The instance is running or another operation is in progress".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
+    let _lock = lock;
+    edit(world).map(|_| String::new()).map_err(|e| e.to_string())
+}
+
+fn datapack_action(
+    s: &mut InstanceWin,
+    name: &str,
+    revision: u64,
+    world: World,
+    edit: impl FnOnce(&World) -> io::Result<()> + Send + 'static,
+) {
+    if !target_matches(s, name, revision) || s.worlds.datapacks.busy {
+        return;
+    }
+    let instance_id = s.instance_id.clone();
+    let handle = s.shared.clone();
+    let slot = state::task_slot::<Result<String, String>>();
+    {
+        let dp = &mut s.worlds.datapacks;
+        dp.action = Some(slot.clone());
+        dp.busy = true;
+        dp.status.clear();
+    }
+    let runtime = state::lock(&s.shared).runtime.clone();
+    runtime.handle().spawn_blocking(move || {
+        let result = run_edit(&handle, &instance_id, &world, edit);
+        *state::slot_lock(&slot) = Some(result);
+        state::wake(&handle);
+    });
+}
+
+fn refresh_packs(s: &mut InstanceWin) {
+    s.worlds.datapacks.status.clear();
+    s.worlds.datapacks.packs_dirty = s.worlds.datapacks.selected.is_some();
+}
+
+fn start_search(s: &mut InstanceWin) {
+    let query = s.worlds.datapacks.query.text.trim().to_string();
+    if query.is_empty() {
+        return;
+    }
+    let Some(inst) = java_instance(s) else {
+        return;
+    };
+    let paths = state::lock(&s.shared).paths.clone();
+    let mc_version = LaunchSettings::for_instance(&inst, &paths).mc_version;
+    let downloader = state::lock(&s.shared).runtime.downloader.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    let handle = s.shared.clone();
+    let slot = state::task_slot::<Result<Vec<SearchResult>, String>>();
+    {
+        let dp = &mut s.worlds.datapacks;
+        dp.search_load = Some(slot.clone());
+        dp.searching = true;
+        dp.search_results = None;
+        dp.install_target = Some((inst.game_root(), mc_version.clone()));
+    }
+    runtime.spawn(async move {
+        let api = ModrinthApi::with_client(downloader.client());
+        let result = api
+            .search(&query, ResourceType::DataPack, Some(&mc_version), 24)
+            .await
+            .map(|response| response.hits)
+            .map_err(|e| e.to_string());
+        *state::slot_lock(&slot) = Some(result);
+        state::wake(&handle);
+    });
+}
+
+fn install_datapack(
+    s: &mut InstanceWin,
+    name: &str,
+    revision: u64,
+    world: World,
+    project: SearchResult,
+) {
+    if !target_matches(s, name, revision) {
+        return;
+    }
+    let project_id = project.project_id.clone();
+    if s.worlds.datapacks.installing.contains(&project_id) {
+        return;
+    }
+    let shared = state::lock(&s.shared);
+    if shared.is_running(&s.instance_id) {
+        return;
+    }
+    let Some(inst) = shared.instances.get(&s.instance_id).cloned() else {
+        return;
+    };
+    drop(shared);
+    let paths = state::lock(&s.shared).paths.clone();
+    let mc_version = LaunchSettings::for_instance(&inst, &paths).mc_version;
+    let current = (inst.game_root(), mc_version.clone());
+    if s.worlds.datapacks.install_target.as_ref() != Some(&current) {
+        s.worlds.datapacks.install_status =
+            "The instance version or loader changed. Search again before installing.".into();
+        return;
+    }
+    let downloader = state::lock(&s.shared).runtime.downloader.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    let handle = s.shared.clone();
+    let instance_id = s.instance_id.clone();
+    let title = project.title.clone();
+    let world_name = name.to_string();
+    let slot = state::task_slot::<(String, bool, String)>();
+    {
+        let dp = &mut s.worlds.datapacks;
+        dp.installing.insert(project_id.clone());
+        dp.install_status.clear();
+        dp.install_load = Some(slot.clone());
+    }
+    runtime.spawn(async move {
+        let api = ModrinthApi::with_client(downloader.client());
+        let downloaded = api
+            .download_datapack(&downloader, &project, &mc_version)
+            .await;
+        let outcome = match downloaded {
+            Ok(pack) => {
+                let h = handle.clone();
+                let iid = instance_id.clone();
+                let w = world.clone();
+                match tokio::task::spawn_blocking(move || {
+                    run_edit(&h, &iid, &w, |world| pack.install(world))
+                })
+                .await
+                {
+                    Ok(result) => result.map(|_| ()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        let success = outcome.is_ok();
+        let message = match &outcome {
+            Ok(()) => format!("Installed {title} in {world_name}"),
+            Err(e) => format!("Could not install {title}: {e}"),
+        };
+        *state::slot_lock(&slot) = Some((project_id, success, message));
+        state::wake(&handle);
+    });
+}
+
+pub fn poll(s: &mut InstanceWin) {
+    let worlds_result = s
+        .worlds
+        .datapacks
+        .worlds_load
+        .as_ref()
+        .and_then(|slot| state::slot_lock(slot).take());
+    if let Some(result) = worlds_result {
+        s.worlds.datapacks.worlds_load = None;
+        s.worlds.datapacks.worlds = Some(result);
+    }
+    let packs_result = s
+        .worlds
+        .datapacks
+        .packs_load
+        .as_ref()
+        .and_then(|slot| state::slot_lock(slot).take());
+    if let Some(result) = packs_result {
+        s.worlds.datapacks.packs_load = None;
+        s.worlds.datapacks.busy = false;
+        match result {
+            Ok(snapshot) => {
+                s.worlds.datapacks.packs = Some(snapshot);
+                s.worlds.datapacks.packs_dirty = false;
+            }
+            Err(e) => {
+                s.worlds.datapacks.packs = None;
+                s.worlds.datapacks.status = e;
+            }
+        }
+    }
+    let action_result = s
+        .worlds
+        .datapacks
+        .action
+        .as_ref()
+        .and_then(|slot| state::slot_lock(slot).take());
+    if let Some(result) = action_result {
+        s.worlds.datapacks.action = None;
+        s.worlds.datapacks.busy = false;
+        s.worlds.datapacks.status = match result {
+            Ok(message) => message,
+            Err(e) => e,
+        };
+        s.worlds.datapacks.packs_dirty = s.worlds.datapacks.selected.is_some();
+    }
+    let search_result = s
+        .worlds
+        .datapacks
+        .search_load
+        .as_ref()
+        .and_then(|slot| state::slot_lock(slot).take());
+    if let Some(result) = search_result {
+        s.worlds.datapacks.search_load = None;
+        s.worlds.datapacks.searching = false;
+        s.worlds.datapacks.search_results = Some(result);
+    }
+    let install_result = s
+        .worlds
+        .datapacks
+        .install_load
+        .as_ref()
+        .and_then(|slot| state::slot_lock(slot).take());
+    if let Some((project_id, success, message)) = install_result {
+        s.worlds.datapacks.install_load = None;
+        s.worlds.datapacks.installing.remove(&project_id);
+        s.worlds.datapacks.install_status = message;
+        if success {
+            s.worlds.datapacks.packs_dirty = s.worlds.datapacks.selected.is_some();
+        }
     }
 
-    #[test]
-    fn cached_packs_refresh_explicitly_and_do_not_follow_another_world() {
-        let root = tempfile::tempdir().unwrap();
-        let a = root.path().join("saves/Alpha");
-        let b = root.path().join("saves/Beta");
-        fs::create_dir_all(a.join("datapacks")).unwrap();
-        fs::create_dir_all(&b).unwrap();
-        fs::write(a.join("level.dat"), "alpha").unwrap();
-        fs::write(b.join("level.dat"), "beta").unwrap();
-        let alpha = World::open(root.path(), "Alpha").unwrap();
-        let beta = World::open(root.path(), "Beta").unwrap();
-        let mut page = DataPacksPage::default();
-        page.select("Alpha".into());
-        page.load_packs(alpha.clone());
+    let active = s.page == Page::Worlds && s.worlds.section == Section::DataPacks;
+    if !active {
+        return;
+    }
+    let need_worlds = {
+        let dp = &s.worlds.datapacks;
+        dp.worlds.is_none() && dp.worlds_load.is_none()
+    };
+    if need_worlds {
+        start_worlds_load(s);
+    }
+    let need_packs = {
+        let dp = &s.worlds.datapacks;
+        dp.packs_dirty && dp.selected.is_some() && dp.packs_load.is_none() && !dp.busy
+    };
+    if need_packs {
+        start_packs_load(s);
+    }
+}
 
-        fs::write(a.join("datapacks/new.zip"), "pack").unwrap();
-        assert!(page
-            .cached_packs(&alpha)
-            .unwrap()
-            .1
-            .as_ref()
-            .unwrap()
-            .is_empty());
-        page.load_packs(alpha.clone());
-        assert_eq!(
-            page.cached_packs(&alpha).unwrap().1.as_ref().unwrap()[0].name(),
-            "new.zip"
+// -- view --------------------------------------------------------------------
+
+fn small_button<S: 'static>(
+    key: String,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(26.0)
+        .px(8.0)
+        .center()
+        .radius(6.0)
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+    if enabled {
+        b = b
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
+pub fn view(s: &InstanceWin, p: &Palette) -> El {
+    let dp = &s.worlds.datapacks;
+    let shared = state::lock(&s.shared);
+    let inst = shared.instances.get(&s.instance_id).cloned();
+    let running = shared.is_running(&s.instance_id);
+    drop(shared);
+
+    let mut root = col().key("datapacks-page").w_full().h_full().min_h(0.0);
+    let Some(inst) = inst.filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file()) else {
+        return root.child(
+            text("This Java instance no longer exists.")
+                .font(type_::BODY)
+                .color(p.muted_text)
+                .padding(12.0),
         );
-        assert!(page.cached_packs(&beta).is_none());
+    };
+    let game_root = inst.game_root();
 
-        fs::write(a.join("level.dat"), "updated alpha").unwrap();
-        let updated = World::open(root.path(), "Alpha").unwrap();
-        let (snapshot, packs) = page.cached_packs(&updated).unwrap();
-        assert_eq!(snapshot, &alpha);
-        assert_eq!(packs.as_ref().unwrap()[0].name(), "new.zip");
-        assert!(snapshot.toggle(&packs.as_ref().unwrap()[0]).is_err());
-        page.load_packs(updated.clone());
-        assert_eq!(page.cached_packs(&updated).unwrap().0, updated);
-
-        page.select("Beta".into());
-        page.select("Alpha".into());
-        assert!(page.cached_packs(&alpha).is_none());
+    // -- worlds column -------------------------------------------------------
+    let mut world_list = col().key("dp-world-list").gap(2.0);
+    match &dp.worlds {
+        None => {
+            world_list = world_list.child(
+                text("Loading…").font(type_::LABEL).color(p.muted_text),
+            );
+        }
+        Some(Err(e)) => {
+            world_list = world_list.child(text(e.clone()).font(type_::LABEL).color(p.danger));
+        }
+        Some(Ok(worlds)) => {
+            if worlds.is_empty() {
+                world_list = world_list.child(
+                    text("No saved worlds. Create a world in Minecraft first.")
+                        .font(type_::LABEL)
+                        .color(p.muted_text),
+                );
+            }
+            for world in worlds {
+                let name = world.name().to_owned();
+                let active = dp.selected.as_deref() == Some(name.as_str());
+                let selected_name = name.clone();
+                world_list = world_list.child(
+                    row()
+                        .key(format!("dp-world-{name}"))
+                        .role("button")
+                        .label(name.clone())
+                        .w_full()
+                        .h(26.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(if active { p.selection } else { rune::Color::TRANSPARENT })
+                        .hover_fill(p.hover)
+                        .on_press(move |s: &mut InstanceWin| select(s, selected_name.clone()))
+                        .child(
+                            text(name.clone())
+                                .font(type_::LABEL)
+                                .color(p.text)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
     }
+    let worlds_panel = col()
+        .key("dp-worlds-panel")
+        .w(170.0)
+        .h_full()
+        .min_h(0.0)
+        .gap(8.0)
+        .padding(8.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
+        .child(text("Worlds").font(type_::TITLE).color(p.text))
+        .child(
+            world_list
+                .scroll(ScrollSpec::default())
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full(),
+        );
+
+    // -- packs pane ----------------------------------------------------------
+    let worlds: Vec<World> = match &dp.worlds {
+        Some(Ok(worlds)) => worlds.clone(),
+        _ => Vec::new(),
+    };
+    let selected = worlds
+        .iter()
+        .find(|w| dp.selected.as_deref() == Some(w.name()))
+        .cloned();
+    let mut packs_panel = col()
+        .key("dp-packs-panel")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .gap(8.0)
+        .padding(8.0);
+
+    if let Some(world) = selected {
+        let world_name = world.name().to_owned();
+        let cached = dp
+            .packs
+            .as_ref()
+            .filter(|(w, _)| w.name() == world.name() && w.game_root() == game_root);
+        let busy = dp.busy;
+
+        packs_panel = packs_panel.child(
+            text(format!("Data Packs in {world_name}"))
+                .font(type_::TITLE)
+                .color(p.text)
+                .truncate(),
+        );
+
+        // Action toolbar.
+        let refresh_world = world.clone();
+        let add_name = world_name.clone();
+        let add_world = world.clone();
+        let add_revision = dp.revision;
+        let folder_name = world_name.clone();
+        let folder_world = world.clone();
+        let folder_revision = dp.revision;
+        let mut toolbar = row().key("dp-toolbar").w_full().gap(8.0).flex_wrap().center_y()
+            .child(small_button(
+                "dp-refresh".into(),
+                "Refresh",
+                p,
+                !busy,
+                move |s: &mut InstanceWin| {
+                    let _ = &refresh_world;
+                    refresh_packs(s);
+                },
+            ))
+            .child(small_button(
+                "dp-open-folder".into(),
+                "Open Folder",
+                p,
+                !running && !busy,
+                move |s: &mut InstanceWin| {
+                    let w = folder_world.clone();
+                    let n = folder_name.clone();
+                    let r = folder_revision;
+                    datapack_action(s, &n, r, w, |world| {
+                        let folder = world.ensure_pack_folder()?;
+                        open_folder(&folder)
+                    });
+                },
+            ));
+        // "Add ZIP…" via the native dialog, plus a paste-path fallback.
+        let dlg_name = add_name.clone();
+        let dlg_world = add_world.clone();
+        let dlg_blocked = running || busy;
+        toolbar = toolbar.child(
+            row()
+                .key("dp-add-zip")
+                .role("button")
+                .label("Add ZIP…")
+                .h(26.0)
+                .px(8.0)
+                .center()
+                .radius(6.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .press_fill(p.press)
+                .on_press_tx(move |_s: &mut InstanceWin, tx: &mut Tx| {
+                    if dlg_blocked {
+                        return;
+                    }
+                    let n = dlg_name.clone();
+                    let r = add_revision;
+                    let w = dlg_world.clone();
+                    let options = FileDialogOptions {
+                        title: "Add Data Pack ZIP".into(),
+                        ..Default::default()
+                    }
+                    .filter("Data pack", &["zip"]);
+                    tx.open_file(options, move |s: &mut InstanceWin, result: FileDialogResult, _tx: &mut Tx| {
+                        match result {
+                            Ok(Some(path)) => {
+                                let path2 = path.clone();
+                                datapack_action(s, &n, r, w, move |world| world.add_zip(&path2));
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                s.worlds.datapacks.status = format!(
+                                    "Could not open file dialog: {e}. Paste the ZIP path below instead."
+                                );
+                            }
+                        }
+                    });
+                })
+                .child(text("Add ZIP…").font(type_::LABEL).color(if running || busy { p.muted_text } else { p.text })),
+        );
+        packs_panel = packs_panel.child(toolbar);
+
+        // Dropping datapack .zip files installs them into this world's
+        // datapacks folder, like the "Add ZIP…" button.
+        let drop_name = world_name.clone();
+        let drop_world = world.clone();
+        let drop_revision = dp.revision;
+        packs_panel = packs_panel
+            .border(
+                1.0,
+                if dp.drop_over {
+                    p.accent
+                } else {
+                    rune::Color::TRANSPARENT
+                },
+            )
+            .accepts_extensions(&["zip"])
+            .accepts_drag(|s: &InstanceWin, _paths: &[PathBuf]| {
+                let dp = &s.worlds.datapacks;
+                dp.selected.is_some()
+                    && !dp.busy
+                    && !state::lock(&s.shared).is_running(&s.instance_id)
+            })
+            .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut Tx| {
+                s.worlds.datapacks.drop_over = over;
+            })
+            .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut Tx| {
+                let paths: Vec<PathBuf> = files.to_vec();
+                if paths.is_empty() {
+                    return;
+                }
+                let n = drop_name.clone();
+                let w = drop_world.clone();
+                let r = drop_revision;
+                datapack_action(s, &n, r, w, move |world| {
+                    let mut first_error = None;
+                    for path in &paths {
+                        if let Err(error) = world.add_zip(path) {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                        }
+                    }
+                    match first_error {
+                        Some(error) => Err(error),
+                        None => Ok(()),
+                    }
+                });
+            });
+
+        // Paste-path fallback row.
+        packs_panel = packs_panel.child(
+            row()
+                .key("dp-zip-path")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&dp.zip_path, type_::LABEL)
+                        .key("dp-zip-path-input")
+                        .placeholder("or paste a .zip path", p.muted_text)
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(26.0)
+                        .px(6.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .on_edit(|s: &mut InstanceWin| &mut s.worlds.datapacks.zip_path),
+                )
+                .child(small_button(
+                    "dp-install-zip".into(),
+                    "Install",
+                    p,
+                    !running && !busy,
+                    move |s: &mut InstanceWin| {
+                        let path = s.worlds.datapacks.zip_path.text.trim().to_string();
+                        if path.is_empty() {
+                            s.worlds.datapacks.status = "Choose a data pack .zip file".into();
+                            return;
+                        }
+                        let w = add_world.clone();
+                        let n = add_name.clone();
+                        let r = add_revision;
+                        let pb = PathBuf::from(path);
+                        datapack_action(s, &n, r, w, move |world| world.add_zip(&pb));
+                    },
+                )),
+        );
+
+        if running {
+            packs_panel = packs_panel.child(
+                text("Minecraft is running; data packs are read-only.")
+                    .font(type_::LABEL)
+                    .color(p.accent),
+            );
+        }
+        if !dp.status.is_empty() {
+            packs_panel = packs_panel.child(
+                text(dp.status.clone()).font(type_::LABEL).color(p.danger),
+            );
+        }
+
+        // Modrinth search.
+        packs_panel = packs_panel.child(
+            row()
+                .key("dp-search")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&dp.query, type_::LABEL)
+                        .key("dp-query")
+                        .placeholder("Search Modrinth data packs", p.muted_text)
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(26.0)
+                        .px(6.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .on_edit(|s: &mut InstanceWin| &mut s.worlds.datapacks.query),
+                )
+                .child(small_button(
+                    "dp-search-btn".into(),
+                    if dp.searching { "Searching…" } else { "Search" },
+                    p,
+                    !dp.searching,
+                    move |s: &mut InstanceWin| start_search(s),
+                )),
+        );
+        if !dp.install_status.is_empty() {
+            packs_panel = packs_panel.child(
+                text(dp.install_status.clone()).font(type_::LABEL).color(p.secondary_text),
+            );
+        }
+        match &dp.search_results {
+            Some(Ok(results)) => {
+                let mut list = col().key("dp-results").gap(4.0);
+                for project in results.iter().take(24) {
+                    let pid = project.project_id.clone();
+                    let installing = dp.installing.contains(&pid);
+                    let proj = project.clone();
+                    let w = world.clone();
+                    let n = world_name.clone();
+                    let r = dp.revision;
+                    list = list.child(
+                        row()
+                            .key(format!("dp-result-{pid}"))
+                            .w_full()
+                            .items_center()
+                            .gap(8.0)
+                            .px(8.0)
+                            .py(4.0)
+                            .fill(p.panel)
+                            .radius(6.0)
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .child(
+                                        text(project.title.clone())
+                                            .font(type_::LABEL)
+                                            .color(p.text)
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(project.description.clone())
+                                            .font(type_::MONO_CAPTION)
+                                            .color(p.muted_text)
+                                            .truncate(),
+                                    ),
+                            )
+                            .child(small_button(
+                                format!("dp-install-{pid}"),
+                                if installing { "Installing…" } else { "Install" },
+                                p,
+                                !running && !installing,
+                                move |s: &mut InstanceWin| {
+                                    install_datapack(s, &n, r, w.clone(), proj.clone());
+                                },
+                            )),
+                    );
+                }
+                packs_panel = packs_panel.child(
+                    list.scroll(ScrollSpec::default())
+                        .h(160.0)
+                        .w_full()
+                        .border(1.0, p.border)
+                        .radius(6.0),
+                );
+            }
+            Some(Err(e)) => {
+                packs_panel = packs_panel.child(
+                    text(format!("Search failed: {e}"))
+                        .font(type_::LABEL)
+                        .color(p.danger),
+                );
+            }
+            None => {}
+        }
+
+        // Installed packs.
+        match cached {
+            Some((_, Ok(packs))) if packs.is_empty() => {
+                packs_panel = packs_panel.child(
+                    text("No data packs installed in this world.")
+                        .font(type_::BODY)
+                        .color(p.secondary_text),
+                );
+            }
+            Some((snapshot, Ok(packs))) => {
+                let mut list = col().key("dp-pack-list").gap(4.0);
+                for pack in packs {
+                    let name = pack.name().to_owned();
+                    let enabled = pack.enabled();
+                    let disabled_in_world = pack.disabled_in_world();
+                    let toggle_pack = pack.clone();
+                    let remove_pack = pack.clone();
+                    let snapshot_world = snapshot.clone();
+                    let wname = snapshot_world.name().to_owned();
+                    let wrev = dp.revision;
+                    let subtitle = if disabled_in_world {
+                        "Disabled in world · manage in Minecraft".to_string()
+                    } else if enabled {
+                        "Enabled".to_string()
+                    } else {
+                        "Disabled".to_string()
+                    };
+                    let mut row_el = row()
+                        .key(format!("dp-pack-{name}"))
+                        .w_full()
+                        .items_center()
+                        .gap(8.0)
+                        .px(8.0)
+                        .py(4.0)
+                        .fill(p.panel)
+                        .radius(6.0)
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .child(
+                                    text(name.clone())
+                                        .font(type_::LABEL)
+                                        .color(p.text)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(subtitle)
+                                        .font(type_::MONO_CAPTION)
+                                        .color(p.muted_text),
+                                ),
+                        );
+                    if !disabled_in_world {
+                        let tp = toggle_pack.clone();
+                        let tw = snapshot_world.clone();
+                        row_el = row_el.child(small_button(
+                            format!("dp-toggle-{enabled}-{name}"),
+                            if enabled { "Disable" } else { "Enable" },
+                            p,
+                            !running,
+                            move |s: &mut InstanceWin| {
+                                let w = tw.clone();
+                                let n = wname.clone();
+                                let r = wrev;
+                                let pack = tp.clone();
+                                datapack_action(s, &n, r, w, move |world| world.toggle(&pack));
+                            },
+                        ));
+                    }
+                    let rw = snapshot_world.clone();
+                    let rm_rev = dp.revision;
+                    row_el = row_el.child(small_button(
+                        format!("dp-remove-{name}"),
+                        "Remove",
+                        p,
+                        !running,
+                        move |s: &mut InstanceWin| {
+                            s.worlds.datapacks.remove_confirm = Some(RemoveConfirm {
+                                revision: rm_rev,
+                                world: rw.clone(),
+                                pack: remove_pack.clone(),
+                            });
+                        },
+                    ));
+                    list = list.child(row_el);
+                }
+                packs_panel = packs_panel.child(
+                    col()
+                        .key("dp-packs-scroll")
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .w_full()
+                        .child(list)
+                        .scroll(ScrollSpec::default()),
+                );
+            }
+            Some((_, Err(e))) => {
+                packs_panel = packs_panel.child(
+                    text(format!("Could not list data packs: {e}"))
+                        .font(type_::BODY)
+                        .color(p.danger),
+                );
+            }
+            None => {
+                packs_panel = packs_panel.child(
+                    if dp.packs_load.is_some() {
+                        text("Loading data packs…")
+                            .font(type_::BODY)
+                            .color(p.muted_text)
+                    } else {
+                        text("Refresh to load this world's data packs.")
+                            .font(type_::BODY)
+                            .color(p.muted_text)
+                    },
+                );
+            }
+        }
+    } else {
+        packs_panel = packs_panel.child(
+            text("Select a world to manage its installed data packs.")
+                .font(type_::BODY)
+                .color(p.muted_text),
+        );
+    }
+
+    root = root.child(
+        row()
+            .key("dp-body")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(worlds_panel)
+            .child(packs_panel),
+    );
+
+    // Remove confirmation modal.
+    if let Some(confirm) = &dp.remove_confirm {
+        let pack_name = confirm.pack.name().to_owned();
+        let world_label = confirm.world.name().to_owned();
+        let rev = confirm.revision;
+        let cw = confirm.world.clone();
+        let cp = confirm.pack.clone();
+        let content = col()
+            .key("dp-remove-dialog")
+            .gap(10.0)
+            .child(
+                text(format!("Remove {pack_name:?} from world {world_label:?}?"))
+                    .font(type_::BODY)
+                    .color(p.text),
+            )
+            .child(
+                text("This cannot be undone.")
+                    .font(type_::LABEL)
+                    .color(p.secondary_text),
+            )
+            .child(
+                row()
+                    .key("dp-remove-buttons")
+                    .w_full()
+                    .justify_end()
+                    .gap(8.0)
+                    .child(ui::button("dp-remove-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
+                        s.worlds.datapacks.remove_confirm = None;
+                    }))
+                    .child(ui::button("dp-remove-confirm", "Remove", p, true, move |s: &mut InstanceWin| {
+                        s.worlds.datapacks.remove_confirm = None;
+                        let w = cw.clone();
+                        let pack = cp.clone();
+                        let n = w.name().to_owned();
+                        datapack_action(s, &n, rev, w, move |world| world.remove(&pack));
+                    })),
+            );
+        root = root.child(
+            ui::modal_backdrop::<InstanceWin>(content, p, 380.0, |s: &mut InstanceWin| {
+                s.worlds.datapacks.remove_confirm = None;
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+        );
+    }
+
+    root
 }

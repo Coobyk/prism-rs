@@ -1,6 +1,6 @@
 [package]
 name = "prism-ui"
-description = "prism-rs GUI, built with GPUI"
+description = "prism-rs GUI, built with Rune"
 version.workspace = true
 edition.workspace = true
 
@@ -11,11 +11,13 @@ path = "src/main.rs"
 [dependencies]
 prism-core = { workspace = true }
 fs2 = "0.4"
+serde = { workspace = true }
 serde_json = { workspace = true }
 sys-locale = "0.3"
-gpui-kit = { version = "0.8", features = ["assets"] }
+rune = { workspace = true, features = ["native-file-dialog"] }
+rune-kit = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
-tokio = { version = "1", features = ["io-util", "rt"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 

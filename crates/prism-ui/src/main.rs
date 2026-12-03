@@ -1,30 +1,39 @@
-//! prism-rs: PrismLauncher rewritten in Rust with GPUI.
+//! Spectra Launcher: a Minecraft launcher written in Rust with Rune.
 
-mod about_dialog;
 mod accounts_window;
 mod atlauncher_cli;
-mod atlauncher_dialog;
+mod atlauncher_window;
 mod cli_launch;
 mod dialogs;
-mod ftb_page;
-mod help_menu;
+mod external_tools;
+mod ftb_window;
 mod i18n;
+mod icons;
 mod instance_lock;
 mod instance_window;
-mod instance_settings_page;
+mod logs_page;
 mod main_window;
+mod mods_page;
+mod managed_pack_page;
+mod notes_page;
+mod other_logs_page;
+mod resource_packs_page;
+mod screenshots_page;
+mod servers_page;
+mod settings_page;
 mod settings_window;
-mod external_tools_page;
-mod skins_dialog;
+mod shader_packs_page;
+mod skins_window;
+mod version_page;
+mod worlds_page;
 #[cfg(target_os = "linux")]
 mod shortcut;
 mod state;
 mod technic_window;
-mod theme;
+mod texture_packs_page;
+mod ui;
 
-use gpui_kit::*;
 use prism_core::launch::QuickPlayTarget;
-use state::App;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -127,20 +136,11 @@ fn main() {
         std::process::exit(code);
     }
 
-    gpui_kit::application()
-        .with_assets(theme::Assets)
-        .run(|cx| {
-            gpui_kit::init(cx);
-
-            theme::init(cx);
-
-            let app = cx.new(|_| App::new());
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                theme::observe(window, cx);
-                cx.new(|cx| main_window::MainWindow::new(app.clone(), window, cx))
-            })
-            .expect("failed to open main window");
-        });
+    if let Err(error) = rune::set_app_icon(include_bytes!("assets/spectra-icon.png").as_slice()) {
+        tracing::warn!("could not set the application icon: {error}");
+    }
+    let shared = state::Shared::new().handle();
+    main_window::app(shared).run();
 }
 
 fn headless_instances() -> i32 {
@@ -277,8 +277,24 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
         }
     };
     paths.ensure().expect("failed to create data dirs");
+    let mut instance_account_id = None;
     let mut settings = if let Some(instance) = &instance {
-        prism_core::launch::LaunchSettings::for_instance(instance, &paths)
+        let accounts = prism_core::AccountList::load(&paths.accounts_file());
+        let resolved = prism_core::launch_options::resolve_for_instance(
+            prism_core::launch::LaunchSettings::for_instance(instance, &paths),
+            &instance.root,
+            &accounts,
+        );
+        match resolved {
+            Ok(resolved) => {
+                instance_account_id = resolved.account.account_id().map(str::to_owned);
+                resolved.settings
+            }
+            Err(error) => {
+                eprintln!("Launch preparation failed: {error}");
+                return 1;
+            }
+        }
     } else {
         prism_core::launch::LaunchSettings {
             quick_play,
@@ -361,14 +377,24 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
         launcher.prepare_files(&profile, &settings).await.expect("prepare failed");
         drop(metadata_lock);
 
-        let mut accounts = prism_core::AccountList::load(&paths.accounts_file());
-        let session = match accounts.session_for_launch(&paths.accounts_file()).await {
-            Ok(session) => {
-                session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player"))
+        let session = if let Some(account_id) = instance_account_id.as_deref() {
+            match prism_core::AccountList::session_for_account(&paths.accounts_file(), account_id).await {
+                Ok(session) => session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player")),
+                Err(error) => {
+                    eprintln!("Launch preparation failed: {error}");
+                    return 1;
+                }
             }
-            Err(error) => {
-                eprintln!("Launch preparation failed: {error}");
-                return 1;
+        } else {
+            let mut accounts = prism_core::AccountList::load(&paths.accounts_file());
+            match accounts.session_for_launch(&paths.accounts_file()).await {
+                Ok(session) => {
+                    session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player"))
+                }
+                Err(error) => {
+                    eprintln!("Launch preparation failed: {error}");
+                    return 1;
+                }
             }
         };
         let prepared = launcher.build_command(&settings, Some(&session), &profile);

@@ -2,6 +2,7 @@ use flate2::read::MultiGzDecoder;
 use regex::Regex;
 use serde::Deserialize;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -252,6 +253,115 @@ impl LogFile {
     }
 }
 
+const MAX_CRASH_REPORT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// One crash report captured after a game process exits. The text is stored
+/// in memory so the log UI never has to re-open a file the game or user may
+/// replace later. Reports are capped at 2 MiB; truncation is marked inline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrashReport {
+    pub name: String,
+    pub text: String,
+}
+
+/// User-facing crash details mirrored by the instance window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrashInfo {
+    pub reason: String,
+    pub reports: Vec<CrashReport>,
+}
+
+/// Snapshot of `crash-reports/` before a launch. Files absent from this
+/// snapshot (or replaced during the run) are treated as produced by the run.
+#[derive(Clone, Debug, Default)]
+pub struct CrashReportSnapshot {
+    files: BTreeMap<String, Stamp>,
+}
+
+fn crash_report_files(game_root: &Path) -> io::Result<Vec<(String, PathBuf, Stamp)>> {
+    let directory = game_root.join("crash-reports");
+    let meta = match fs::symlink_metadata(&directory) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_dir() {
+        return Err(io::Error::other(
+            "The crash-reports folder is not a regular directory.",
+        ));
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&directory)? {
+        let Ok(entry) = entry else { continue };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.to_ascii_lowercase().ends_with(".txt") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_file() {
+            files.push((name, path, Stamp::read(&metadata)));
+        }
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(files)
+}
+
+impl CrashReportSnapshot {
+    pub fn capture(game_root: &Path) -> Self {
+        let files = crash_report_files(game_root)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, _path, stamp)| (name, stamp))
+            .collect();
+        Self { files }
+    }
+
+    /// Read reports that appeared or changed since this snapshot. Reports
+    /// that are replaced concurrently while being read are skipped rather
+    /// than uploaded or displayed half-written.
+    pub fn new_reports(&self, game_root: &Path) -> io::Result<Vec<CrashReport>> {
+        let mut reports = Vec::new();
+        for (name, path, stamp) in crash_report_files(game_root)? {
+            if self.files.get(&name) == Some(&stamp) {
+                continue;
+            }
+            let file = match fs::File::open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            if Stamp::read(&file.metadata()?) != stamp {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            file.take(MAX_CRASH_REPORT_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if Stamp::read(&fs::symlink_metadata(&path)?) != stamp {
+                continue;
+            }
+            let mut text = if bytes.len() as u64 > MAX_CRASH_REPORT_BYTES {
+                bytes.truncate(MAX_CRASH_REPORT_BYTES as usize);
+                let mut text = String::from_utf8_lossy(&bytes).into_owned();
+                text.push_str("\n[crash report truncated to 2 MiB]\n");
+                text
+            } else {
+                String::from_utf8_lossy(&bytes).into_owned()
+            };
+            if text.is_empty() {
+                text.push_str("[empty crash report]");
+            }
+            reports.push(CrashReport { name, text });
+        }
+        reports.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(reports)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,5 +493,35 @@ Loaded 42 mods & started +1 job."#;
             server.join().unwrap(),
             "content=Setting+user%3A+%3CUSERNAME%3E%0Ax%2By+%26+z"
         );
+    }
+
+    #[test]
+    fn crash_snapshot_detects_only_new_reports_and_reads_them_once() {
+        let root = tempfile::tempdir().unwrap();
+        let reports = root.path().join("crash-reports");
+        fs::create_dir(&reports).unwrap();
+        fs::write(reports.join("crash-old.txt"), "old crash").unwrap();
+        let snapshot = CrashReportSnapshot::capture(root.path());
+        assert!(snapshot.new_reports(root.path()).unwrap().is_empty());
+        fs::write(reports.join("crash-new.txt"), "new crash\nwith details").unwrap();
+        fs::write(reports.join("ignored.log"), "not a report").unwrap();
+        let found = snapshot.new_reports(root.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "crash-new.txt");
+        assert_eq!(found[0].text, "new crash\nwith details");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_reports_do_not_follow_file_symlinks() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let reports = root.path().join("crash-reports");
+        fs::create_dir(&reports).unwrap();
+        let outside = root.path().join("outside.txt");
+        fs::write(&outside, "private outside data").unwrap();
+        symlink(&outside, reports.join("crash-new.txt")).unwrap();
+        let snapshot = CrashReportSnapshot::capture(root.path());
+        assert!(snapshot.new_reports(root.path()).unwrap().is_empty());
     }
 }

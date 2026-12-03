@@ -19,6 +19,7 @@ pub mod instance;
 pub mod instance_settings;
 pub mod java;
 pub mod launch;
+pub mod launch_options;
 pub mod loaders;
 pub mod logs;
 pub mod managed_pack;
@@ -39,6 +40,7 @@ pub mod themes;
 pub mod version_components;
 pub mod worlds;
 pub mod tools;
+pub mod update;
 
 pub use auth::AccountList;
 pub use instance::{Instance, InstanceGroups, InstanceKind, InstanceList};

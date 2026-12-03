@@ -1,142 +1,209 @@
-use crate::{
-    instance_window::managed_pack_page::changelog_markdown, main_window::MainWindow, state::App,
-    theme::Button,
-};
-use gpui_kit::base::Disableable;
-use gpui_kit::component::{
-    button::ButtonVariants,
-    input::{Input, InputState},
-    text::TextView,
-};
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+//! Technic modpack browser: search/trending, pack details, build picker,
+//! install as a new instance. Port of `legacy/technic_window.rs`.
+
+use crate::state::{self, SharedHandle, TaskSlot};
+use crate::ui::{self, Palette};
+use prism_core::Instance;
 use prism_core::modplatform::technic::{self, Listing, Modpack};
+use rune::tok::type_;
+use rune::{
+    col, row, text, text_input, AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, Waker,
+};
 use std::sync::Arc;
+use std::time::Instant;
 
-pub(super) fn open(app: Entity<App>, owner: WeakEntity<MainWindow>, cx: &mut gpui::App) {
-    let options = WindowOptions {
-        window_min_size: Some(size(px(680.), px(480.))),
-        ..WindowOptions::default()
-    };
-    let _ = open_window(options, cx, |window, cx| {
-        cx.new(|cx| TechnicWindow::new(app, owner, window, cx))
-    });
-}
+const PAGE_SIZE: usize = 50;
+const DEBOUNCE_SECS: f64 = 0.4;
+const TITLE: TextStyle = TextStyle::new(20.0, 700.0);
+const SUBTITLE: TextStyle = TextStyle::new(12.0, 400.0);
 
-struct TechnicWindow {
-    app: Entity<App>,
-    owner: WeakEntity<MainWindow>,
-    search: Entity<InputState>,
+pub struct TechnicWin {
+    pub shared: SharedHandle,
+    search: TextEdit,
     results: Vec<Listing>,
     selected: Option<String>,
     pack: Option<Arc<Modpack>>,
     build: Option<usize>,
     busy: bool,
     status: String,
+    visible: usize,
+    debounce_text: String,
+    debounce_at: f64,
+    applied_query: String,
+    search_slot: TaskSlot<Result<Vec<Listing>, String>>,
+    details_slot: TaskSlot<Result<Modpack, String>>,
+    install_slot: TaskSlot<Result<Instance, String>>,
 }
 
-impl TechnicWindow {
-    fn new(
-        app: Entity<App>,
-        owner: WeakEntity<MainWindow>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Technic packs"));
-        let mut this = Self {
-            app,
-            owner,
-            search,
+impl TechnicWin {
+    pub fn new(shared: SharedHandle) -> TechnicWin {
+        let mut win = TechnicWin {
+            shared,
+            search: TextEdit::new(""),
             results: Vec::new(),
             selected: None,
             pack: None,
             build: None,
             busy: false,
             status: String::new(),
+            visible: PAGE_SIZE,
+            debounce_text: String::new(),
+            debounce_at: f64::NEG_INFINITY,
+            applied_query: String::new(),
+            search_slot: state::task_slot(),
+            details_slot: state::task_slot(),
+            install_slot: state::task_slot(),
         };
-        this.run_search(String::new(), cx);
-        this
+        win.start_search(String::new());
+        win
     }
 
-    fn run_search(&mut self, term: String, cx: &mut Context<Self>) {
+    fn setup(s: &mut TechnicWin, waker: Waker) {
+        state::lock(&s.shared).register_waker(waker);
+    }
+
+    fn poll(s: &mut TechnicWin, clock: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+
+        let search = state::slot_lock(&s.search_slot).take();
+        if let Some(result) = search {
+            s.busy = false;
+            s.status = match result {
+                Ok(results) => {
+                    s.results = results;
+                    s.visible = PAGE_SIZE;
+                    if s.results.is_empty() {
+                        "No packs found.".into()
+                    } else {
+                        "Select a pack to view its builds.".into()
+                    }
+                }
+                Err(error) => format!("Search failed: {error}"),
+            };
+            changed = true;
+        }
+
+        let details = state::slot_lock(&s.details_slot).take();
+        if let Some(result) = details {
+            s.busy = false;
+            s.status = match result {
+                Ok(pack) => {
+                    let pack = Arc::new(pack);
+                    s.build = Some(
+                        pack.builds
+                            .iter()
+                            .position(|build| build == &pack.recommended)
+                            .unwrap_or(0),
+                    );
+                    s.pack = Some(pack);
+                    "Select a build to install.".into()
+                }
+                Err(error) => format!("Could not load pack details: {error}"),
+            };
+            changed = true;
+        }
+
+        let install = state::slot_lock(&s.install_slot).take();
+        if let Some(result) = install {
+            s.busy = false;
+            s.status = match result {
+                Ok(instance) => {
+                    let message = format!("Installed {}", instance.name);
+                    {
+                        let mut shared = state::lock(&s.shared);
+                        shared.reload_instances();
+                        shared.selected = Some(instance.id.clone());
+                        shared.toast = Some((message.clone(), Instant::now()));
+                        shared.touch();
+                    }
+                    message
+                }
+                Err(error) => format!("Import failed: {error}"),
+            };
+            changed = true;
+        }
+
+        // Debounced search: fire once the query has been stable for DEBOUNCE_SECS.
+        if s.search.text != s.debounce_text {
+            s.debounce_text = s.search.text.clone();
+            s.debounce_at = clock;
+            changed = true;
+        }
+        if s.debounce_text != s.applied_query {
+            let elapsed = clock - s.debounce_at;
+            if elapsed >= DEBOUNCE_SECS {
+                if s.busy {
+                    // A search is in flight; retry shortly rather than dropping the query.
+                    tx.wake_after(std::time::Duration::from_millis(100));
+                } else {
+                    let term = s.debounce_text.clone();
+                    s.applied_query = term.clone();
+                    s.start_search(term);
+                    changed = true;
+                }
+            } else {
+                tx.wake_after(std::time::Duration::from_secs_f64(
+                    (DEBOUNCE_SECS - elapsed).max(0.01),
+                ));
+            }
+        }
+
+        if s.busy {
+            tx.wake_after(std::time::Duration::from_millis(250));
+        }
+        changed
+    }
+
+    fn start_search(&mut self, term: String) {
         if self.busy {
             return;
         }
-        let state = self.app.read(cx);
-        let dl = state.runtime.downloader.clone();
-        let task = state
-            .runtime
-            .spawn(async move { technic::search(&dl, &term).await });
+        let (runtime, downloader) = {
+            let shared = state::lock(&self.shared);
+            (shared.runtime.clone(), shared.runtime.downloader.clone())
+        };
         self.results.clear();
         self.selected = None;
         self.pack = None;
         self.build = None;
         self.busy = true;
         self.status = "Loading Technic packs…".into();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                this.status = match result {
-                    Ok(Ok(results)) => {
-                        this.results = results;
-                        if this.results.is_empty() {
-                            "No packs found.".into()
-                        } else {
-                            "Select a pack to view its builds.".into()
-                        }
-                    }
-                    Ok(Err(error)) => format!("Search failed: {error}"),
-                    Err(error) => format!("Search failed: {error}"),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        let slot = self.search_slot.clone();
+        let handle = self.shared.clone();
+        runtime.spawn(async move {
+            let result = technic::search(&downloader, &term)
+                .await
+                .map_err(|e| e.to_string());
+            *state::slot_lock(&slot) = Some(result);
+            state::wake(&handle);
+        });
     }
 
-    fn select(&mut self, slug: String, cx: &mut Context<Self>) {
+    fn select(&mut self, slug: String) {
         if self.busy {
             return;
         }
-        let state = self.app.read(cx);
-        let dl = state.runtime.downloader.clone();
-        let selected = slug.clone();
-        let task = state
-            .runtime
-            .spawn(async move { technic::details(&dl, &slug).await });
-        self.selected = Some(selected);
+        let (runtime, downloader) = {
+            let shared = state::lock(&self.shared);
+            (shared.runtime.clone(), shared.runtime.downloader.clone())
+        };
+        self.selected = Some(slug.clone());
         self.pack = None;
         self.build = None;
         self.busy = true;
         self.status = "Loading pack details and builds…".into();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                this.status = match result {
-                    Ok(Ok(pack)) => {
-                        this.build = Some(
-                            pack.builds
-                                .iter()
-                                .position(|build| build == &pack.recommended)
-                                .unwrap_or(0),
-                        );
-                        this.pack = Some(Arc::new(pack));
-                        "Select a build to install.".into()
-                    }
-                    Ok(Err(error)) => format!("Could not load pack details: {error}"),
-                    Err(error) => format!("Could not load pack details: {error}"),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        let slot = self.details_slot.clone();
+        let handle = self.shared.clone();
+        runtime.spawn(async move {
+            let result = technic::details(&downloader, &slug)
+                .await
+                .map_err(|e| e.to_string());
+            *state::slot_lock(&slot) = Some(result);
+            state::wake(&handle);
+        });
     }
 
-    fn install(&mut self, cx: &mut Context<Self>) {
+    fn start_install(&mut self) {
         if self.busy {
             return;
         }
@@ -146,247 +213,388 @@ impl TechnicWindow {
         let Some(build) = self.build.and_then(|index| pack.builds.get(index)).cloned() else {
             return;
         };
-        let app = self.app.clone();
-        let owner = self.owner.clone();
-        let state = app.read(cx);
-        let dl = state.runtime.downloader.clone();
-        let paths = state.paths.clone();
-        let task = state
-            .runtime
-            .spawn(async move { technic::install(&paths, &dl, &pack, &build).await });
+        let (runtime, paths, downloader) = {
+            let shared = state::lock(&self.shared);
+            (
+                shared.runtime.clone(),
+                shared.paths.clone(),
+                shared.runtime.downloader.clone(),
+            )
+        };
         self.busy = true;
         self.status = "Downloading and installing Technic pack…".into();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let failed = !matches!(&result, Ok(Ok(_)));
-            let status = match result {
-                Ok(Ok(instance)) => {
-                    let message = format!("Installed {}", instance.name);
-                    let _ = app.update(cx, |state, cx| {
-                        state.reload_instances();
-                        state.selected = Some(instance.id);
-                        state.toast = Some((message.clone(), std::time::Instant::now()));
-                        cx.notify();
-                    });
-                    let _ = owner.update(cx, |_, cx| cx.notify());
-                    message
-                }
-                Ok(Err(error)) => format!("Import failed: {error}"),
-                Err(error) => format!("Import failed: {error}"),
-            };
-            let shown_in_window = this
-                .update(cx, |this, cx| {
-                    this.busy = false;
-                    this.status.clone_from(&status);
-                    cx.notify();
-                })
-                .is_ok();
-            if failed && !shown_in_window {
-                let _ = app.update(cx, |state, cx| {
-                    state.toast = Some((status, std::time::Instant::now()));
-                    cx.notify();
-                });
-                let _ = owner.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn render_pack(&self, pack: &Modpack, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let builds = pack.builds.iter().enumerate().map(|(index, build)| {
-            let label = if build == &pack.recommended && pack.builds.len() > 1 {
-                format!("{build} (recommended)")
-            } else {
-                build.clone()
-            };
-            Button::new(SharedString::from(format!("technic-build-{index}")))
-                .label(label)
-                .disabled(self.busy)
-                .when(self.build == Some(index), |button| button.primary())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.busy {
-                        this.build = Some(index);
-                        cx.notify();
-                    }
-                }))
+        let slot = self.install_slot.clone();
+        let handle = self.shared.clone();
+        runtime.spawn(async move {
+            let result = technic::install(&paths, &downloader, &pack, &build)
+                .await
+                .map_err(|e| e.to_string());
+            *state::slot_lock(&slot) = Some(result);
+            state::wake(&handle);
         });
-        let description = pack.description.trim();
-        let description = if description.is_empty() {
-            "No description provided."
-        } else {
-            description
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child(pack.title.clone()),
-            )
-            .when(
-                !pack.author.is_empty() || !pack.minecraft.is_empty(),
-                |page| {
-                    let byline = (!pack.author.is_empty()).then(|| format!("By {}", pack.author));
-                    let minecraft = (!pack.minecraft.is_empty())
-                        .then(|| format!("Minecraft {}", pack.minecraft));
-                    page.child(
-                        div().text_sm().child(
-                            byline
-                                .into_iter()
-                                .chain(minecraft)
-                                .collect::<Vec<_>>()
-                                .join("  •  "),
-                        ),
-                    )
-                },
-            )
-            .child(
-                div()
-                    .id("technic-description-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_3()
-                    .rounded_md()
-                    .bg(palette.base)
-                    .text_color(palette.base_text)
-                    .child(
-                        TextView::markdown(
-                            "technic-description",
-                            changelog_markdown(description).into_owned(),
-                        )
-                        .image_source(|_| gpui::ImageSource::Custom(Arc::new(|_, _| None)))
-                        .on_link_click(|target, _, _, cx| {
-                            let target = target.as_str();
-                            if (target.starts_with("https://") || target.starts_with("http://"))
-                                && !target.chars().any(char::is_control)
-                            {
-                                cx.open_url(target);
-                            }
-                        }),
-                    ),
-            )
-            .child(div().text_sm().child("Builds"))
-            .child(
-                div()
-                    .id("technic-build-list")
-                    .max_h(px(112.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(builds),
-            )
     }
 }
 
-impl Render for TechnicWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let results = self.results.iter().enumerate().map(|(index, listing)| {
-            let slug = listing.slug.clone();
-            div()
-                .id(SharedString::from(format!("technic-result-{index}")))
+/// Open the Technic pack browser.
+pub fn open(shared: &SharedHandle) {
+    let shared2 = shared.clone();
+    let spec = AppSpec {
+        setup: Some(TechnicWin::setup),
+        poll: Some(TechnicWin::poll),
+        min_size: Some((680.0, 480.0)),
+        ..AppSpec::new("Technic Packs", (820.0, 560.0), || unreachable!(), view)
+    };
+    let app = rune::App::new(spec).init(move || TechnicWin::new(shared2));
+    rune::open_window(rune::WindowSpec::from_app("technic", app));
+}
+
+pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
+    let p = {
+        let paths = state::lock(&s.shared).paths.clone();
+        ui::palette(ui::system_dark(&paths, cx.system_dark()), &paths)
+    };
+
+    let mut panel = col()
+        .key("technic-window")
+        .w_full()
+        .h_full()
+        .padding(16.0)
+        .gap(12.0)
+        .fill(p.window)
+        .child(
+            col()
+                .gap(2.0)
+                .child(text("Technic Packs").font(TITLE).color(p.text))
+                .child(
+                    text("Search and install packs from the Technic launcher.")
+                        .font(SUBTITLE)
+                        .color(p.muted_text),
+                ),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&s.search, type_::BODY)
+                        .key("technic-search")
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(30.0)
+                        .px(8.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .placeholder("Search Technic packs", p.muted_text)
+                        .on_edit(|s: &mut TechnicWin| &mut s.search),
+                )
+                .child(ui::button("technic-search-btn", "Search", &p, !s.busy, |s: &mut TechnicWin| {
+                    let term = s.search.text.clone();
+                    s.debounce_text = term.clone();
+                    s.applied_query = term.clone();
+                    s.start_search(term);
+                }))
+                .child(ui::button("technic-trending", "Trending", &p, !s.busy, |s: &mut TechnicWin| {
+                    s.debounce_text.clear();
+                    s.applied_query.clear();
+                    s.start_search(String::new());
+                })),
+        );
+
+    // Results list.
+    let mut results = col()
+        .key("technic-results")
+        .w(215.0)
+        .h_full()
+        .min_h(0.0)
+        .padding(4.0)
+        .gap(2.0)
+        .fill(p.panel)
+        .radius(8.0)
+        .scroll(ScrollSpec::default());
+    for (i, listing) in s.results.iter().enumerate().take(s.visible) {
+        let slug = listing.slug.clone();
+        let selected = s.selected.as_ref() == Some(&slug);
+        results = results.child(
+            row()
+                .key(format!("technic-result-{i}"))
+                .role("button")
+                .label(listing.name.clone())
                 .w_full()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .text_sm()
-                .when(self.selected.as_ref() == Some(&slug), |row| {
-                    row.bg(palette.selection)
+                .px(10.0)
+                .py(7.0)
+                .radius(6.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
+                .on_press(move |s: &mut TechnicWin| {
+                    if !s.busy {
+                        s.select(slug.clone());
+                    }
                 })
-                .when(!self.busy, |row| {
-                    row.cursor_pointer().hover(|row| row.bg(palette.hover))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.select(slug.clone(), cx)))
-                .child(listing.name.clone())
-        });
-        div()
-            .size_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .bg(palette.window)
-            .text_color(palette.text)
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Technic Packs"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.search)))
-                    .child(
-                        Button::new("technic-search")
-                            .label("Search")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.run_search(this.search.read(cx).value().to_string(), cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("technic-trending")
-                            .label("Trending")
-                            .disabled(self.busy)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.run_search(String::new(), cx)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap_4()
-                    .child(
-                        div()
-                            .id("technic-results")
-                            .w(px(215.))
-                            .overflow_y_scroll()
-                            .p_1()
-                            .rounded_md()
-                            .bg(palette.panel)
-                            .children(results),
-                    )
-                    .children(self.pack.as_ref().map(|pack| self.render_pack(pack, cx))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .child(self.status.clone()),
-                    )
-                    .child(
-                        Button::new("technic-install")
-                            .label("Install Pack")
-                            .primary()
-                            .disabled(self.busy || self.build.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
-                    )
-                    .child(
-                        Button::new("technic-close")
-                            .label("Close")
-                            .on_click(|_, window, _| window.remove_window()),
-                    ),
-            )
+                .child(
+                    text(listing.name.clone())
+                        .font(type_::LABEL)
+                        .color(p.text)
+                        .truncate(),
+                ),
+        );
     }
+    if s.visible < s.results.len() {
+        results = results.child(
+            row()
+                .key("technic-show-more")
+                .role("button")
+                .w_full()
+                .h(26.0)
+                .center()
+                .radius(6.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .on_press(|s: &mut TechnicWin| s.visible += PAGE_SIZE)
+                .child(
+                    text(format!("Show more ({} of {})", s.visible, s.results.len()))
+                        .font(type_::LABEL)
+                        .color(p.text),
+                ),
+        );
+    }
+
+    let detail = match &s.pack {
+        Some(pack) => col()
+            .key("technic-detail")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .h_full()
+            .gap(8.0)
+            .child(text(pack.title.clone()).font(TITLE).color(p.text))
+            .child(
+                (!pack.author.is_empty() || !pack.minecraft.is_empty())
+                    .then(|| {
+                        let byline = (!pack.author.is_empty())
+                            .then(|| format!("By {}", pack.author));
+                        let minecraft = (!pack.minecraft.is_empty())
+                            .then(|| format!("Minecraft {}", pack.minecraft));
+                        text(byline
+                            .into_iter()
+                            .chain(minecraft)
+                            .collect::<Vec<_>>()
+                            .join("  •  "))
+                        .font(type_::LABEL)
+                        .color(p.muted_text)
+                    })
+                    .unwrap_or_else(|| text("").font(type_::LABEL)),
+            )
+            // RUNE-PORT: the GPUI original rendered the description as markdown;
+            // Rune renders the sanitized plain text instead.
+            .child(
+                col()
+                    .key("technic-description")
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(10.0)
+                    .fill(p.base)
+                    .radius(8.0)
+                    .scroll(ScrollSpec::default())
+                    .child(
+                        text(plain(&pack.description))
+                            .font(type_::BODY)
+                            .color(p.text)
+                            .wrap(),
+                    ),
+            )
+            .child(text("Builds").font(type_::TITLE).color(p.text))
+            .child(
+                row()
+                    .key("technic-build-list")
+                    .max_h(112.0)
+                    .gap(8.0)
+                    .flex_wrap()
+                    .children(pack.builds.iter().enumerate().map(|(index, build)| {
+                        let label = if build == &pack.recommended && pack.builds.len() > 1 {
+                            format!("{build} (recommended)")
+                        } else {
+                            build.clone()
+                        };
+                        chip(
+                            format!("technic-build-{index}"),
+                            label,
+                            &p,
+                            s.build == Some(index),
+                            !s.busy,
+                            move |s: &mut TechnicWin| {
+                                if !s.busy {
+                                    s.build = Some(index);
+                                }
+                            },
+                        )
+                    })),
+            ),
+        None => col()
+            .key("technic-detail-empty")
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .center()
+            .child(
+                text("Select a pack to view its builds.")
+                    .font(type_::BODY)
+                    .color(p.muted_text),
+            ),
+    };
+
+    panel = panel.child(
+        row()
+            .key("technic-body")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(12.0)
+            .child(results)
+            .child(detail),
+    );
+
+    let can_install = !s.busy && s.build.is_some();
+    panel.child(
+        row()
+            .key("technic-footer")
+            .w_full()
+            .pt(10.0)
+            .gap(10.0)
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+            .child(
+                text(s.status.clone())
+                    .font(type_::MONO_CAPTION)
+                    .color(p.secondary_text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(primary_button(
+                "technic-install",
+                if s.busy { "Working…" } else { "Install Pack" },
+                &p,
+                can_install,
+                |s: &mut TechnicWin| s.start_install(),
+            ))
+            .child(
+                row()
+                    .key("technic-close")
+                    .role("button")
+                    .label("Close")
+                    .h(28.0)
+                    .px(10.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(p.panel)
+                    .border(1.0, p.border)
+                    .hover_fill(p.hover)
+                    .press_fill(p.press)
+                    .on_press_tx(|_s: &mut TechnicWin, tx: &mut Tx| tx.close_window())
+                    .child(text("Close").font(type_::LABEL).color(p.text)),
+            ),
+    )
+}
+
+fn chip(
+    key: String,
+    label: String,
+    p: &Palette,
+    active: bool,
+    enabled: bool,
+    on_press: impl Fn(&mut TechnicWin) + 'static,
+) -> El {
+    let b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(26.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
+    if !enabled {
+        return b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    let b = if active {
+        b.fill(p.selection).border(1.0, p.accent)
+    } else {
+        b.fill(p.panel).border(1.0, p.border).hover_fill(p.hover)
+    };
+    b.on_press(on_press)
+}
+
+fn primary_button(
+    key: &'static str,
+    label: &'static str,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut TechnicWin) + 'static,
+) -> El {
+    let b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { rune::Color::WHITE } else { p.muted_text }),
+        );
+    if enabled {
+        b.fill(p.accent)
+            .hover_fill(p.accent.alpha(0.85))
+            .press_fill(p.accent.alpha(0.7))
+            .on_press(on_press)
+    } else {
+        b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5))
+    }
+}
+
+fn plain(value: &str) -> String {
+    let mut text = String::new();
+    let mut tag = false;
+    for ch in value.chars() {
+        match ch {
+            '<' => {
+                tag = true;
+                text.push(' ');
+            }
+            '>' => tag = false,
+            _ if !tag => text.push(ch),
+            _ => {}
+        }
+    }
+    let text = text
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ");
+    let mut text = text
+        .replace("**", "")
+        .replace("__", "")
+        .replace("~~", "")
+        .replace('`', "");
+    while let Some(start) = text.find('[') {
+        let Some(end) = text[start..].find("](").map(|n| start + n) else {
+            break;
+        };
+        let Some(close) = text[end + 2..].find(')').map(|n| end + 2 + n) else {
+            break;
+        };
+        let label = text[start + 1..end].to_owned();
+        text.replace_range(start..=close, &label);
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

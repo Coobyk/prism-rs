@@ -1,0 +1,212 @@
+name: build
+
+on:
+  push:
+    branches: [main, rune-rewrite]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-test:
+    name: ${{ matrix.name }} check and test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: macOS Intel
+            os: macos-13
+            target: x86_64-apple-darwin
+          - name: macOS Apple Silicon
+            os: macos-14
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake ninja-build \
+            libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev \
+            libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libxrender-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
+
+      - name: Cache cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: cargo check
+        run: cargo check --workspace --target ${{ matrix.target }} --locked
+
+      - name: Test prism-core
+        run: cargo test -p prism-core --target ${{ matrix.target }} --locked
+
+      - name: Test prism-ui
+        run: cargo test -p prism-ui --bin prism-rs --target ${{ matrix.target }} --locked
+
+  version:
+    needs: check-test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          current=$(sed -n '0,/^version = "[0-9.]*"/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -1)
+          base=${latest#v}
+          [ -n "$base" ] || base=$current
+          major=$(printf '%s' "$base" | cut -d. -f1)
+          minor=$(printf '%s' "$base" | cut -d. -f2)
+          patch=$(printf '%s' "$base" | cut -d. -f3)
+          version="$major.$minor.$((patch + 1))"
+          tag="v$version"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag "$tag"
+          git push origin "$tag"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  create-release:
+    needs: version
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "v${{ needs.version.outputs.version }}" --generate-notes --verify-tag || gh release view "v${{ needs.version.outputs.version }}" >/dev/null
+
+  release:
+    name: ${{ matrix.name }} release
+    needs: [version, create-release]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: v${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: windows-x86_64
+          - name: macOS Intel
+            os: macos-13
+            target: x86_64-apple-darwin
+            asset: macos-x86_64
+          - name: macOS Apple Silicon
+            os: macos-14
+            target: aarch64-apple-darwin
+            asset: macos-aarch64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake ninja-build \
+            libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev \
+            libfontconfig-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libxrender-dev libxcb-icccm4-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd binutils
+
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install wixtoolset --version 3.14.1 -y --no-progress
+
+      - name: Cache cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-release-
+
+      - name: Stamp release version
+        shell: bash
+        run: sed -i '0,/^version = "[0-9.]*"/s//version = "${{ needs.version.outputs.version }}"/' Cargo.toml
+
+      - name: Build release binary
+        run: cargo build --release -p prism-ui --target ${{ matrix.target }}
+        shell: bash
+
+      - name: Package Linux releases
+        if: runner.os == 'Linux'
+        shell: bash
+        run: packaging/linux.sh "target/${{ matrix.target }}/release/prism-rs" "$VERSION" x86_64 dist "$GITHUB_WORKSPACE"
+
+      - name: Package macOS release
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          arch=x86_64
+          [ "${{ matrix.target }}" = aarch64-apple-darwin ] && arch=aarch64
+          packaging/macos.sh "target/${{ matrix.target }}/release/prism-rs" "$VERSION" "$arch" dist
+
+      - name: Package Windows releases
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging\windows.ps1 -Binary "target\${{ matrix.target }}\release\prism-rs.exe" -Version "${{ needs.version.outputs.version }}" -Arch x86_64 -OutDir dist
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: gh release upload "${TAG}" dist/* --clobber

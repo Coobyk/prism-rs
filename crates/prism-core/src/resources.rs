@@ -178,6 +178,38 @@ fn toml_scalar(text: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Copy dropped resource files into `folder` (creating it), overwriting
+/// same-named files like upstream's `ResourceFolderModel::installResource`.
+/// Files that aren't installable resources (wrong extension, directories,
+/// a file dropped onto itself) are skipped. Returns how many were copied.
+pub fn install_files(folder: &Path, files: &[PathBuf]) -> io::Result<usize> {
+    std::fs::create_dir_all(folder)?;
+    let mut installed = 0;
+    for source in files {
+        if !source.is_file() || !is_resource_file(source) {
+            continue;
+        }
+        let Some(name) = source.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let dest = folder.join(name);
+        if let (Ok(from), Ok(into)) = (std::fs::canonicalize(source), std::fs::canonicalize(&dest)) {
+            if from == into {
+                continue;
+            }
+        }
+        if dest.exists() {
+            std::fs::remove_file(&dest)?;
+        }
+        std::fs::copy(source, &dest)?;
+        installed += 1;
+    }
+    Ok(installed)
+}
+
 /// Toggle a resource file's enabled state (`.disabled` suffix), mirroring
 /// Prism's mod toggling.
 pub fn toggle_enabled(path: &Path) -> io::Result<PathBuf> {

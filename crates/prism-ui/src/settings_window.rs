@@ -1,19 +1,19 @@
-//! Global launcher preferences persisted in `prismlauncher.cfg`.
+//! Global settings window (memory, Java, window size, proxy, API keys,
+//! appearance, external tools, language). Ported from `legacy/settings_window.rs`
+//! and `legacy/external_tools_page.rs`.
 
 use crate::i18n::Locale;
-use crate::state::App;
-use crate::theme::Button;
-use gpui_kit::base::{Disableable, Selectable};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use crate::state::{self, SharedHandle};
+use crate::ui::{self, Palette};
 use prism_core::horizon::LAUNCHER_PATH_SETTING;
 use prism_core::net::ProxyMode;
 use prism_core::settings::{ApiKey, Settings};
+use prism_core::tools::Tool;
+use rune::tok::type_;
+use rune::{col, el, row, text, text_input, AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub enum Page {
     General,
     Proxy,
     ApiKeys,
@@ -22,329 +22,214 @@ enum Page {
     Language,
 }
 
+const PAGES: &[(Page, &str)] = &[
+    (Page::General, "General & Java"),
+    (Page::Proxy, "Proxy"),
+    (Page::ApiKeys, "API Keys"),
+    (Page::Appearance, "Appearance"),
+    (Page::Tools, "External Tools"),
+    (Page::Language, "Language"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SelectKey {
+    Theme,
+    IconTheme,
+    Language,
+}
+
+/// One option of a select: the displayed title and the value it maps to.
 #[derive(Clone)]
-struct ThemeChoice {
-    id: String,
-    name: String,
+pub struct Choice<V> {
+    title: String,
+    value: V,
 }
 
-impl SelectItem for ThemeChoice {
-    type Value = String;
-    fn title(&self) -> SharedString {
-        self.name.clone().into()
-    }
-    fn value(&self) -> &String {
-        &self.id
-    }
+pub struct SettingsWin {
+    pub shared: SharedHandle,
+    pub last_revision: u64,
+    pub page: Page,
+    pub status: String,
+    pub open_select: Option<SelectKey>,
+    // General
+    pub min_mem: TextEdit,
+    pub max_mem: TextEdit,
+    pub java_path: TextEdit,
+    pub jvm_args: TextEdit,
+    pub horizon_path: TextEdit,
+    pub win_width: TextEdit,
+    pub win_height: TextEdit,
+    // Proxy
+    pub proxy_mode: ProxyMode,
+    pub proxy_address: TextEdit,
+    pub proxy_port: TextEdit,
+    pub proxy_user: TextEdit,
+    pub proxy_password: TextEdit,
+    // API keys
+    pub curseforge_key: TextEdit,
+    pub imgur_id: TextEdit,
+    // External tools (one field per `Tool::ALL` entry)
+    pub tools: Vec<TextEdit>,
+    pub tool_results: Vec<String>,
+    pub detected_java: String,
+    // Select option lists and the persisted theme ids, refreshed by `reload_choices`.
+    pub theme_choices: Vec<Choice<String>>,
+    pub icon_choices: Vec<Choice<String>>,
+    pub language_choices: Vec<Choice<Option<Locale>>>,
+    pub theme_id: String,
+    pub icon_id: String,
+    pub theme_warnings: Vec<String>,
 }
 
-type ThemeSelect = SelectState<Vec<ThemeChoice>>;
-type LanguageSelect = SelectState<Vec<LanguageChoice>>;
-
-#[derive(Clone)]
-struct LanguageChoice {
-    locale: Option<Locale>,
-    title: SharedString,
+fn field(value: String) -> TextEdit {
+    TextEdit::new(value)
 }
 
-impl SelectItem for LanguageChoice {
-    type Value = Option<Locale>;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Option<Locale> {
-        &self.locale
-    }
+fn secure_field(value: String) -> TextEdit {
+    TextEdit::new(value).secure()
 }
 
-fn language_choices(locale: Locale) -> Vec<LanguageChoice> {
-    let system = Locale::resolve(None);
-    std::iter::once(LanguageChoice {
-        locale: None,
-        title: locale.format("System default ({0})", &[system.native_name()]).into(),
-    })
-    .chain(Locale::ALL.into_iter().map(|locale| LanguageChoice {
-        locale: Some(locale),
-        title: locale.native_name().into(),
-    }))
-    .collect()
-}
-
-fn select_row<D: SelectDelegate + 'static>(
-    label: &'static str,
-    state: &Entity<SelectState<D>>,
-    palette: crate::theme::Palette,
-) -> impl IntoElement
-where
-    <D::Item as SelectItem>::Value: PartialEq + Clone,
-{
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .w(px(220.))
-                .flex_shrink_0()
-                .text_size(px(13.))
-                .text_color(palette.secondary_text)
-                .child(label),
-        )
-        .child(
-            div().w(px(280.)).child(
-                Select::new(state)
-                    .w_full()
-                    .menu_width(px(280.))
-                    .accessibility_label(label),
-            ),
-        )
-}
-
-fn choices(cx: &gpui::App, icons: bool) -> Vec<ThemeChoice> {
-    let catalog = crate::theme::catalog(cx);
-    if icons {
-        std::iter::once(ThemeChoice {
-            id: "default".into(),
-            name: "Default".into(),
-        })
-        .chain(catalog.icons.iter().map(|t| ThemeChoice {
-            id: t.id.clone(),
-            name: t.name.clone(),
-        }))
-        .collect()
-    } else {
-        catalog
-            .applications
-            .iter()
-            .map(|t| ThemeChoice {
-                id: t.id.clone(),
-                name: t.name.clone(),
-            })
-            .collect()
-    }
-}
-
-pub struct SettingsWindow {
-    pub app: gpui::Entity<App>,
-    min_mem: gpui::Entity<InputState>,
-    max_mem: gpui::Entity<InputState>,
-    java_path: gpui::Entity<InputState>,
-    jvm_args: gpui::Entity<InputState>,
-    horizon_launcher_path: gpui::Entity<InputState>,
-    win_width: gpui::Entity<InputState>,
-    win_height: gpui::Entity<InputState>,
-    page: Page,
-    proxy_mode: ProxyMode,
-    proxy_address: gpui::Entity<InputState>,
-    proxy_port: gpui::Entity<InputState>,
-    proxy_user: gpui::Entity<InputState>,
-    proxy_password: gpui::Entity<InputState>,
-    curseforge_key: gpui::Entity<InputState>,
-    imgur_id: gpui::Entity<InputState>,
-    detected_java: String,
-    status: String,
-    themes: Entity<ThemeSelect>,
-    icon_themes: Entity<ThemeSelect>,
-    languages: Entity<LanguageSelect>,
-    tools: Entity<crate::external_tools_page::ExternalToolsPage>,
-}
-
-impl SettingsWindow {
-    pub fn new(app: gpui::Entity<App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let config_path = app.read(cx).paths.global_config();
-        let cfg = Settings::load(&config_path);
-        let locale = app.read(cx).locale;
-        let language_override = app.read(cx).language_override;
-        let mut previous = (locale, language_override);
-        window.set_window_title(locale.text("Settings"));
-        cx.observe_in(&app, window, move |this, app, window, cx| {
-            let locale = app.read(cx).locale;
-            let language_override = app.read(cx).language_override;
-            if (locale, language_override) == previous {
-                return;
-            }
-            let locale_changed = locale != previous.0;
-            previous = (locale, language_override);
-            this.languages.update(cx, |state, cx| {
-                if locale_changed {
-                    state.set_items(language_choices(locale), window, cx);
-                }
-                if state.selected_value() != Some(&language_override) {
-                    state.set_selected_value(&language_override, window, cx);
-                }
-            });
-            if locale_changed {
-                window.set_window_title(locale.text("Settings"));
-                for (input, source) in [
-                    (&this.java_path, "(auto-detect)"),
-                    (&this.jvm_args, "e.g. -Dexample=value"),
-                    (&this.horizon_launcher_path, "(find on PATH)"),
-                    (&this.proxy_user, "(optional)"),
-                    (&this.proxy_password, "(optional)"),
-                    (&this.curseforge_key, "(optional)"),
-                    (&this.imgur_id, "(optional)"),
-                ] {
-                    input.update(cx, |input, cx| {
-                        input.set_placeholder(locale.text(source), window, cx);
-                    });
-                }
-            }
-            this.status.clear();
-            cx.notify();
-        })
-        .detach();
-
-        let languages = cx.new(|cx| SelectState::new(language_choices(locale), None, window, cx));
-        languages.update(cx, |state, cx| state.set_selected_value(&language_override, window, cx));
-        cx.subscribe_in(
-            &languages,
-            window,
-            |this, _, event: &SelectEvent<Vec<LanguageChoice>>, window, cx| {
-                if let SelectEvent::Confirm(Some(selection)) = event {
-                    this.select_language(*selection, window, cx);
-                }
-            },
-        )
-        .detach();
-
-        let themes = cx.new(|cx| SelectState::new(choices(cx, false), None, window, cx));
-        let icon_themes = cx.new(|cx| SelectState::new(choices(cx, true), None, window, cx));
-        for (state, icons) in [(&themes, false), (&icon_themes, true)] {
-            let (theme, icon) = crate::theme::selected(cx);
-            let id = if icons { icon } else { theme }.to_owned();
-            state.update(cx, |state, cx| state.set_selected_value(&id, window, cx));
-            cx.subscribe_in(
-                state,
-                window,
-                move |this, _, event: &SelectEvent<Vec<ThemeChoice>>, window, cx| {
-                    if let SelectEvent::Confirm(Some(id)) = event {
-                        let paths = this.app.read(cx).paths.clone();
-                        let key = if icons {
-                            "IconTheme"
-                        } else {
-                            "ApplicationTheme"
-                        };
-                        this.status = match crate::theme::persist(&paths, key, id) {
-                            Ok(()) => {
-                                if icons {
-                                    crate::theme::select_icons(id, cx);
-                                } else {
-                                    crate::theme::select(id, window.appearance(), cx);
-                                }
-                                this.app.read(cx).locale.text("Appearance saved.").into()
-                            }
-                            Err(error) => {
-                                let (theme, icon) = crate::theme::selected(cx);
-                                let id = if icons { icon } else { theme }.to_owned();
-                                let state = if icons {
-                                    &this.icon_themes
-                                } else {
-                                    &this.themes
-                                };
-                                state.update(cx, |state, cx| {
-                                    state.set_selected_value(&id, window, cx)
-                                });
-                                error
-                            }
-                        };
-                        cx.notify();
-                    }
-                },
-            )
-            .detach();
-        }
-
-        let mk = |placeholder, value: String, window: &mut Window, cx: &mut Context<Self>| {
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(locale.text(placeholder)));
-            state.update(cx, |s, cx| {
-                s.set_value(value.clone(), window, cx);
-            });
-            state
+impl SettingsWin {
+    pub fn new(shared: SharedHandle) -> SettingsWin {
+        let cfg = {
+            let shared = state::lock(&shared);
+            Settings::load(&shared.paths.global_config())
         };
-        let masked = |value: String, window: &mut Window, cx: &mut Context<Self>| {
-            let state = mk("(optional)", value, window, cx);
-            state.update(cx, |input, cx| input.set_masked(true, window, cx));
-            state
-        };
-
-        SettingsWindow {
-            tools: cx
-                .new(|cx| crate::external_tools_page::ExternalToolsPage::new(app.clone(), &cfg, window, cx)),
-            app,
-            themes,
-            icon_themes,
-            languages,
-            min_mem: mk("512", cfg.get_or("MinMemAlloc", "512"), window, cx),
-            max_mem: mk("4096", cfg.get_or("MaxMemAlloc", "4096"), window, cx),
-            java_path: mk("(auto-detect)", cfg.get_or("JavaPath", ""), window, cx),
-            jvm_args: mk(
-                "e.g. -Dexample=value",
-                cfg.get_or("JvmArgs", ""),
-                window,
-                cx,
-            ),
-            horizon_launcher_path: mk(
-                "(find on PATH)",
-                cfg.get_or(LAUNCHER_PATH_SETTING, ""),
-                window,
-                cx,
-            ),
-            win_width: mk("854", cfg.get_or("MinecraftWinWidth", "854"), window, cx),
-            win_height: mk("480", cfg.get_or("MinecraftWinHeight", "480"), window, cx),
+        let get = |key: &str, default: &str| cfg.get_or(key, default);
+        let mut win = SettingsWin {
+            shared,
+            last_revision: 0,
             page: Page::General,
+            status: String::new(),
+            open_select: None,
+            min_mem: field(get("MinMemAlloc", "512")),
+            max_mem: field(get("MaxMemAlloc", "4096")),
+            java_path: field(get("JavaPath", "")),
+            jvm_args: field(get("JvmArgs", "")),
+            horizon_path: field(get(LAUNCHER_PATH_SETTING, "")),
+            win_width: field(get("MinecraftWinWidth", "854")),
+            win_height: field(get("MinecraftWinHeight", "480")),
             proxy_mode: ProxyMode::from_settings(&cfg),
-            proxy_address: mk(
-                "127.0.0.1",
+            proxy_address: field(
                 cfg.get("ProxyAddr")
                     .or_else(|| cfg.get("ProxyHostName"))
                     .unwrap_or("127.0.0.1")
                     .to_owned(),
-                window,
-                cx,
             ),
-            proxy_port: mk("8080", cfg.get_or("ProxyPort", "8080"), window, cx),
-            proxy_user: masked(cfg.get_or("ProxyUser", ""), window, cx),
-            proxy_password: masked(cfg.get_or("ProxyPass", ""), window, cx),
-            curseforge_key: masked(cfg.get_or(ApiKey::CurseForge.setting(), ""), window, cx),
-            imgur_id: masked(cfg.get_or(ApiKey::Imgur.setting(), ""), window, cx),
+            proxy_port: field(get("ProxyPort", "8080")),
+            proxy_user: secure_field(get("ProxyUser", "")),
+            proxy_password: secure_field(get("ProxyPass", "")),
+            curseforge_key: secure_field(get(ApiKey::CurseForge.setting(), "")),
+            imgur_id: secure_field(get(ApiKey::Imgur.setting(), "")),
+            tools: Tool::ALL
+                .iter()
+                .map(|tool| field(tool.path(&cfg).to_string_lossy().into_owned()))
+                .collect(),
+            tool_results: vec![String::new(); Tool::ALL.len()],
             detected_java: prism_core::java::find_java()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            status: String::new(),
-        }
+            theme_choices: Vec::new(),
+            icon_choices: Vec::new(),
+            language_choices: Vec::new(),
+            theme_id: String::new(),
+            icon_id: String::new(),
+            theme_warnings: Vec::new(),
+        };
+        win.reload_choices();
+        win
     }
 
-    fn apply(&mut self, _ev: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.status = match self.save(cx) {
-            Ok(()) => self.app.read(cx).locale.text("Settings saved.").into(),
+    fn setup(s: &mut SettingsWin, waker: Waker) {
+        state::lock(&s.shared).register_waker(waker);
+    }
+
+    fn poll(s: &mut SettingsWin, _clock: f64, _tx: &mut Tx) -> bool {
+        let revision = state::lock(&s.shared).revision;
+        let changed = revision != s.last_revision;
+        s.last_revision = revision;
+        changed
+    }
+
+    /// Rebuild the select option lists and persisted theme ids (theme catalog,
+    /// icon themes, saved settings, locales).
+    fn reload_choices(&mut self) {
+        let (paths, locale) = {
+            let shared = state::lock(&self.shared);
+            (shared.paths.clone(), shared.locale)
+        };
+        let catalog = prism_core::themes::ThemeCatalog::load(&paths);
+        self.theme_warnings = catalog.warnings.clone();
+        let cfg = Settings::load(&paths.global_config());
+        self.theme_id = cfg.get("ApplicationTheme").unwrap_or("system").to_owned();
+        self.icon_id = cfg.get("IconTheme").unwrap_or("default").to_owned();
+        self.theme_choices = catalog
+            .applications
+            .iter()
+            .map(|t| Choice { title: t.name.clone(), value: t.id.clone() })
+            .collect();
+        self.icon_choices = std::iter::once(Choice {
+            title: "Default".to_owned(),
+            value: "default".to_owned(),
+        })
+        .chain(catalog.icons.iter().map(|t| Choice {
+            title: t.name.clone(),
+            value: t.id.clone(),
+        }))
+        .collect();
+        let system = Locale::resolve(None);
+        self.language_choices = std::iter::once(Choice {
+            title: locale.format("System default ({0})", &[system.native_name()]).to_owned(),
+            value: None,
+        })
+        .chain(Locale::ALL.into_iter().map(|l| Choice {
+            title: l.native_name().to_owned(),
+            value: Some(l),
+        }))
+        .collect();
+    }
+
+    fn value(edit: &TextEdit) -> String {
+        edit.text.trim().to_owned()
+    }
+
+    fn apply(&mut self) {
+        self.status = match self.save() {
+            Ok(()) => {
+                let locale = state::lock(&self.shared).locale;
+                locale.text("Settings saved.").to_owned()
+            }
             Err(error) => error,
         };
-        cx.notify();
     }
 
-    fn save(&self, cx: &mut Context<Self>) -> Result<(), String> {
-        let config_path = self.app.read(cx).paths.global_config();
-        let locale = self.app.read(cx).locale;
+    fn save(&self) -> Result<(), String> {
+        let (paths, locale, runtime) = {
+            let shared = state::lock(&self.shared);
+            (shared.paths.clone(), shared.locale, shared.runtime.clone())
+        };
+        let config_path = paths.global_config();
         let mut cfg = Settings::load(&config_path);
-        let value = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         match self.page {
             Page::Appearance | Page::Language => return Ok(()),
-            Page::Tools => self.tools.read(cx).save(&mut cfg, cx),
+            Page::Tools => {
+                for (tool, field) in Tool::ALL.iter().zip(&self.tools) {
+                    cfg.set(tool.key(), Self::value(field));
+                }
+            }
             Page::General => {
-                let args = value(&self.jvm_args);
+                let args = Self::value(&self.jvm_args);
                 prism_core::launch::split_args(&args)
-                    .map_err(|err| locale.format("Invalid JVM arguments: {0}", &[&err.to_string()]))?;
+                    .map_err(|err| locale.format("Invalid JVM arguments: {0}", &[&err]))?;
                 for (key, field) in [
                     ("MinMemAlloc", &self.min_mem),
                     ("MaxMemAlloc", &self.max_mem),
                     ("JavaPath", &self.java_path),
                     ("MinecraftWinWidth", &self.win_width),
                     ("MinecraftWinHeight", &self.win_height),
-                    (LAUNCHER_PATH_SETTING, &self.horizon_launcher_path),
+                    (LAUNCHER_PATH_SETTING, &self.horizon_path),
                 ] {
-                    cfg.set(key, value(field));
+                    cfg.set(key, Self::value(field));
                 }
                 cfg.set("JvmArgs", args);
             }
@@ -355,31 +240,26 @@ impl SettingsWindow {
                     ("ProxyPort", &self.proxy_port),
                     ("ProxyUser", &self.proxy_user),
                 ] {
-                    cfg.set(key, value(field));
+                    cfg.set(key, Self::value(field));
                 }
-                let password = self.proxy_password.read(cx).value();
+                let password = self.proxy_password.text.clone();
                 if password.is_empty() {
                     cfg.ini.remove("ProxyPass");
                 } else {
-                    cfg.set("ProxyPass", password.to_string());
+                    cfg.set("ProxyPass", password);
                 }
-                return self
-                    .app
-                    .read(cx)
-                    .runtime
-                    .downloader
-                    .update_proxy(&cfg, &config_path);
+                let result = runtime.downloader.update_proxy(&cfg, &config_path);
+                if result.is_ok() {
+                    state::wake(&self.shared);
+                }
+                return result;
             }
             Page::ApiKeys => {
                 for (key, label, field) in [
-                    (
-                        ApiKey::CurseForge,
-                        "CurseForge API key",
-                        &self.curseforge_key,
-                    ),
+                    (ApiKey::CurseForge, "CurseForge API key", &self.curseforge_key),
                     (ApiKey::Imgur, "Imgur client ID", &self.imgur_id),
                 ] {
-                    let secret = value(field);
+                    let secret = Self::value(field);
                     if secret.is_empty() {
                         cfg.ini.remove(key.setting());
                     } else if key.is_valid(&secret) {
@@ -394,287 +274,763 @@ impl SettingsWindow {
             .map_err(|error| locale.format("Save failed: {0}", &[&error.to_string()]))?;
         if self.page == Page::ApiKeys {
             let configured = ApiKey::CurseForge.configured(&cfg).is_some();
-            self.app.update(cx, |app, cx| {
-                app.curseforge_configured = configured;
-                cx.notify();
-            });
+            let mut shared = state::lock(&self.shared);
+            shared.curseforge_configured = configured;
+            shared.touch();
         }
+        state::wake(&self.shared);
         Ok(())
     }
 
-    fn select_language(
-        &mut self,
-        selection: Option<Locale>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.app.read(cx).paths.global_config();
+    fn select_language(&mut self, selection: Option<Locale>) {
+        let path = state::lock(&self.shared).paths.global_config();
         self.status = match Locale::save_selection(selection, &path) {
             Ok(()) => {
-                self.app.update(cx, |app, cx| {
-                    app.locale = selection.unwrap_or_else(|| Locale::resolve(None));
-                    app.language_override = selection;
-                    cx.notify();
-                });
+                let mut shared = state::lock(&self.shared);
+                shared.locale = selection.unwrap_or_else(|| Locale::resolve(None));
+                shared.language_override = selection;
+                shared.touch();
+                shared.wake_all();
                 String::new()
             }
             Err(error) => {
-                let app = self.app.read(cx);
-                let previous_locale = app.locale;
-                let previous_selection = app.language_override;
-                self.languages.update(cx, |state, cx| {
-                    state.set_selected_value(&previous_selection, window, cx);
-                });
-                previous_locale.format("Save failed: {0}", &[&error.to_string()])
+                let shared = state::lock(&self.shared);
+                shared.locale.format("Save failed: {0}", &[&error.to_string()])
             }
         };
-        cx.notify();
+        self.reload_choices();
     }
 
-    fn reload_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.app.read(cx).paths.clone();
-        self.status = crate::theme::reload(&paths, window.appearance(), cx).unwrap_or_else(|e| e);
-        for (state, icons) in [(&self.themes, false), (&self.icon_themes, true)] {
-            let items = choices(cx, icons);
-            let (theme, icon) = crate::theme::selected(cx);
-            let id = if icons { icon } else { theme }.to_owned();
-            state.update(cx, |state, cx| {
-                state.set_items(items, window, cx);
-                state.set_selected_value(&id, window, cx);
-            });
-        }
-        cx.notify();
-    }
-
-    fn open_theme_folder(&mut self, icons: bool, cx: &mut Context<Self>) {
-        let paths = &self.app.read(cx).paths;
-        let path = if icons {
-            paths.icon_themes_dir()
-        } else {
-            paths.themes_dir()
+    fn select_theme(&mut self, key: SelectKey, id: String) {
+        let ini_key = if key == SelectKey::IconTheme { "IconTheme" } else { "ApplicationTheme" };
+        let (paths, locale) = {
+            let shared = state::lock(&self.shared);
+            (shared.paths.clone(), shared.locale)
         };
-        self.status = match std::fs::create_dir_all(&path)
-            .and_then(|_| crate::instance_window::datapacks_page::open_folder(&path))
-        {
+        let config_path = paths.global_config();
+        let mut cfg = Settings::load(&config_path);
+        cfg.set(ini_key, id);
+        self.status = match cfg.save(&config_path) {
+            Ok(()) => {
+                if key == SelectKey::IconTheme {
+                    self.icon_id = cfg.get("IconTheme").unwrap_or("default").to_owned();
+                } else {
+                    self.theme_id = cfg.get("ApplicationTheme").unwrap_or("system").to_owned();
+                }
+                state::lock(&self.shared).touch();
+                state::wake(&self.shared);
+                locale.text("Appearance saved.").to_owned()
+            }
+            Err(error) => locale.format("Save failed: {0}", &[&error.to_string()]),
+        };
+    }
+
+    fn open_theme_folder(&mut self, icons: bool) {
+        let (path, locale) = {
+            let shared = state::lock(&self.shared);
+            let path = if icons {
+                shared.paths.icon_themes_dir()
+            } else {
+                shared.paths.themes_dir()
+            };
+            (path, shared.locale)
+        };
+        self.status = match std::fs::create_dir_all(&path).and_then(|_| open_folder(&path)) {
             Ok(()) => String::new(),
-            Err(e) => self.app.read(cx).locale.format("Could not open folder: {0}", &[&e.to_string()]),
+            Err(e) => locale.format("Could not open folder: {0}", &[&e.to_string()]),
         };
-        cx.notify();
     }
 }
 
-impl Render for SettingsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::Palette::get(cx);
-        let locale = self.app.read(cx).locale;
-        let t = |source| locale.text(source);
-        let row = |label: &'static str, input: &gpui::Entity<InputState>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+/// Open `path` in the system file manager (mirrors legacy `datapacks_page::open_folder`).
+fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let command = "explorer";
+    #[cfg(target_os = "macos")]
+    let command = "open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let command = "xdg-open";
+    let mut child = std::process::Command::new(command).arg(path).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+pub fn open(shared: &SharedHandle) {
+    let shared2 = shared.clone();
+    let spec = AppSpec {
+        setup: Some(SettingsWin::setup),
+        poll: Some(SettingsWin::poll),
+        ..AppSpec::new("Settings", (760.0, 560.0), || unreachable!(), view)
+    };
+    let app = rune::App::new(spec).init(move || SettingsWin::new(shared2));
+    rune::open_window(rune::WindowSpec::from_app("settings", app));
+}
+
+/// A labelled single-line text field row: 220pt label + 280pt input.
+fn text_row(
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    edit: &TextEdit,
+    on_edit: impl for<'a> Fn(&'a mut SettingsWin) -> &'a mut TextEdit + 'static,
+    p: &Palette,
+) -> El {
+    row()
+        .key(format!("row-{key}"))
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(label.to_owned())
+                .w(220.0)
+                .shrink()
+                .font(type_::LABEL)
+                .color(p.secondary_text),
+        )
+        .child(
+            el()
+                .w(280.0)
                 .child(
-                    div()
-                        .w(px(220.))
-                        .text_size(px(13.))
-                        .text_color(palette.secondary_text)
-                        .child(t(label)),
-                )
-                .child(div().w(px(280.)).child(Input::new(input)))
-        };
-
-        let label = |text: &'static str| {
-            div()
-                .text_size(px(12.))
-                .text_color(palette.link)
-                .child(t(text))
-        };
-        let body = match self.page {
-            Page::Language => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(select_row(t("Launcher language"), &self.languages, palette))
-                .child(div().text_size(px(12.)).text_color(palette.secondary_text).child(
-                    t("Language changes apply and save immediately."),
-                )),
-            Page::Appearance => {
-                let folders = div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .mt_2()
-                    .child(
-                        Button::new("themes-folder")
-                            .label(t("Open Themes Folder"))
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.open_theme_folder(false, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("icon-themes-folder")
-                            .label(t("Open Icon Themes Folder"))
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.open_theme_folder(true, cx)),
-                            ),
-                    )
-                    .child(Button::new("reload-themes").label(t("Reload")).on_click(
-                        cx.listener(|this, _, window, cx| this.reload_themes(window, cx)),
-                    ));
-                let hint = locale.format(
-                    "Custom themes: {0}/<name>/theme.json (PrismLauncher format).",
-                    &[&self.app.read(cx).paths.themes_dir().display().to_string()],
-                );
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(select_row(t("Theme"), &self.themes, palette))
-                    .child(select_row(t("Icon theme"), &self.icon_themes, palette))
-                    .child(folders)
-                    .child(div().text_size(px(12.)).text_color(palette.secondary_text).child(hint))
-                    .child(
-                        div().text_size(px(12.)).text_color(palette.muted_text).child(
-                            t("Changes apply and save immediately. Qt stylesheets (QSS) are not supported."),
-                        ),
-                    )
-                    .children(crate::theme::catalog(cx).warnings.iter().map(|warning| {
-                        div().text_size(px(12.)).text_color(palette.warning).child(warning.clone())
-                    }))
-            }
-            Page::Tools => div().child(self.tools.clone()),
-            Page::General => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label("Minecraft"))
-                .child(row("Minimum memory (MB)", &self.min_mem))
-                .child(row("Maximum memory (MB)", &self.max_mem))
-                .child(row("Window width", &self.win_width))
-                .child(row("Window height", &self.win_height))
-                .child(label("Java"))
-                .child(row("Java path", &self.java_path))
-                .child(label("Detected Java").child(format!(": {}", if self.detected_java.is_empty() {
-                    t("not found")
-                } else {
-                    &self.detected_java
-                })))
-                .child(row("Global JVM arguments", &self.jvm_args))
-                .child(label("Used unless an instance overrides Java arguments."))
-                .child(label("Horizon"))
-                .child(row("Horizon launcher path", &self.horizon_launcher_path)),
-            Page::Proxy => {
-                let manual = matches!(self.proxy_mode, ProxyMode::Http | ProxyMode::Socks5);
-                let choices = [
-                    (ProxyMode::System, "System"),
-                    (ProxyMode::Direct, "No proxy"),
-                    (ProxyMode::Http, "HTTP"),
-                    (ProxyMode::Socks5, "SOCKS5"),
-                ];
-                div().flex().flex_col().gap_3()
-                    .child(label("Launcher HTTP proxy"))
-                    .child(div().flex().flex_wrap().gap_2().children(choices.into_iter().map(|(mode, name)| {
-                        Button::new(name).label(t(name)).selected(self.proxy_mode == mode)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.proxy_mode = mode;
-                                this.status.clear();
-                                cx.notify();
-                            }))
-                    })))
-                    .when(manual, |body| body
-                        .child(row("Proxy address", &self.proxy_address))
-                        .child(row("Port", &self.proxy_port))
-                        .child(row("Username (optional)", &self.proxy_user))
-                        .child(row("Password (optional)", &self.proxy_password)))
-                    .child(label("Applies to new launcher requests. Minecraft uses its own network settings."))
-            }
-            Page::ApiKeys => {
-                let hint = |key: ApiKey| {
-                    let mode = if key.has_environment_override() {
-                        "Overrides the saved value"
-                    } else {
-                        "Optional environment override"
-                    };
-                    div()
-                        .text_size(px(12.))
-                        .text_color(palette.link)
-                        .child(format!("{}: {}", t(mode), key.environment()))
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(row("CurseForge API key", &self.curseforge_key))
-                    .child(hint(ApiKey::CurseForge))
-                    .child(row("Imgur client ID", &self.imgur_id))
-                    .child(hint(ApiKey::Imgur))
-                    .child(label("Clear a field and apply to remove its saved value."))
-            }
-        };
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(palette.window)
-            .text_color(palette.text)
-            .p_4()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(t("Settings")),
-            )
-            .child(div().h(px(1.)).bg(palette.border))
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    [
-                        (Page::General, "General & Java"),
-                        (Page::Proxy, "Proxy"),
-                        (Page::ApiKeys, "API Keys"),
-                        (Page::Appearance, "Appearance"),
-                        (Page::Tools, "External Tools"),
-                        (Page::Language, "Language"),
-                    ]
-                    .into_iter()
-                    .map(|(page, name)| {
-                        Button::new(name)
-                            .label(t(name))
-                            .selected(self.page == page)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.page = page;
-                                this.status.clear();
-                                cx.notify();
-                            }))
-                    }),
+                    text_input(edit, type_::BODY)
+                        .key(format!("input-{key}"))
+                        .single_line()
+                        .w_full()
+                        .h(28.0)
+                        .px(6.0)
+                        .border(1.0, p.border)
+                        .radius(6.0)
+                        .placeholder(placeholder.to_owned(), p.muted_text)
+                        .on_edit(on_edit),
                 ),
-            )
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        Button::new("apply-settings")
-                            .label(t("Apply"))
-                            .disabled(matches!(self.page, Page::Appearance | Page::Language))
-                            .on_click(cx.listener(Self::apply)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(palette.link)
-                            .child(self.status.clone()),
-                    ),
-            )
+        )
+}
+
+/// A read-only labelled line (e.g. "Detected Java: ...").
+fn info_row(key: &str, label: &str, value: String, p: &Palette) -> El {
+    row()
+        .key(format!("info-{key}"))
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(label.to_owned())
+                .w(220.0)
+                .shrink()
+                .font(type_::LABEL)
+                .color(p.secondary_text),
+        )
+        .child(text(value).font(type_::BODY).color(p.text).truncate())
+}
+
+fn section_label(label: &str, p: &Palette) -> El {
+    text(label.to_owned()).font(type_::LABEL).color(p.accent)
+}
+
+fn hint(text_value: String, p: &Palette) -> El {
+    text(text_value).font(type_::LABEL).color(p.secondary_text)
+}
+
+/// A rune-kit select bound to one of the window's option lists.
+fn select_row<V: Clone + 'static>(
+    s: &SettingsWin,
+    kit: &rune_kit::Kit,
+    layer: &mut Vec<El>,
+    sel: SelectKey,
+    label: &str,
+    choices: &[Choice<V>],
+    current: Option<&str>,
+    on_choose: impl Fn(&mut SettingsWin, &Choice<V>, &mut Tx) + Clone + 'static,
+    p: &Palette,
+) -> El {
+    let options: Vec<String> = choices.iter().map(|c| c.title.clone()).collect();
+    let values = choices.to_vec();
+    let open = s.open_select == Some(sel);
+    let select = rune_kit::Select::new(format!("select-{label}"), &options)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .fill()
+        .menu_width(280.0)
+        .label(label.to_owned())
+        .current(current)
+        .open(open)
+        .on_toggle(move |s: &mut SettingsWin| {
+            s.open_select = if s.open_select == Some(sel) { None } else { Some(sel) };
+        })
+        .on_close(move |s: &mut SettingsWin| {
+            if s.open_select == Some(sel) {
+                s.open_select = None;
+            }
+        })
+        .on_choose(move |s: &mut SettingsWin, picked: &str, tx: &mut Tx| {
+            if let Some(index) = values.iter().position(|c| c.title == picked) {
+                on_choose(s, &values[index], tx);
+            }
+            s.open_select = None;
+        });
+    row()
+        .key(format!("select-row-{label}"))
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(label.to_owned())
+                .w(220.0)
+                .shrink()
+                .font(type_::LABEL)
+                .color(p.secondary_text),
+        )
+        .child(el().w(280.0).child(select.build(kit, layer)))
+}
+
+fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
+    let icon = match page {
+        Page::General => &crate::icons::SETTINGS,
+        Page::Proxy => &crate::icons::GLOBE,
+        Page::ApiKeys => &crate::icons::FILE_TEXT,
+        Page::Appearance => &crate::icons::SPARKLES,
+        Page::Tools => &crate::icons::TERMINAL,
+        Page::Language => &crate::icons::INFO,
+    };
+    let b = row()
+        .key(format!("page-{label}"))
+        .role("button")
+        .label(label.to_owned())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .gap(6.0)
+        .radius(6.0)
+        .child(rune::icon(icon, 14.0).color(p.text))
+        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
+    if selected {
+        b.fill(p.selection).border(1.0, p.accent)
+    } else {
+        b.fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(move |s: &mut SettingsWin| {
+                s.page = page;
+                s.status.clear();
+            })
     }
+}
+
+/// A small action button that needs the event `Tx` (file dialogs, clipboard).
+fn tx_button(
+    key: &'static str,
+    label: String,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut SettingsWin, &mut Tx) + 'static,
+) -> El {
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+    if enabled {
+        b = b
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press_tx(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
+fn proxy_mode_button(mode: ProxyMode, label: &str, selected: bool, p: &Palette) -> El {
+    let b = row()
+        .key(format!("proxy-{label}"))
+        .role("button")
+        .label(label.to_owned())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
+    if selected {
+        b.fill(p.selection).border(1.0, p.accent)
+    } else {
+        b.fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(move |s: &mut SettingsWin| {
+                s.proxy_mode = mode;
+                s.status.clear();
+            })
+    }
+}
+
+fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
+    let mut body = col().key("page-general").w_full().gap(8.0);
+    body = body.child(section_label(locale.text("Minecraft"), p));
+    body = body
+        .child(text_row(
+            "min-mem",
+            locale.text("Minimum memory (MB)"),
+            locale.text("512"),
+            &s.min_mem,
+            |s: &mut SettingsWin| &mut s.min_mem,
+            p,
+        ))
+        .child(text_row(
+            "max-mem",
+            locale.text("Maximum memory (MB)"),
+            locale.text("4096"),
+            &s.max_mem,
+            |s: &mut SettingsWin| &mut s.max_mem,
+            p,
+        ))
+        .child(text_row(
+            "win-width",
+            locale.text("Window width"),
+            locale.text("854"),
+            &s.win_width,
+            |s: &mut SettingsWin| &mut s.win_width,
+            p,
+        ))
+        .child(text_row(
+            "win-height",
+            locale.text("Window height"),
+            locale.text("480"),
+            &s.win_height,
+            |s: &mut SettingsWin| &mut s.win_height,
+            p,
+        ));
+    body = body.child(section_label(locale.text("Java"), p));
+    body = body
+        .child(text_row(
+            "java-path",
+            locale.text("Java path"),
+            locale.text("(auto-detect)"),
+            &s.java_path,
+            |s: &mut SettingsWin| &mut s.java_path,
+            p,
+        ))
+        .child(info_row(
+            "detected-java",
+            locale.text("Detected Java"),
+            format!(
+                ": {}",
+                if s.detected_java.is_empty() {
+                    locale.text("not found").to_owned()
+                } else {
+                    s.detected_java.clone()
+                }
+            ),
+            p,
+        ))
+        .child(text_row(
+            "jvm-args",
+            locale.text("Global JVM arguments"),
+            locale.text("e.g. -Dexample=value"),
+            &s.jvm_args,
+            |s: &mut SettingsWin| &mut s.jvm_args,
+            p,
+        ))
+        .child(hint(
+            locale
+                .text("Used unless an instance overrides Java arguments.")
+                .to_owned(),
+            p,
+        ));
+    body = body.child(section_label(locale.text("Horizon"), p));
+    body.child(text_row(
+        "horizon-path",
+        locale.text("Horizon launcher path"),
+        locale.text("(find on PATH)"),
+        &s.horizon_path,
+        |s: &mut SettingsWin| &mut s.horizon_path,
+        p,
+    ))
+}
+
+fn proxy_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
+    let manual = matches!(s.proxy_mode, ProxyMode::Http | ProxyMode::Socks5);
+    let mut body = col().key("page-proxy").w_full().gap(12.0);
+    body = body.child(section_label(locale.text("Launcher HTTP proxy"), p));
+    let mut modes = row().key("proxy-modes").w_full().flex_wrap().gap(8.0);
+    for (mode, name) in [
+        (ProxyMode::System, "System"),
+        (ProxyMode::Direct, "No proxy"),
+        (ProxyMode::Http, "HTTP"),
+        (ProxyMode::Socks5, "SOCKS5"),
+    ] {
+        modes = modes.child(proxy_mode_button(mode, locale.text(name), s.proxy_mode == mode, p));
+    }
+    body = body.child(modes);
+    if manual {
+        body = body
+            .child(text_row(
+                "proxy-addr",
+                locale.text("Proxy address"),
+                "127.0.0.1",
+                &s.proxy_address,
+                |s: &mut SettingsWin| &mut s.proxy_address,
+                p,
+            ))
+            .child(text_row(
+                "proxy-port",
+                locale.text("Port"),
+                "8080",
+                &s.proxy_port,
+                |s: &mut SettingsWin| &mut s.proxy_port,
+                p,
+            ))
+            .child(text_row(
+                "proxy-user",
+                locale.text("Username (optional)"),
+                locale.text("(optional)"),
+                &s.proxy_user,
+                |s: &mut SettingsWin| &mut s.proxy_user,
+                p,
+            ))
+            .child(text_row(
+                "proxy-pass",
+                locale.text("Password (optional)"),
+                locale.text("(optional)"),
+                &s.proxy_password,
+                |s: &mut SettingsWin| &mut s.proxy_password,
+                p,
+            ));
+    }
+    body.child(hint(
+        locale
+            .text("Applies to new launcher requests. Minecraft uses its own network settings.")
+            .to_owned(),
+        p,
+    ))
+}
+
+fn api_keys_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
+    let hint_for = |key: ApiKey| {
+        let mode = if key.has_environment_override() {
+            "Overrides the saved value"
+        } else {
+            "Optional environment override"
+        };
+        format!("{}: {}", locale.text(mode), key.environment())
+    };
+    col()
+        .key("page-api-keys")
+        .w_full()
+        .gap(8.0)
+        .child(text_row(
+            "curseforge-key",
+            locale.text("CurseForge API key"),
+            locale.text("(optional)"),
+            &s.curseforge_key,
+            |s: &mut SettingsWin| &mut s.curseforge_key,
+            p,
+        ))
+        .child(hint(hint_for(ApiKey::CurseForge), p))
+        .child(text_row(
+            "imgur-id",
+            locale.text("Imgur client ID"),
+            locale.text("(optional)"),
+            &s.imgur_id,
+            |s: &mut SettingsWin| &mut s.imgur_id,
+            p,
+        ))
+        .child(hint(hint_for(ApiKey::Imgur), p))
+        .child(hint(
+            locale
+                .text("Clear a field and apply to remove its saved value.")
+                .to_owned(),
+            p,
+        ))
+}
+
+fn tools_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
+    let mut body = col()
+        .key("page-tools")
+        .w_full()
+        .gap(12.0)
+        .child(hint(
+            locale
+                .text("External Tools · Apply to save paths. Profilers attach after Minecraft starts.")
+                .to_owned(),
+            p,
+        ));
+    for (index, tool) in Tool::ALL.iter().enumerate() {
+        let tool = *tool;
+        let name = tool.name();
+        let browse_index = index;
+        let check_index = index;
+        let is_file_picker = tool == Tool::JVisualVM;
+        let browse = tx_button(
+            match tool {
+                Tool::JProfiler => "browse-jprofiler",
+                Tool::JVisualVM => "browse-visualvm",
+                Tool::MCEdit => "browse-mcedit",
+            },
+            locale.text("Browse…").to_owned(),
+            p,
+            true,
+            move |_s: &mut SettingsWin, tx: &mut Tx| {
+                let title = locale.format("Select {0}", &[tool.name()]);
+                let options = rune::FileDialogOptions { title, ..Default::default() };
+                let answer = move |s: &mut SettingsWin,
+                                   result: rune::FileDialogResult,
+                                   _tx: &mut Tx| {
+                    if let Ok(Some(path)) = result {
+                        s.tools[browse_index].replace_text(path.to_string_lossy().into_owned());
+                        s.tool_results[browse_index].clear();
+                    }
+                };
+                if is_file_picker {
+                    tx.open_file(options, answer);
+                } else {
+                    tx.open_folder(options, answer);
+                }
+            },
+        );
+        let check = ui::button(
+            match tool {
+                Tool::JProfiler => "check-jprofiler",
+                Tool::JVisualVM => "check-visualvm",
+                Tool::MCEdit => "check-mcedit",
+            },
+            locale.text("Check").to_owned(),
+            p,
+            true,
+            move |s: &mut SettingsWin| {
+                let path = s.tools[check_index].text.trim().to_owned();
+                s.tool_results[check_index] = match tool.check(std::path::Path::new(&path)) {
+                    Ok(()) => {
+                        let locale = state::lock(&s.shared).locale;
+                        locale.format("{0} is ready to use.", &[tool.name()])
+                    }
+                    Err(error) => error.to_owned(),
+                };
+            },
+        );
+        let result = s.tool_results.get(index).cloned().unwrap_or_default();
+        body = body.child(
+            col()
+                .key(format!("tool-{name}"))
+                .w_full()
+                .gap(8.0)
+                .child(text(name.to_owned()).font(type_::BODY).color(p.text))
+                .child(text_row(
+                    name,
+                    "",
+                    locale.text("Not configured"),
+                    &s.tools[index],
+                    move |s: &mut SettingsWin| &mut s.tools[check_index],
+                    p,
+                ))
+                .child(
+                    row()
+                        .key(format!("tool-buttons-{name}"))
+                        .w_full()
+                        .gap(8.0)
+                        .child(browse)
+                        .child(check)
+                        .child(text(result).font(type_::LABEL).color(p.secondary_text)),
+                ),
+        );
+    }
+    body
+}
+
+fn appearance_page(
+    s: &SettingsWin,
+    kit: &rune_kit::Kit,
+    layer: &mut Vec<El>,
+    locale: Locale,
+    p: &Palette,
+) -> El {
+    let mut body = col().key("page-appearance").w_full().gap(12.0);
+    let current_theme = s
+        .theme_choices
+        .iter()
+        .find(|c| c.value == s.theme_id)
+        .map(|c| c.title.clone());
+    let current_icon = s
+        .icon_choices
+        .iter()
+        .find(|c| c.value == s.icon_id)
+        .map(|c| c.title.clone());
+    body = body.child(select_row(
+        s,
+        kit,
+        layer,
+        SelectKey::Theme,
+        locale.text("Theme"),
+        &s.theme_choices,
+        current_theme.as_deref(),
+        |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
+            s.select_theme(SelectKey::Theme, choice.value.clone());
+        },
+        p,
+    ));
+    body = body.child(select_row(
+        s,
+        kit,
+        layer,
+        SelectKey::IconTheme,
+        locale.text("Icon theme"),
+        &s.icon_choices,
+        current_icon.as_deref(),
+        |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
+            s.select_theme(SelectKey::IconTheme, choice.value.clone());
+        },
+        p,
+    ));
+    let themes_dir = state::lock(&s.shared).paths.themes_dir().display().to_string();
+    let mut folders = row().key("theme-folders").w_full().flex_wrap().gap(8.0).mt(8.0);
+    folders = folders.child(ui::button(
+        "themes-folder",
+        locale.text("Open Themes Folder").to_owned(),
+        p,
+        true,
+        |s: &mut SettingsWin| s.open_theme_folder(false),
+    ));
+    folders = folders.child(ui::button(
+        "icon-themes-folder",
+        locale.text("Open Icon Themes Folder").to_owned(),
+        p,
+        true,
+        |s: &mut SettingsWin| s.open_theme_folder(true),
+    ));
+    folders = folders.child(ui::button(
+        "reload-themes",
+        locale.text("Reload").to_owned(),
+        p,
+        true,
+        |s: &mut SettingsWin| {
+            s.status.clear();
+            s.reload_choices();
+            state::lock(&s.shared).touch();
+            state::wake(&s.shared);
+        },
+    ));
+    body = body.child(folders).child(hint(
+        locale.format(
+            "Custom themes: {0}/<name>/theme.json (PrismLauncher format).",
+            &[&themes_dir],
+        ),
+        p,
+    ));
+    body = body.child(hint(
+        locale
+            .text("Changes apply and save immediately. Qt stylesheets (QSS) are not supported.")
+            .to_owned(),
+        p,
+    ));
+    for warning in &s.theme_warnings {
+        body = body.child(text(warning.clone()).font(type_::LABEL).color(p.warning));
+    }
+    body
+}
+
+fn language_page(
+    s: &SettingsWin,
+    kit: &rune_kit::Kit,
+    layer: &mut Vec<El>,
+    locale: Locale,
+    p: &Palette,
+) -> El {
+    let override_ = state::lock(&s.shared).language_override;
+    let current = s
+        .language_choices
+        .iter()
+        .find(|c| c.value == override_)
+        .map(|c| c.title.clone());
+    col()
+        .key("page-language")
+        .w_full()
+        .gap(8.0)
+        .child(select_row(
+            s,
+            kit,
+            layer,
+            SelectKey::Language,
+            locale.text("Launcher language"),
+            &s.language_choices,
+            current.as_deref(),
+            |s: &mut SettingsWin, choice: &Choice<Option<Locale>>, _tx: &mut Tx| {
+                s.select_language(choice.value);
+            },
+            p,
+        ))
+        .child(hint(
+            locale.text("Language changes apply and save immediately.").to_owned(),
+            p,
+        ))
+}
+
+pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
+    let (paths, locale) = {
+        let shared = state::lock(&s.shared);
+        (shared.paths.clone(), shared.locale)
+    };
+    let dark = ui::system_dark(&paths, cx.system_dark());
+    let p = ui::palette(dark, &paths);
+    let kit = rune_kit::Kit::neutral(dark);
+    let mut layer = Vec::new();
+
+    let body = match s.page {
+        Page::General => general_page(s, locale, &p),
+        Page::Proxy => proxy_page(s, locale, &p),
+        Page::ApiKeys => api_keys_page(s, locale, &p),
+        Page::Appearance => appearance_page(s, &kit, &mut layer, locale, &p),
+        Page::Tools => tools_page(s, locale, &p),
+        Page::Language => language_page(s, &kit, &mut layer, locale, &p),
+    };
+
+    let mut tabs = row().key("settings-tabs").w_full().flex_wrap().gap(8.0);
+    for (page, name) in PAGES {
+        tabs = tabs.child(page_button(*page, locale.text(name), s.page == *page, &p));
+    }
+
+    let apply_enabled = !matches!(s.page, Page::Appearance | Page::Language);
+    let content = col()
+        .key("settings-window")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .padding(16.0)
+        .gap(12.0)
+        .child(text(locale.text("Settings").to_owned()).font(type_::TITLE).color(p.text))
+        .child(ui::h_separator(&p))
+        .child(tabs)
+        .child(
+            body.scroll(ScrollSpec::default())
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full(),
+        )
+        .child(
+            row()
+                .key("settings-footer")
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(ui::button(
+                    "apply-settings",
+                    locale.text("Apply").to_owned(),
+                    &p,
+                    apply_enabled,
+                    |s: &mut SettingsWin| s.apply(),
+                ))
+                .child(
+                    text(s.status.clone())
+                        .font(type_::LABEL)
+                        .color(p.accent)
+                        .truncate(),
+                ),
+        );
+    rune_kit::root(content, layer)
 }

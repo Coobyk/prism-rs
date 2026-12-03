@@ -487,12 +487,15 @@ fn reserve_copy_path(saves: &Path, name: &str) -> io::Result<PathBuf> {
     unreachable!()
 }
 
-fn copy_tree(source: &Path, dest: &Path, root: bool) -> io::Result<()> {
+/// Copy a directory tree. When `skip_top_level_dat` is set, a `level.dat`
+/// directly inside `source` is left out (world copies rewrite it separately);
+/// nested `level.dat` files are always copied.
+fn copy_tree(source: &Path, dest: &Path, skip_top_level_dat: bool) -> io::Result<()> {
     require_directory(source)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name();
-        if root && name == LEVEL_DAT {
+        if skip_top_level_dat && name == LEVEL_DAT {
             continue;
         }
         let path = dest.join(&name);
@@ -508,6 +511,254 @@ fn copy_tree(source: &Path, dest: &Path, root: bool) -> io::Result<()> {
                 "World contains a symbolic link or special file",
             ));
         }
+    }
+    Ok(())
+}
+
+// -- world import ------------------------------------------------------------
+//
+// Mirrors upstream `WorldList::createInstallWorldTask` / `World::install`:
+// a world can be imported from a `.zip` archive (with `level.dat` at the
+// archive root or inside a single top-level folder, like
+// `World::readFromZip`'s `containerOffsetPath`) or from a folder that holds
+// `level.dat` at its root.
+
+/// Import a world into `game_root/saves` from a `.zip` archive or a world
+/// folder. Returns the imported world's folder name.
+pub fn import(game_root: &Path, source: &Path) -> io::Result<String> {
+    let saves_path = game_root.join("saves");
+    fs::create_dir_all(&saves_path)?;
+    let saves = Directory::resolve(&saves_path)?;
+    if source.is_dir() {
+        import_folder(&saves, source)
+    } else if source.is_file() {
+        let is_zip = source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+        if !is_zip {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Choose a world .zip file or a world folder",
+            ));
+        }
+        import_zip(&saves, source)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("No such file: {}", source.display()),
+        ))
+    }
+}
+
+/// Reserve `saves/<base>`, `saves/<base>(1)`, … and run `install` inside the
+/// fresh directory, removing it again when `install` fails.
+fn install_world_dir(
+    saves: &Directory,
+    preferred: &str,
+    install: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<String> {
+    let base = rename_folder_base(preferred);
+    for index in 0..=9000 {
+        let name = if index == 0 {
+            base.clone()
+        } else {
+            format!("{base}({index})")
+        };
+        let dest = saves.path.join(&name);
+        match fs::create_dir(&dest) {
+            Ok(()) => {
+                return match install(&dest) {
+                    Ok(()) => Ok(name),
+                    Err(error) => {
+                        let _ = fs::remove_dir_all(&dest);
+                        Err(error)
+                    }
+                };
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "No unique save folder name available",
+    ))
+}
+
+fn import_folder(saves: &Directory, source: &Path) -> io::Result<String> {
+    let level = source.join(LEVEL_DAT);
+    match fs::symlink_metadata(&level) {
+        Ok(meta) if meta.is_file() => {}
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Not a world folder (no level.dat): {}", source.display()),
+            ));
+        }
+    }
+    let canonical = fs::canonicalize(source)?;
+    if saves.path.starts_with(&canonical) {
+        return Err(io::Error::other(
+            "Cannot import a world folder into itself",
+        ));
+    }
+    let preferred = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("World");
+    install_world_dir(saves, preferred, |dest| {
+        copy_tree(source, dest, false)
+    })
+}
+
+/// The `level.dat` entry at the archive root or inside a single top-level
+/// folder, like upstream's `containerOffsetPath`. Returns the entry name and
+/// the prefix every world file shares ("" or "Folder/"). Prefers the root.
+fn zip_level_dat(zip: &zip::ZipArchive<fs::File>) -> Option<(String, String)> {
+    let mut best: Option<(String, usize)> = None;
+    for name in zip.file_names() {
+        let name = name.trim_end_matches('/');
+        let (dir, base) = match name.rsplit_once('/') {
+            Some((dir, base)) => (dir, base),
+            None => ("", name),
+        };
+        if !base.eq_ignore_ascii_case(LEVEL_DAT) || dir.contains('/') {
+            continue;
+        }
+        let depth = usize::from(!dir.is_empty());
+        if best.as_ref().is_none_or(|(_, best_depth)| depth < *best_depth) {
+            best = Some((name.to_string(), depth));
+        }
+    }
+    let (entry, _) = best?;
+    let prefix = entry[..entry.len() - LEVEL_DAT.len()].to_string();
+    Some((entry, prefix))
+}
+
+/// Decode a gzipped NBT `level.dat` enough to pull `Data.LevelName`;
+/// `Ok(None)` when it parses but has no usable name.
+fn zip_level_name(bytes: &[u8]) -> io::Result<Option<String>> {
+    let mut raw = Vec::new();
+    GzDecoder::new(bytes)
+        .take(MAX_LEVEL_NBT + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_LEVEL_NBT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "level.dat exceeds the NBT size limit",
+        ));
+    }
+    let (_, root) = nbt::read(&raw)?;
+    Ok(match nbt_child(&root, "Data").and_then(|data| nbt_child(data, "LevelName")) {
+        Some(Tag::String(name)) if !name.is_empty() => Some(name.clone()),
+        _ => None,
+    })
+}
+
+fn import_zip(saves: &Directory, source: &Path) -> io::Result<String> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(source)?)?;
+    let Some((level_entry, prefix)) = zip_level_dat(&zip) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The archive has no level.dat at its root or one folder deep",
+        ));
+    };
+    let mut level_bytes = Vec::new();
+    zip.by_name(&level_entry)?
+        .take(MAX_LEVEL_NBT + 1)
+        .read_to_end(&mut level_bytes)?;
+    if level_bytes.len() as u64 > MAX_LEVEL_NBT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "level.dat exceeds the NBT size limit",
+        ));
+    }
+    let preferred = zip_level_name(&level_bytes)?
+        .or_else(|| {
+            source
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "World".into());
+
+    install_world_dir(saves, &preferred, |dest| {
+        extract_zip_world(&mut zip, &prefix, dest)
+    })
+}
+
+/// Extract the entries under `prefix` into `dest`, refusing paths that would
+/// escape it. Only regular files and directories are written.
+fn extract_zip_world(
+    zip: &mut zip::ZipArchive<fs::File>,
+    prefix: &str,
+    dest: &Path,
+) -> io::Result<()> {
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let name = entry.name().to_string();
+        let Some(rel) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        if rel.is_empty() {
+            continue;
+        }
+        let mut target = dest.to_path_buf();
+        let is_dir = entry.is_dir() || name.ends_with('/');
+        for component in rel.split('/') {
+            if component.is_empty() || component == "." {
+                continue;
+            }
+            if component == ".."
+                || component.contains(['\\', ':'])
+                || component.chars().any(char::is_control)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Unsafe path in world archive: {name}"),
+                ));
+            }
+            target.push(component);
+        }
+        if is_dir {
+            fs::create_dir_all(&target)?;
+            continue;
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("World archive contains a symbolic link: {name}"),
+            ));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = fs::File::create(&target)?;
+        io::copy(&mut entry, &mut out)?;
+    }
+    // Minecraft needs exactly `level.dat`; archives may store it as
+    // `Level.dat`, which a case-sensitive filesystem would not find.
+    let level = dest.join(LEVEL_DAT);
+    if !level.is_file() {
+        if let Some(actual) = fs::read_dir(dest)?.flatten().find(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(LEVEL_DAT))
+        }) {
+            fs::rename(actual.path(), &level)?;
+        }
+    }
+    if !level.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The archive has no level.dat at its root or one folder deep",
+        ));
     }
     Ok(())
 }
@@ -815,5 +1066,160 @@ mod tests {
         let world = World::open(root, "linked").unwrap();
         assert!(world.copy("copy").is_err());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    // -- import ----------------------------------------------------------------
+
+    fn level_dat_bytes(level_name: &str) -> Vec<u8> {
+        let tags = Tag::Compound(vec![(
+            "Data".into(),
+            Tag::Compound(vec![(
+                "LevelName".into(),
+                Tag::String(level_name.into()),
+            )]),
+        )]);
+        let raw = nbt::write("Root", &tags).unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn world_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn imports_world_zip_with_level_dat_at_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let archive = dir.path().join("export.zip");
+        world_zip(
+            &archive,
+            &[
+                ("level.dat", &level_dat_bytes("Root World")),
+                ("region/r.0.0.mca", b"chunks"),
+                ("icon.png", b"png"),
+            ],
+        );
+        let name = import(root, &archive).unwrap();
+        assert_eq!(name, "Root World");
+        let world = root.join("saves").join(&name);
+        assert!(world.join("level.dat").is_file());
+        assert_eq!(fs::read(world.join("region/r.0.0.mca")).unwrap(), b"chunks");
+        assert_eq!(fs::read(world.join("icon.png")).unwrap(), b"png");
+        let worlds = World::list(root).unwrap();
+        assert_eq!(worlds.len(), 1);
+        assert_eq!(worlds[0].details().unwrap().display_name, "Root World");
+    }
+
+    #[test]
+    fn imports_world_zip_with_level_dat_one_folder_deep() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let archive = dir.path().join("nested.zip");
+        world_zip(
+            &archive,
+            &[
+                ("MySave/level.dat", &level_dat_bytes("Nested World")),
+                ("MySave/data/whatever.txt", b"data"),
+                ("readme.txt", b"outside the world folder"),
+            ],
+        );
+        let name = import(root, &archive).unwrap();
+        assert_eq!(name, "Nested World");
+        let world = root.join("saves").join(&name);
+        assert!(world.join("level.dat").is_file());
+        assert_eq!(fs::read(world.join("data/whatever.txt")).unwrap(), b"data");
+        assert!(!world.join("MySave").exists());
+        assert!(!world.join("readme.txt").exists());
+    }
+
+    #[test]
+    fn import_falls_back_to_archive_name_and_dedups_folder_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Valid NBT without a LevelName: the folder takes the archive stem.
+        let tags = Tag::Compound(vec![(
+            "Data".into(),
+            Tag::Compound(vec![("GameType".into(), Tag::Int(1))]),
+        )]);
+        let raw = nbt::write("Root", &tags).unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&raw).unwrap();
+        let unnamed = encoder.finish().unwrap();
+        let archive = dir.path().join("Some Save.zip");
+        world_zip(&archive, &[("level.dat", &unnamed)]);
+        assert_eq!(import(root, &archive).unwrap(), "Some Save");
+        assert_eq!(import(root, &archive).unwrap(), "Some Save(1)");
+        assert_eq!(World::list(root).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn import_rejects_archives_without_a_usable_level_dat() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let deep_level = level_dat_bytes("Deep");
+        let cases: Vec<(&str, Vec<(&str, &[u8])>)> = vec![
+            ("empty.zip", vec![("readme.txt", &b"hi"[..])]),
+            // level.dat two folders deep does not count.
+            ("deep.zip", vec![("a/b/level.dat", &deep_level[..])]),
+            // Present but not gzipped NBT.
+            ("corrupt.zip", vec![("level.dat", &b"not nbt"[..])]),
+        ];
+        for (file, entries) in cases {
+            let archive = dir.path().join(file);
+            world_zip(&archive, &entries);
+            assert!(import(root, &archive).is_err(), "{file} should fail");
+        }
+        assert_eq!(fs::read_dir(root.join("saves")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn import_rejects_zip_paths_escaping_the_world_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let archive = dir.path().join("evil.zip");
+        world_zip(
+            &archive,
+            &[
+                ("World/level.dat", &level_dat_bytes("Evil")),
+                ("World/../escape.txt", b"escaped"),
+            ],
+        );
+        assert!(import(root, &archive).is_err());
+        assert!(!root.join("escape.txt").exists());
+        assert!(!dir.path().join("escape.txt").exists());
+        assert_eq!(fs::read_dir(root.join("saves")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn imports_world_folder_and_rejects_non_world_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = dir.path().join("Folder World");
+        fs::create_dir_all(source.join("region")).unwrap();
+        fs::write(source.join(LEVEL_DAT), level_dat_bytes("Folder World")).unwrap();
+        fs::write(source.join("region/r.0.0.mca"), b"chunks").unwrap();
+        assert_eq!(import(root, &source).unwrap(), "Folder World");
+        let world = root.join("saves/Folder World");
+        assert!(world.join("region/r.0.0.mca").is_file());
+        // The imported world lists and reads like any other.
+        assert_eq!(World::list(root).unwrap()[0].name(), "Folder World");
+        // Re-importing the same folder dedups the destination name.
+        assert_eq!(import(root, &source).unwrap(), "Folder World(1)");
+
+        let not_a_world = dir.path().join("not-a-world");
+        fs::create_dir(&not_a_world).unwrap();
+        assert!(import(root, &not_a_world).is_err());
+        let text = dir.path().join("notes.txt");
+        fs::write(&text, b"hi").unwrap();
+        assert!(import(root, &text).is_err());
+        assert!(import(root, &dir.path().join("missing")).is_err());
     }
 }

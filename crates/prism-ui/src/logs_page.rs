@@ -1,733 +1,479 @@
-use super::{InstanceWindow, Page};
-use crate::theme::Button;
-use gpui_kit::base::Disableable;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::*;
-use prism_core::logs::{upload_log, LogFile};
-use std::{
-    ops::Range,
-    sync::{Arc, Mutex},
-};
+//! Instance window page: Minecraft Log — the live console output of the
+//! running (or last run) instance. Ported from `legacy/logs_page.rs`'s
+//! `Source::Console` viewer.
+//!
+//! RUNE-PORT: `InstanceWin` has no dedicated state slot or `poll` call for
+//! this page, so the console viewer lives in `other_logs_page::State::console`
+//! and is serviced by `other_logs_page::poll`, which the window calls every
+//! frame. Everything else about the page is self-contained here.
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Source {
-    Console,
-    Other,
-}
+pub(crate) mod viewer;
 
+use crate::instance_window::InstanceWin;
+use crate::logs_page::viewer::Viewer;
+use crate::state;
+use crate::ui::{self, Palette};
+use prism_core::logs::{upload_log, CrashInfo};
+use rune::tok::type_;
+use rune::{col, row, text, text_input, El, GrowthSpec, ScrollSpec, Tx};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+
+/// Console-log state. Stored inside `other_logs_page::State` — see module docs.
 #[derive(Default)]
-pub(super) struct LogsPages {
-    console: Viewer,
-    console_log: Option<Arc<Mutex<Vec<String>>>>,
-    console_len: usize,
-    other: Viewer,
-    files: Vec<LogFile>,
-    selected: Option<LogFile>,
-    revision: u64,
-    deleting: bool,
-    files_status: String,
+pub struct Console {
+    pub viewer: Viewer,
+    /// The `RunningInstance::log` currently mirrored, and how many entries
+    /// have been appended (each entry may hold several `\n`-separated lines).
+    pub log: Option<Arc<Mutex<Vec<String>>>>,
+    pub len: usize,
+    /// `(content_revision, text)` snapshot awaiting upload confirmation.
+    pub upload_confirm: Option<(u64, String)>,
+    /// Whether the crash banner's inline crash-report viewer is expanded.
+    pub show_crash_report: bool,
 }
 
-impl LogsPages {
-    fn viewer(&self, source: Source) -> &Viewer {
-        match source {
-            Source::Console => &self.console,
-            Source::Other => &self.other,
-        }
-    }
+/// Sync the console viewer with the live log and drain its upload slot.
+/// Called every frame from `other_logs_page::poll`.
+pub(crate) fn poll_console(s: &mut InstanceWin) {
+    let console = &mut s.other_logs.console;
 
-    fn viewer_mut(&mut self, source: Source) -> &mut Viewer {
-        match source {
-            Source::Console => &mut self.console,
-            Source::Other => &mut self.other,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct LogMatch {
-    line: usize,
-    bytes: Range<usize>,
-}
-
-#[derive(Default)]
-struct Viewer {
-    lines: Arc<Vec<SharedString>>,
-    exact_text: Option<String>,
-    input: Option<Entity<InputState>>,
-    scroll: UniformListScrollHandle,
-    needle: String,
-    matches: Arc<Vec<LogMatch>>,
-    active: Option<usize>,
-    status: String,
-    url: Option<String>,
-    uploading: bool,
-    content_revision: u64,
-}
-
-impl Viewer {
-    fn replace(&mut self, text: Option<String>) {
-        self.content_revision += 1;
-        self.url = None;
-        self.lines = Arc::new(
-            text.as_deref()
-                .unwrap_or_default()
-                .lines()
-                .map(SharedString::from)
-                .collect(),
-        );
-        self.exact_text = text;
-        self.rebuild_search();
-        if self.active.is_none() {
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        }
-    }
-
-    fn text(&self) -> String {
-        self.exact_text
-            .clone()
-            .unwrap_or_else(|| self.lines.join("\n"))
-    }
-
-    fn finish_upload(&mut self, content_revision: u64, result: Option<Result<String, String>>) {
-        self.uploading = false;
-        if self.content_revision != content_revision {
-            return;
-        }
-        match result {
-            Some(Ok(url)) => {
-                self.status = "Log uploaded to mclo.gs.".into();
-                self.url = Some(url);
-            }
-            Some(Err(error)) => self.status = format!("Upload failed: {error}"),
-            None => self.status = "Upload canceled.".into(),
-        }
-    }
-
-    fn set_query(&mut self, query: String) {
-        self.needle = query.to_ascii_lowercase();
-        self.rebuild_search();
-    }
-
-    fn rebuild_search(&mut self) {
-        self.matches = Arc::default();
-        self.append_matches(0);
-        self.active = (!self.matches.is_empty()).then_some(0);
-        self.reveal();
-    }
-
-    fn append_matches(&mut self, start: usize) {
-        if self.needle.is_empty() {
-            return;
-        }
-        let matches = Arc::make_mut(&mut self.matches);
-        for (index, line) in self.lines.iter().enumerate().skip(start) {
-            for (start, matched) in line.to_ascii_lowercase().match_indices(&self.needle) {
-                matches.push(LogMatch {
-                    line: index,
-                    bytes: start..start + matched.len(),
-                });
-            }
-        }
-    }
-
-    fn step(&mut self, previous: bool) {
-        let count = self.matches.len();
-        if count != 0 {
-            self.active = Some(match (self.active, previous) {
-                (None | Some(0), true) => count - 1,
-                (None, false) => 0,
-                (Some(index), true) => index - 1,
-                (Some(index), false) => (index + 1) % count,
-            });
-            self.reveal();
-        }
-    }
-
-    fn reveal(&self) {
-        if let Some(index) = self.active {
-            self.scroll
-                .scroll_to_item(self.matches[index].line, ScrollStrategy::Center);
-        }
-    }
-}
-
-impl InstanceWindow {
-    pub(super) fn prepare_logs_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let source = if self.page == Page::Log {
-            self.sync_console(cx);
-            Source::Console
-        } else {
-            Source::Other
-        };
-        let viewer = self.logs.viewer_mut(source);
-        if viewer.input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in log…"));
-            cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
-                let viewer = this.logs.viewer_mut(source);
-                match event {
-                    InputEvent::Change => viewer.set_query(input.read(cx).value().to_string()),
-                    InputEvent::PressEnter { shift, .. } => viewer.step(*shift),
-                    _ => return,
-                }
-                cx.notify();
-            })
-            .detach();
-            viewer.input = Some(input);
-        }
-    }
-
-    fn sync_console(&mut self, cx: &Context<Self>) {
-        let current = self
-            .app
-            .read(cx)
+    let current = {
+        let shared = state::lock(&s.shared);
+        shared
             .running
-            .get(&self.instance_id)
-            .map(|running| running.log.clone());
-        let unchanged = match (&current, &self.logs.console_log) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        let viewer = &mut self.logs.console;
-        if !unchanged {
-            viewer.replace(None);
-            viewer.status.clear();
-            self.logs.console_len = 0;
-            self.logs.console_log = current.clone();
-        }
-        if let Some(current) = current {
-            let Ok(log) = current.lock() else { return };
-            if self.logs.console_len == log.len() {
-                return;
-            }
-            let offset = viewer.lines.len();
-            Arc::make_mut(&mut viewer.lines).extend(
-                log[self.logs.console_len..]
-                    .iter()
-                    .flat_map(|line| line.split('\n'))
-                    .map(SharedString::from),
-            );
-            self.logs.console_len = log.len();
-            drop(log);
-            viewer.append_matches(offset);
-            if viewer.active.is_none() && !viewer.matches.is_empty() {
-                viewer.active = Some(0);
-                viewer.reveal();
-            }
-        }
+            .get(&s.instance_id)
+            .map(|running| running.log.clone())
+    };
+    let unchanged = match (&current, &console.log) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
+        console.viewer.replace(None);
+        console.viewer.status.clear();
+        console.len = 0;
+        console.log = current.clone();
+        console.show_crash_report = false;
+        state::lock(&s.shared).touch();
     }
-
-    pub(super) fn refresh_other_logs(&mut self, cx: &mut Context<Self>) {
-        let root = self
-            .app
-            .read(cx)
-            .instances
-            .get(&self.instance_id)
-            .filter(|instance| !instance.is_horizon())
-            .map(|instance| instance.game_root());
-        let name = self
-            .logs
-            .selected
-            .as_ref()
-            .map(|file| file.name().to_owned());
-        self.logs.revision += 1;
-        let revision = self.logs.revision;
-        self.logs.files.clear();
-        self.logs.selected = None;
-        self.logs.other.replace(None);
-        self.logs.other.status.clear();
-        let Some(root) = root else {
-            self.logs.files_status = "The Java instance no longer exists.".into();
-            return;
-        };
-        self.logs.files_status = "Loading logs…".into();
-        let task = self
-            .app
-            .read(cx)
-            .runtime
-            .handle()
-            .spawn_blocking(move || LogFile::list(&root));
-        cx.spawn(async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-            let _ = this.update(cx, |this, cx| {
-                if revision != this.logs.revision {
-                    return;
-                }
-                match result {
-                    Ok(files) => {
-                        let selected = name
-                            .as_ref()
-                            .and_then(|name| files.iter().find(|file| file.name() == name))
-                            .cloned();
-                        this.logs.files = files;
-                        this.logs.files_status.clear();
-                        if let Some(file) = selected {
-                            this.select_log(file, cx);
-                        }
-                    }
-                    Err(error) => this.logs.files_status = format!("Could not list logs: {error}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn select_log(&mut self, file: LogFile, cx: &mut Context<Self>) {
-        self.logs.revision += 1;
-        let revision = self.logs.revision;
-        self.logs.selected = Some(file.clone());
-        self.logs.other.replace(None);
-        self.logs.other.status = "Reading log…".into();
-        let task = self
-            .app
-            .read(cx)
-            .runtime
-            .handle()
-            .spawn_blocking(move || file.read());
-        cx.spawn(async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-            let _ = this.update(cx, |this, cx| {
-                if revision != this.logs.revision {
-                    return;
-                }
-                match result {
-                    Ok(text) => {
-                        this.logs.other.status.clear();
-                        this.logs.other.replace(Some(text));
-                    }
-                    Err(error) => this.logs.other.status = format!("Could not read log: {error}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn confirm_log_upload(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
-        let viewer = self.logs.viewer_mut(source);
-        if viewer.uploading || viewer.lines.is_empty() {
-            return;
-        }
-        let text = viewer.text();
-        let content_revision = viewer.content_revision;
-        viewer.uploading = true;
-        viewer.url = None;
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Upload this log to mclo.gs?",
-            Some("Anyone with the link can read it.\nKnown private data is redacted.\nOther private data may remain."),
-            &[
-                PromptButton::cancel("Cancel"),
-                PromptButton::new("Upload"),
-            ],
-            cx,
-        );
-        let runtime = self.app.read(cx).runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let confirmed = answer.await == Ok(1)
-                && this
-                    .update(cx, |this, cx| {
-                        let viewer = this.logs.viewer_mut(source);
-                        if viewer.content_revision != content_revision {
-                            return false;
-                        }
-                        viewer.status = "Uploading log…".into();
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-            let result = if confirmed {
-                Some(
-                    runtime
-                        .spawn(async move { upload_log(&text).await })
-                        .await
-                        .map_err(|error| error.to_string())
-                        .and_then(|result| result)
-                        .map(|url| url.to_string()),
-                )
-            } else {
-                None
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.logs
-                    .viewer_mut(source)
-                    .finish_upload(content_revision, result);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn confirm_log_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.logs.selected.clone() else {
-            return;
-        };
-        if self.logs.deleting || self.servers_running(cx) {
-            return;
-        }
-        self.logs.deleting = true;
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Delete {}?", file.name()),
-            Some("This permanently removes\nthe selected log."),
-            &[PromptButton::cancel("Cancel"), PromptButton::new("Delete")],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await != Ok(1) {
-                let _ = this.update(cx, |this, cx| {
-                    this.logs.deleting = false;
-                    cx.notify();
-                });
-                return;
-            }
-            let task = this.update(cx, |this, cx| -> Result<_, String> {
-                let app = this.app.read(cx);
-                let instance = app.instances.get(&this.instance_id)
-                    .filter(|instance| !instance.is_horizon() && instance.game_root() == file.game_root())
-                    .ok_or("The instance game folder changed.")?;
-                if !instance.root.join("instance.cfg").is_file() || this.servers_running(cx) {
-                    return Err("Stop Minecraft before deleting logs, and check that the instance still exists.".into());
-                }
-                let lock = crate::instance_lock::acquire(&app.paths, instance).map_err(|error| error.to_string())?;
-                Ok(app.runtime.handle().spawn_blocking(move || {
-                    let _lock = lock;
-                    file.delete().map_err(|error| error.to_string())
-                }))
-            });
-            let result = match task {
-                Ok(Ok(task)) => task.await.map_err(|error| error.to_string()).and_then(|result| result),
-                Ok(Err(error)) => Err(error),
-                Err(_) => return,
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.logs.deleting = false;
-                match result {
-                    Ok(()) => this.refresh_other_logs(cx),
-                    Err(error) => this.logs.files_status = format!("Could not delete log: {error}"),
-                }
-                cx.notify();
-            });
-        }).detach();
-        cx.notify();
-    }
-
-    pub(super) fn render_logs_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = crate::theme::Palette::get(cx);
-        let source = if self.page == Page::Log {
-            Source::Console
-        } else {
-            Source::Other
-        };
-        let viewer = self.logs.viewer(source);
-        let searchable = !viewer.matches.is_empty();
-        let empty = viewer.lines.is_empty();
-        let mut toolbar = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .p_2()
-            .child(
-                div()
-                    .w(px(155.))
-                    .child(Input::new(viewer.input.as_ref().unwrap())),
-            )
-            .child(
-                Button::new("previous-log-match")
-                    .label("Previous")
-                    .disabled(!searchable)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.logs.viewer_mut(source).step(true);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("next-log-match")
-                    .label("Next")
-                    .disabled(!searchable)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.logs.viewer_mut(source).step(false);
-                        cx.notify();
-                    })),
-            )
-            .child(div().text_size(px(12.)).child(if viewer.needle.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "{} / {}",
-                    viewer.active.map_or(0, |index| index + 1),
-                    viewer.matches.len()
-                )
-            }))
-            .child(
-                Button::new("copy-log")
-                    .label("Copy All")
-                    .disabled(empty)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let viewer = this.logs.viewer_mut(source);
-                        cx.write_to_clipboard(ClipboardItem::new_string(viewer.text()));
-                        viewer.status = "Log copied to clipboard.".into();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("upload-log")
-                    .label("Upload")
-                    .disabled(empty || viewer.uploading)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm_log_upload(source, window, cx)
-                    })),
-            );
-        if source == Source::Other {
-            toolbar = toolbar
-                .child(
-                    Button::new("refresh-logs")
-                        .label("Refresh")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.refresh_other_logs(cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("delete-log")
-                        .label("Delete")
-                        .disabled(
-                            self.logs.selected.is_none()
-                                || self.logs.deleting
-                                || self.servers_running(cx),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.confirm_log_delete(window, cx)),
-                        ),
-                );
-        }
-        let mut page = div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                self.page_header(
-                    cx,
-                    if source == Source::Console {
-                        "Console output"
-                    } else {
-                        "Other Logs · logs/"
-                    }
-                    .into(),
-                ),
-            )
-            .child(toolbar);
-        if !viewer.status.is_empty() {
-            page = page.child(
-                div()
-                    .px_2()
-                    .pb_1()
-                    .text_size(px(12.))
-                    .child(viewer.status.clone()),
-            );
-        }
-        if let Some(url) = &viewer.url {
-            let open = url.clone();
-            let copy = url.clone();
-            page =
-                page.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .pb_2()
-                        .child(
-                            Button::new("open-log-url")
-                                .label(url.clone())
-                                .on_click(move |_, _, cx| cx.open_url(&open)),
-                        )
-                        .child(Button::new("copy-log-url").label("Copy Link").on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                                this.logs.viewer_mut(source).status =
-                                    "Link copied to clipboard.".into();
-                                cx.notify();
-                            }),
-                        )),
-                );
-        }
-        let document = if empty {
-            div()
-                .flex_1()
-                .p_3()
-                .child(if source == Source::Console {
-                    "No console output yet. Launch the instance to see its log."
-                } else if self.logs.selected.is_some() {
-                    "No log contents to display."
+    if let Some(current) = current {
+        let new_entries: Vec<String> = match current.lock() {
+            Ok(log) => {
+                if console.len == log.len() {
+                    Vec::new()
                 } else {
-                    "Select a log to view it."
-                })
-                .into_any_element()
-        } else {
-            let lines = viewer.lines.clone();
-            let matches = viewer.matches.clone();
-            let active = viewer.active;
-            uniform_list("log-document", lines.len(), move |range, _, _| {
-                range
-                    .map(|index| {
-                        let start = matches.partition_point(|hit| hit.line < index);
-                        let end = matches.partition_point(|hit| hit.line <= index);
-                        let highlights = (start..end).map(|hit| {
-                            (
-                                matches[hit].bytes.clone(),
-                                HighlightStyle {
-                                    background_color: Some(
-                                        if active == Some(hit) {
-                                            palette.warning
-                                        } else {
-                                            palette.warning_bg
-                                        }
-                                        .into(),
-                                    ),
-                                    color: Some(
-                                        if active == Some(hit) {
-                                            palette.base
-                                        } else {
-                                            palette.text
-                                        }
-                                        .into(),
-                                    ),
-                                    ..Default::default()
-                                },
-                            )
-                        });
-                        div().h(px(18.)).px_2().whitespace_nowrap().child(
-                            StyledText::new(lines[index].clone()).with_highlights(highlights),
-                        )
-                    })
-                    .collect()
-            })
-            .track_scroll(&viewer.scroll)
-            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .bg(palette.base)
-            .text_color(palette.base_text)
-            .font_family("monospace")
-            .text_size(px(12.))
-            .text_color(palette.base_text)
-            .into_any_element()
+                    let entries = log[console.len..].to_vec();
+                    console.len = log.len();
+                    entries
+                }
+            }
+            Err(_) => Vec::new(),
         };
-        if source == Source::Console {
-            return page.child(document).into_any_element();
+        if !new_entries.is_empty() {
+            console.viewer.extend(&new_entries);
+            // Live log growth must trigger a redraw even when the window is
+            // otherwise idle (`poll`'s `changed` only tracks `shared.revision`).
+            state::lock(&s.shared).touch();
         }
-        if !self.logs.files_status.is_empty() {
-            page = page.child(
-                div()
-                    .px_2()
-                    .pb_1()
-                    .text_size(px(12.))
-                    .child(self.logs.files_status.clone()),
-            );
-        }
-        let files = div()
-            .id("log-files")
-            .w(px(200.))
-            .flex_shrink_0()
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(palette.border)
-            .children(
-                self.logs
-                    .files
-                    .is_empty()
-                    .then(|| div().p_2().child("No log files.")),
-            )
-            .children(self.logs.files.iter().enumerate().map(|(index, file)| {
-                let selected = self.logs.selected.as_ref() == Some(file);
-                let file = file.clone();
-                div()
-                    .id(("log-file", index))
-                    .p_2()
-                    .cursor_pointer()
-                    .text_ellipsis()
-                    .bg(if selected {
-                        palette.selection
-                    } else {
-                        palette.panel
-                    })
-                    .hover(|style| style.bg(palette.hover))
-                    .child(file.name().to_owned())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_log(file.clone(), cx);
-                        cx.notify();
-                    }))
-            }));
-        page.child(div().flex_1().min_h_0().flex().child(files).child(document))
-            .into_any_element()
+    }
+
+    console.viewer.poll();
+    if console.viewer.drain_upload() {
+        state::lock(&s.shared).touch();
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Viewer;
+fn crash_info(s: &InstanceWin) -> Option<Arc<CrashInfo>> {
+    let crash = {
+        let shared = state::lock(&s.shared);
+        shared.running.get(&s.instance_id)?.crash.clone()
+    };
+    let info = crash.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    info
+}
 
-    #[test]
-    fn replacing_or_clearing_a_log_discards_its_share_link() {
-        let mut viewer = Viewer::default();
-        for replacement in [None, Some("another log")] {
-            viewer.replace(Some("shared log".into()));
-            viewer.url = Some("https://mclo.gs/Test123".into());
-            viewer.replace(replacement.map(str::to_owned));
-            assert!(viewer.url.is_none());
-        }
+fn combined_crash_reports(info: &CrashInfo) -> String {
+    if info.reports.len() == 1 {
+        return info.reports[0].text.clone();
     }
+    info.reports
+        .iter()
+        .map(|report| format!("---- {} ----\n{}", report.name, report.text))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
 
-    #[test]
-    fn a_previous_logs_upload_cannot_restore_its_share_link() {
-        let mut viewer = Viewer::default();
-        viewer.replace(Some("shared log".into()));
-        let previous_revision = viewer.content_revision;
-        viewer.uploading = true;
-        viewer.replace(Some("another log".into()));
-        viewer.status = "Current log status".into();
-        viewer.finish_upload(previous_revision, Some(Ok("https://mclo.gs/Old123".into())));
-        assert!(!viewer.uploading);
-        assert!(viewer.url.is_none());
-        assert_eq!(viewer.status, "Current log status");
+fn current_crash_report_text(s: &InstanceWin) -> Option<String> {
+    let info = crash_info(s)?;
+    (!info.reports.is_empty()).then(|| combined_crash_reports(&info))
+}
 
-        viewer.finish_upload(
-            viewer.content_revision,
-            Some(Ok("https://mclo.gs/Current123".into())),
+fn queue_crash_report_upload(s: &mut InstanceWin) {
+    let Some(text) = current_crash_report_text(s) else {
+        return;
+    };
+    let console = &mut s.other_logs.console;
+    if console.viewer.uploading || console.upload_confirm.is_some() {
+        return;
+    }
+    let revision = console.viewer.content_revision;
+    console.upload_confirm = Some((revision, text));
+}
+
+fn copy_crash_report(s: &mut InstanceWin, tx: &mut Tx) {
+    let Some(text) = current_crash_report_text(s) else {
+        return;
+    };
+    tx.copy(text);
+    s.other_logs.console.viewer.status = "Crash report copied to clipboard.".into();
+}
+
+fn start_console_upload(s: &mut InstanceWin) {
+    let Some((rev, text)) = s.other_logs.console.upload_confirm.take() else {
+        return;
+    };
+    let viewer = &mut s.other_logs.console.viewer;
+    if viewer.uploading || text.trim().is_empty() {
+        return;
+    }
+    viewer.uploading = true;
+    viewer.upload_rev = rev;
+    viewer.url = None;
+    viewer.status = "Uploading log…".into();
+    let slot = state::task_slot::<(u64, Result<String, String>)>();
+    viewer.upload_slot = Some(slot.clone());
+    let handle = s.shared.clone();
+    let runtime = state::lock(&s.shared).runtime.clone();
+    runtime.spawn(async move {
+        let result = upload_log(&text)
+            .await
+            .map(|url| url.to_string())
+            .map_err(|error| error);
+        *state::slot_lock(&slot) = Some((rev, result));
+        state::wake(&handle);
+    });
+}
+
+fn step_match(s: &mut InstanceWin, previous: bool, tx: &mut Tx) {
+    if let Some(line) = s.other_logs.console.viewer.step(previous) {
+        tx.scroll_into_view(format!("log-line-{line}"));
+    }
+}
+
+fn console_viewer(s: &InstanceWin) -> &Viewer {
+    &s.other_logs.console.viewer
+}
+
+/// The scrollable log document. `viewer_of` selects which viewer the
+/// `virtual_rows` builder reads (the closures only receive `&InstanceWin`).
+pub(crate) fn document(
+    viewer: &Viewer,
+    viewer_of: fn(&InstanceWin) -> &Viewer,
+    follow: bool,
+    empty_message: &str,
+    p: &Palette,
+) -> El {
+    if viewer.lines.is_empty() {
+        return col()
+            .key("log-empty")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .padding(12.0)
+            .child(text(empty_message.to_owned()).font(type_::BODY).color(p.muted_text));
+    }
+    let spec = if follow {
+        ScrollSpec::stick_bottom()
+    } else {
+        ScrollSpec::default()
+    };
+    let mut scroll = col()
+        .key("log-scroll")
+        .scroll(spec)
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .fill(p.base);
+    if !viewer.wrap {
+        // Unwrapped lines keep their natural width and scroll sideways.
+        scroll = scroll.scroll_xy();
+    }
+    let count = viewer.lines.len();
+    let version = (count, viewer.content_revision, viewer.wrap);
+    let palette = p.clone();
+    scroll.child(
+        col()
+            .key("log-rows")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                18.0,
+                |_s: &InstanceWin, i| Cow::Owned(format!("log-line-{i}")),
+                move |s: &InstanceWin, i| viewer::line_el(viewer_of(s), i, &palette),
+            )
+            .virtual_rows_version(version),
+    )
+}
+
+/// Status line and share-link row shared by both log viewers.
+/// `viewer_of_mut` selects which viewer "Copy Link" writes its status into.
+pub(crate) fn status_and_url(
+    viewer: &Viewer,
+    viewer_of_mut: for<'a> fn(&'a mut InstanceWin) -> &'a mut Viewer,
+    p: &Palette,
+) -> El {
+    let mut col_el = col().key("log-meta").w_full().gap(2.0);
+    if !viewer.status.is_empty() {
+        col_el = col_el.child(
+            text(viewer.status.clone())
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text),
         );
-        assert_eq!(viewer.url.as_deref(), Some("https://mclo.gs/Current123"));
     }
+    if let Some(url) = &viewer.url {
+        let open_url = url.clone();
+        let copy_url = url.clone();
+        col_el = col_el.child(
+            row()
+                .key("log-url-row")
+                .gap(8.0)
+                .center_y()
+                .child(viewer::button_tx(
+                    "open-log-url",
+                    url.clone(),
+                    p,
+                    true,
+                    move |_s: &mut InstanceWin, tx: &mut Tx| {
+                        let _ = tx.open_url(&open_url);
+                    },
+                ))
+                .child(viewer::button_tx("copy-log-url", "Copy Link", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
+                    tx.copy(copy_url.clone());
+                    viewer_of_mut(s).status = "Link copied to clipboard.".into();
+                })),
+        );
+    }
+    col_el
+}
 
-    #[test]
-    fn search_keeps_utf8_ranges_and_wraps_in_both_directions() {
-        let mut viewer = Viewer::default();
-        let text = "🌲 First error\r\nNext: ERROR, error\n";
-        viewer.replace(Some(text.into()));
-        viewer.set_query("Error".into());
-        assert_eq!(viewer.text(), text);
-        assert_eq!(viewer.matches.len(), 3);
-        let first = &viewer.matches[0];
-        assert_eq!(&viewer.lines[first.line][first.bytes.clone()], "error");
-        assert_eq!(viewer.active, Some(0));
-        viewer.step(true);
-        assert_eq!(viewer.active, Some(2));
-        viewer.step(false);
-        assert_eq!(viewer.active, Some(0));
-        viewer.set_query("missing".into());
-        assert_eq!(viewer.active, None);
+pub(crate) fn console_viewer_mut(s: &mut InstanceWin) -> &mut Viewer {
+    &mut s.other_logs.console.viewer
+}
+
+fn crash_banner(s: &InstanceWin, info: &CrashInfo, p: &Palette) -> El {
+    let expanded = s.other_logs.console.show_crash_report;
+    let has_reports = !info.reports.is_empty();
+    let detail = if has_reports {
+        let names = info
+            .reports
+            .iter()
+            .map(|report| report.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Crash report{}: {names}",
+            if info.reports.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        "Minecraft did not write a crash report file.".to_string()
+    };
+    let mut banner = col()
+        .key("crash-banner")
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(6.0)
+        .fill(p.danger.alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.danger)
+        .child(
+            col()
+                .key("crash-summary")
+                .gap(2.0)
+                .child(text("Minecraft crashed").font(type_::TITLE).color(p.danger))
+                .child(
+                    text(info.reason.clone())
+                        .font(type_::BODY)
+                        .color(p.text)
+                        .wrap_anywhere(),
+                ),
+        )
+        .child(
+            text(detail)
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text)
+                .wrap_anywhere(),
+        );
+    if has_reports {
+        let uploading = s.other_logs.console.viewer.uploading;
+        banner = banner.child(
+            row()
+                .key("crash-actions")
+                .gap(8.0)
+                .flex_wrap()
+                .child(ui::button(
+                    "toggle-crash-report",
+                    if expanded { "Hide crash report" } else { "View crash report" },
+                    p,
+                    true,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.console.show_crash_report = !s.other_logs.console.show_crash_report;
+                    },
+                ))
+                .child(viewer::button_tx(
+                    "copy-crash-report",
+                    "Copy Crash Report",
+                    p,
+                    true,
+                    |s: &mut InstanceWin, tx: &mut Tx| copy_crash_report(s, tx),
+                ))
+                .child(ui::button(
+                    "upload-crash-report",
+                    "Upload to mclo.gs",
+                    p,
+                    !uploading,
+                    |s: &mut InstanceWin| queue_crash_report_upload(s),
+                )),
+        );
     }
+    if expanded && has_reports {
+        banner = banner.child(
+            col()
+                .key("crash-report-text")
+                .w_full()
+                .h(220.0)
+                .fill(p.base)
+                .border(1.0, p.border)
+                .radius(6.0)
+                .padding(8.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    text(combined_crash_reports(info))
+                        .font(type_::MONO_CAPTION)
+                        .color(p.text)
+                        .wrap_anywhere(),
+                ),
+        );
+    }
+    banner
+}
+
+pub fn view(s: &InstanceWin, p: &Palette) -> El {
+    let viewer = &s.other_logs.console.viewer;
+    let searchable = !viewer.matches.is_empty();
+    let empty = viewer.lines.is_empty();
+    let follow = s.log_follow;
+    let crash = crash_info(s);
+
+    let toolbar = row()
+        .key("log-toolbar")
+        .w_full()
+        .px(8.0)
+        .py(4.0)
+        .gap(8.0)
+        .center_y()
+        .flex_wrap()
+        .child(
+            text_input(&viewer.query, type_::LABEL)
+                .key("log-search")
+                .single_line()
+                .placeholder("Find in log…", p.muted_text)
+                .w(160.0)
+                .h(28.0)
+                .px(6.0)
+                .border(1.0, p.border)
+                .radius(6.0)
+                .on_edit(|s: &mut InstanceWin| &mut s.other_logs.console.viewer.query)
+                .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
+        )
+        .child(viewer::button_tx("prev-log-match", "Previous", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
+            step_match(s, true, tx);
+        }))
+        .child(viewer::button_tx("next-log-match", "Next", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
+            step_match(s, false, tx);
+        }))
+        .child(
+            text(viewer.match_count_label())
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text),
+        )
+        .child(viewer::button_tx("copy-log", "Copy All", p, !empty, |s: &mut InstanceWin, tx: &mut Tx| {
+            let viewer = &mut s.other_logs.console.viewer;
+            tx.copy(viewer.text());
+            viewer.status = "Log copied to clipboard.".into();
+        }))
+        .child(viewer::button_tx("upload-log", "Upload", p, !empty && !viewer.uploading, |s: &mut InstanceWin, _tx: &mut Tx| {
+            let viewer = &s.other_logs.console.viewer;
+            if viewer.uploading || viewer.lines.is_empty() {
+                return;
+            }
+            let rev = viewer.content_revision;
+            let text_snapshot = viewer.text();
+            s.other_logs.console.upload_confirm = Some((rev, text_snapshot));
+        }))
+        .child(ui::button("log-wrap", if viewer.wrap { "Unwrap" } else { "Wrap" }, p, true, |s: &mut InstanceWin| {
+            s.other_logs.console.viewer.wrap = !s.other_logs.console.viewer.wrap;
+        }))
+        .child(ui::button("log-follow", if follow { "Following" } else { "Follow" }, p, true, |s: &mut InstanceWin| {
+            s.log_follow = !s.log_follow;
+        }));
+
+    let mut page = col()
+        .key("log-page")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(p.window)
+        .child(
+            row()
+                .key("log-header")
+                .w_full()
+                .h(36.0)
+                .px(12.0)
+                .center_y()
+                .fill(p.panel)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+                .child(text("Console output").font(type_::TITLE).color(p.text)),
+        );
+    if let Some(info) = crash.as_ref().map(|info| &**info) {
+        page = page.child(crash_banner(s, info, p));
+    }
+    page = page
+        .child(toolbar)
+        .child(status_and_url(viewer, console_viewer_mut, p))
+        .child(document(viewer, console_viewer, follow, "No console output yet. Launch the instance to see its log.", p));
+
+    if s.other_logs.console.upload_confirm.is_some() {
+        page = page.child(upload_confirm_overlay(s, p));
+    }
+    page
+}
+
+fn upload_confirm_overlay(_s: &InstanceWin, p: &Palette) -> El {
+    let content = col()
+        .key("upload-confirm")
+        .gap(10.0)
+        .child(text("Upload this log to mclo.gs?").font(type_::TITLE).color(p.text))
+        .child(
+            text("Anyone with the link can read it.\nKnown private data is redacted.\nOther private data may remain.")
+                .font(type_::BODY)
+                .color(p.secondary_text),
+        )
+        .child(
+            row()
+                .key("upload-confirm-buttons")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(ui::button("upload-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
+                    s.other_logs.console.upload_confirm = None;
+                }))
+                .child(ui::button("upload-confirm", "Upload", p, true, |s: &mut InstanceWin| {
+                    start_console_upload(s);
+                })),
+        );
+    ui::modal_backdrop::<InstanceWin>(content, p, 420.0, |s: &mut InstanceWin| {
+        s.other_logs.console.upload_confirm = None;
+    })
 }
