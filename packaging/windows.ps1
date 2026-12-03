@@ -6,7 +6,7 @@ Copy-Item $Binary staging-msi\spectra.exe
 Copy-Item packaging\spectra.wxs staging-msi\spectra.wxs
 $env:VERSION = $Version
 $wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
-& "$wix\candle.exe" staging-msi\spectra.wxs -out staging-msi\spectra.wixobj
+& "$wix\candle.exe" -arch x64 staging-msi\spectra.wxs -out staging-msi\spectra.wixobj
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & "$wix\light.exe" staging-msi\spectra.wixobj -out "$OutDir\spectra-$Version-windows-$Arch.msi"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
