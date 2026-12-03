@@ -403,7 +403,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                         .child(text(if s.local { "FTB App Import" } else { "FTB Modpacks" }).font(TITLE).color(p.text))
                         .child(
                             text(if s.local {
-                                "Bring your worlds, settings and playtime into Prism."
+                                "Bring your worlds, settings and playtime into Spectra Launcher."
                             } else {
                                 "Discover your next adventure. Install a pack directly from Feed The Beast."
                             })

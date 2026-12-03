@@ -1,4 +1,4 @@
-//! prism-rs: PrismLauncher rewritten in Rust with Rune.
+//! Spectra Launcher: a Minecraft launcher written in Rust with Rune.
 
 mod accounts_window;
 mod atlauncher_cli;
@@ -136,7 +136,7 @@ fn main() {
         std::process::exit(code);
     }
 
-    if let Err(error) = rune::set_app_icon(include_bytes!("assets/prism-icon.png").as_slice()) {
+    if let Err(error) = rune::set_app_icon(include_bytes!("assets/spectra-icon.png").as_slice()) {
         tracing::warn!("could not set the application icon: {error}");
     }
     let shared = state::Shared::new().handle();

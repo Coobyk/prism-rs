@@ -151,7 +151,7 @@ pub fn spec(_shared: SharedHandle) -> AppSpec<MainWin> {
         setup: Some(MainWin::setup),
         poll: Some(MainWin::poll),
         on_key: Some(shortcuts::on_key),
-        ..AppSpec::new("prism-rs", (1000.0, 640.0), move || unreachable!(), view)
+        ..AppSpec::new("Spectra Launcher", (1000.0, 640.0), move || unreachable!(), view)
     }
 }
 

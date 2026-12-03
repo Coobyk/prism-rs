@@ -65,7 +65,7 @@ fn overview(p: &Palette) -> El {
         .child(
             col()
                 .gap(4.0)
-                .child(text("prism-rs").font(type_::TITLE).color(p.text))
+                .child(text("Spectra Launcher").font(type_::TITLE).color(p.text))
                 .child(
                     text("A Minecraft launcher inspired by Prism Launcher, built in Rust and Rune.")
                         .font(type_::BODY)
@@ -87,11 +87,11 @@ fn credits(p: &Palette) -> El {
         .key("about-credits")
         .gap(16.0)
         .child(
-            section("prism-rs", "Created by Coobyk and open-source contributors.", p)
+            section("Spectra Launcher", "Created by Coobyk and open-source contributors.", p)
                 .child(link("prism-rs-contributors", "https://github.com/Coobyk/prism-rs/graphs/contributors", p)),
         )
         .child(
-            section("Prism Launcher", "Thanks to the team and community that inspired prism-rs.", p)
+            section("Prism Launcher", "Thanks to the team and community that inspired Spectra Launcher.", p)
                 .child(link("prism-contributors", UPSTREAM_CREDITS, p)),
         )
         .child(
@@ -170,7 +170,7 @@ pub fn content(s: &MainWin, p: &Palette) -> El {
             row()
                 .key("about-title-row")
                 .w_full()
-                .child(text("About prism-rs").font(type_::TITLE).color(p.text))
+                .child(text("About Spectra Launcher").font(type_::TITLE).color(p.text))
                 .child(tabs),
         )
         .child(

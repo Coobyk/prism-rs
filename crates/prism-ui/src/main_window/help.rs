@@ -41,11 +41,11 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         .item(link_item("Prism Launcher Reddit", "https://prismlauncher.org/reddit"))
         .separator()
         .item(link_item("Prism Launcher News", "https://prismlauncher.org/news/"))
-        .item(link_item("prism-rs Changelog", "https://github.com/Coobyk/prism-rs/commits/main/"))
-        .item(link_item("prism-rs Help", "https://github.com/Coobyk/prism-rs#readme"))
+        .item(link_item("Spectra Launcher Changelog", "https://github.com/Coobyk/prism-rs/commits/main/"))
+        .item(link_item("Spectra Launcher Help", "https://github.com/Coobyk/prism-rs#readme"))
         .item(link_item("Prism Launcher Wiki", "https://prismlauncher.org/wiki/"))
         .separator()
-        .item(MenuItem::new(locale.text("About prism-rs")).on_select(|s: &mut MainWin| {
+        .item(MenuItem::new(locale.text("About Spectra Launcher")).on_select(|s: &mut MainWin| {
             s.help_open = false;
             s.about_tab = Some(0);
         }))

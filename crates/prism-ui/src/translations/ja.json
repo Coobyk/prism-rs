@@ -3,7 +3,6 @@
   "(find on PATH)": "（PATH から検索）",
   "(optional)": "（省略可）",
   "API Keys": "API キー",
-  "About prism-rs": "prism-rs について",
   "Accounts": "アカウント",
   "Add Instance": "起動構成を追加",
   "Add an instance to get started": "まず起動構成を追加してください",
@@ -95,8 +94,6 @@
   "Window width": "ウィンドウの幅",
   "e.g. -Dexample=value": "例：-Dexample=value",
   "not found": "見つかりません",
-  "prism-rs Changelog": "prism-rs の変更履歴",
-  "prism-rs Help": "prism-rs のヘルプ",
   "{0} is ready to use.": "{0} を使用できます。",
   "{0} — not set up; Settings → External Tools": "{0} — 未設定：設定 → 外部ツール",
   "{0} • Crashed: {1}": "{0} • クラッシュ：{1}",
@@ -104,5 +101,8 @@
   "{0} • Preparing…": "{0} • 準備中…",
   "{0} • Running": "{0} • 実行中",
   "{0}h {1}m": "{0}時間{1}分",
-  "{0}m": "{0}分"
+  "{0}m": "{0}分",
+  "About Spectra Launcher": "Spectra Launcher について",
+  "Spectra Launcher Changelog": "Spectra Launcher の変更履歴",
+  "Spectra Launcher Help": "Spectra Launcher のヘルプ"
 }
