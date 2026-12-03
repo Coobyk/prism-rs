@@ -3,8 +3,8 @@ name: build
 on:
   push:
     branches: [main, rune-rewrite]
-    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -70,25 +70,55 @@ jobs:
       - name: Test prism-ui
         run: cargo test -p prism-ui --bin prism-rs --target ${{ matrix.target }} --locked
 
-  create-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  version:
+    needs: check-test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Create release if needed
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release create "${{ github.ref_name }}" --generate-notes --verify-tag
-          fi
+          set -euo pipefail
+          git fetch --tags --force
+          current=$(sed -n '0,/^version = "[0-9.]*"/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -1)
+          base=${latest#v}
+          [ -n "$base" ] || base=$current
+          major=$(printf '%s' "$base" | cut -d. -f1)
+          minor=$(printf '%s' "$base" | cut -d. -f2)
+          patch=$(printf '%s' "$base" | cut -d. -f3)
+          version="$major.$minor.$((patch + 1))"
+          tag="v$version"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag "$tag"
+          git push origin "$tag"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  create-release:
+    needs: version
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "v${{ needs.version.outputs.version }}" --generate-notes --verify-tag || gh release view "v${{ needs.version.outputs.version }}" >/dev/null
 
   release:
     name: ${{ matrix.name }} release
-    needs: [check-test, create-release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, create-release]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ${{ matrix.os }}
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: v${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -130,6 +160,15 @@ jobs:
             libxrender-dev libxcb-icccm4-dev libxcb-image0-dev \
             libxcb-keysyms1-dev libxcb-util-dev libxcb-xkb-dev
 
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd binutils
+
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install wixtoolset --version 3.14.1 -y --no-progress
+
       - name: Cache cargo registry and build artifacts
         uses: actions/cache@v4
         with:
@@ -140,25 +179,31 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.target }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-release-
 
+      - name: Stamp release version
+        shell: bash
+        run: sed -i '0,/^version = "[0-9.]*"/s//version = "${{ needs.version.outputs.version }}"/' Cargo.toml
+
       - name: Build release binary
-        run: cargo build --release -p prism-ui --target ${{ matrix.target }} --locked
+        run: cargo build --release -p prism-ui --target ${{ matrix.target }}
         shell: bash
 
-      - name: Package Unix release
-        if: runner.os != 'Windows'
+      - name: Package Linux releases
+        if: runner.os == 'Linux'
+        shell: bash
+        run: packaging/linux.sh "target/${{ matrix.target }}/release/prism-rs" "$VERSION" x86_64 dist "$GITHUB_WORKSPACE"
+
+      - name: Package macOS release
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          mkdir -p staging dist
-          cp "target/${{ matrix.target }}/release/prism-rs" staging/spectra
-          tar -C staging -czf "dist/spectra-${TAG}-${{ matrix.asset }}.tar.gz" spectra
+          arch=x86_64
+          [ "${{ matrix.target }}" = aarch64-apple-darwin ] && arch=aarch64
+          packaging/macos.sh "target/${{ matrix.target }}/release/prism-rs" "$VERSION" "$arch" dist
 
-      - name: Package Windows release
+      - name: Package Windows releases
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force staging, dist | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\prism-rs.exe" "staging\spectra.exe"
-          Compress-Archive -Path "staging\spectra.exe" -DestinationPath "dist\spectra-${{ env.TAG }}-${{ matrix.asset }}.zip" -Force
+        run: packaging\windows.ps1 -Binary "target\${{ matrix.target }}\release\prism-rs.exe" -Version "${{ needs.version.outputs.version }}" -Arch x86_64 -OutDir dist
 
       - name: Upload release asset
         env:

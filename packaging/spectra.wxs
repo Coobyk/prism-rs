@@ -1,0 +1,21 @@
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Spectra Launcher" Language="1033" Version="$(env.VERSION)" Manufacturer="Spectra Launcher Contributors" UpgradeCode="7d7f5c90-8e6f-49cf-8d6b-4759955c15a2">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Spectra Launcher is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Feature Id="ProductFeature" Title="Spectra Launcher" Level="1">
+      <ComponentRef Id="SpectraExecutable" />
+    </Feature>
+  </Product>
+  <Fragment>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Spectra Launcher">
+          <Component Id="SpectraExecutable" Guid="46d46fc1-9339-44c3-b1b6-b9b851bc034f" Win64="yes">
+            <File Id="SpectraExe" Source="spectra.exe" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+  </Fragment>
+</Wix>
