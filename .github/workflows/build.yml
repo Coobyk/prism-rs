@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -181,7 +184,15 @@ jobs:
 
       - name: Stamp release version
         shell: bash
-        run: sed -i '0,/^version = "[0-9.]*"/s//version = "${{ needs.version.outputs.version }}"/' Cargo.toml
+        run: |
+          python3 - "$VERSION" <<'PY'
+          import re
+          import sys
+          path = 'Cargo.toml'
+          text = open(path).read()
+          text = re.sub(r'(?m)^version = "[0-9.]+"', f'version = "{sys.argv[1]}"', text, count=1)
+          open(path, 'w').write(text)
+          PY
 
       - name: Build release binary
         run: cargo build --release -p prism-ui --target ${{ matrix.target }}
