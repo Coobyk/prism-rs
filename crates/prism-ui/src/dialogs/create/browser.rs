@@ -81,7 +81,7 @@ pub(super) fn start_for_page(s: &mut crate::main_window::MainWin, page: Page) {
         Page::Ftb => super::ftb::start_catalog(s, false),
         Page::Technic => super::technic::start_initial_search(s),
         Page::AtLauncher => super::atlauncher::start_list(s),
-        Page::Custom | Page::Import => {}
+        Page::Custom | Page::Import | Page::Horizon | Page::Sunrise => {}
     }
 }
 
@@ -90,7 +90,7 @@ pub(super) fn selection_valid(d: &CreateInstance, page: Page) -> bool {
         Page::Ftb => super::ftb::valid(d),
         Page::Technic => super::technic::valid(d),
         Page::AtLauncher => super::atlauncher::valid(d),
-        Page::Custom | Page::Import => false,
+        Page::Custom | Page::Import | Page::Horizon | Page::Sunrise => false,
     }
 }
 
@@ -102,7 +102,7 @@ pub(super) fn confirm(s: &mut crate::main_window::MainWin, page: Page) -> bool {
         Page::Ftb => super::ftb::confirm(s),
         Page::Technic => super::technic::confirm(s),
         Page::AtLauncher => super::atlauncher::confirm(s),
-        Page::Custom | Page::Import => false,
+        Page::Custom | Page::Import | Page::Horizon | Page::Sunrise => false,
     }
 }
 

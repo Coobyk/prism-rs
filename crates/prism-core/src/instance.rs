@@ -2,7 +2,8 @@
 //! and the instance list. Mirrors PrismLauncher's `BaseInstance` +
 //! `InstanceList` (minus Qt model machinery, which the UI layer provides).
 
-use crate::horizon::{HorizonInstance, mark_link};
+use crate::horizon::{mark_link as mark_horizon_link, HorizonInstance};
+use crate::sunrise::{mark_link as mark_sunrise_link, SunriseInstance};
 use crate::ini::IniFile;
 use crate::Paths;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub enum InstanceKind {
     Java,
     Horizon { id: String, home: PathBuf, token: Option<uuid::Uuid> },
+    Sunrise { id: String, home: PathBuf, token: Option<uuid::Uuid> },
 }
 
 /// A Prism instance directory, holding a Java game or a link to a Horizon game.
@@ -75,6 +77,14 @@ impl Instance {
             }
             let token = cfg.get("HorizonLinkToken").and_then(|value| value.parse().ok());
             InstanceKind::Horizon { id: id.to_string(), home, token }
+        } else if cfg.get("InstanceType") == Some("Sunrise") {
+            let home = PathBuf::from(cfg.get("SunriseGameHome")?);
+            let id = cfg.get("SunriseInstanceId")?;
+            if !home.is_absolute() || id.is_empty() {
+                return None;
+            }
+            let token = cfg.get("SunriseLinkToken").and_then(|value| value.parse().ok());
+            InstanceKind::Sunrise { id: id.to_string(), home, token }
         } else {
             InstanceKind::Java
         };
@@ -94,7 +104,7 @@ impl Instance {
     /// The Minecraft game directory. PrismLauncher (and MultiMC) use
     /// `minecraft` on Linux/Windows; older layouts may have `.minecraft`.
     pub fn game_root(&self) -> PathBuf {
-        if let InstanceKind::Horizon { home, .. } = &self.kind {
+        if let InstanceKind::Horizon { home, .. } | InstanceKind::Sunrise { home, .. } = &self.kind {
             return home.clone();
         }
         let mc = self.root.join("minecraft");
@@ -106,11 +116,28 @@ impl Instance {
     }
 
     pub fn mods_dir(&self) -> PathBuf {
-        self.game_root().join(if self.is_horizon() { "horizon-mods" } else { "mods" })
+        self.game_root().join(if self.is_horizon() { "horizon-mods" } else if self.is_sunrise() { "sunrise-mods" } else { "mods" })
     }
 
     pub fn is_horizon(&self) -> bool {
         matches!(self.kind, InstanceKind::Horizon { .. })
+    }
+
+    pub fn is_sunrise(&self) -> bool {
+        matches!(self.kind, InstanceKind::Sunrise { .. })
+    }
+
+    /// An instance owned and launched by an external Rust-game launcher.
+    pub fn is_external(&self) -> bool {
+        self.is_horizon() || self.is_sunrise()
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            InstanceKind::Java => "Java",
+            InstanceKind::Horizon { .. } => "Horizon",
+            InstanceKind::Sunrise { .. } => "Sunrise",
+        }
     }
 
     pub fn save_horizon_home(&mut self, new_home: PathBuf) -> std::io::Result<()> {
@@ -127,6 +154,25 @@ impl Instance {
             Ok(())
         })?;
         if let InstanceKind::Horizon { home, .. } = &mut self.kind {
+            *home = new_home;
+        }
+        Ok(())
+    }
+
+    pub fn save_sunrise_home(&mut self, new_home: PathBuf) -> std::io::Result<()> {
+        let InstanceKind::Sunrise { id, token, .. } = &self.kind else {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Not a Sunrise link"));
+        };
+        self.edit_config(|cfg| {
+            if cfg.get("SunriseInstanceId") != Some(id.as_str())
+                || cfg.get("SunriseLinkToken").and_then(|value| value.parse().ok()) != *token
+            {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Sunrise link changed"));
+            }
+            cfg.set("SunriseGameHome", new_home.to_string_lossy().into_owned());
+            Ok(())
+        })?;
+        if let InstanceKind::Sunrise { home, .. } = &mut self.kind {
             *home = new_home;
         }
         Ok(())
@@ -190,6 +236,14 @@ impl Instance {
                 cfg.set("HorizonGameHome", home.to_string_lossy().into_owned());
                 if let Some(token) = token {
                     cfg.set("HorizonLinkToken", token.to_string());
+                }
+            }
+            InstanceKind::Sunrise { id, home, token } => {
+                cfg.set("InstanceType", "Sunrise");
+                cfg.set("SunriseInstanceId", id.as_str());
+                cfg.set("SunriseGameHome", home.to_string_lossy().into_owned());
+                if let Some(token) = token {
+                    cfg.set("SunriseLinkToken", token.to_string());
                 }
             }
         }
@@ -327,13 +381,31 @@ impl InstanceList {
     }
 
     pub fn link_horizon(paths: &Paths, horizon: HorizonInstance) -> std::io::Result<Instance> {
-        let token = mark_link(&horizon.home)?;
+        let token = mark_horizon_link(&horizon.home)?;
         let dir = unique_dir_name(paths.instances_dir(), &horizon.name);
         let inst = Instance {
             id: dir.file_name().unwrap().to_string_lossy().to_string(),
             kind: InstanceKind::Horizon { id: horizon.id, home: horizon.home, token: Some(token) },
             root: dir,
             name: horizon.name,
+            icon_key: "default".to_string(),
+            notes: String::new(),
+            total_time_played: 0,
+            last_launch: 0,
+            group: None,
+        };
+        inst.save()?;
+        Ok(inst)
+    }
+
+    pub fn link_sunrise(paths: &Paths, sunrise: SunriseInstance) -> std::io::Result<Instance> {
+        let token = mark_sunrise_link(&sunrise.home)?;
+        let dir = unique_dir_name(paths.instances_dir(), &sunrise.name);
+        let inst = Instance {
+            id: dir.file_name().unwrap().to_string_lossy().to_string(),
+            kind: InstanceKind::Sunrise { id: sunrise.id, home: sunrise.home, token: Some(token) },
+            root: dir,
+            name: sunrise.name,
             icon_key: "default".to_string(),
             notes: String::new(),
             total_time_played: 0,
@@ -521,6 +593,30 @@ mod tests {
         reloaded.name = "New Prism name".into();
         reloaded.save().unwrap();
         assert_eq!(Instance::load(&inst.root).unwrap().kind, reloaded.kind);
+
+        InstanceList::remove(&paths, &inst.id).unwrap();
+        assert!(!inst.root.exists());
+        assert!(home.join("options.txt").is_file());
+    }
+
+    #[test]
+    fn sunrise_link_roundtrip_and_removal_leave_game_files_alone() {
+        let (paths, _guard) = temp_paths();
+        let home = paths.root.join("Sunrise game");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("options.txt"), "").unwrap();
+        let sunrise = serde_json::from_value(serde_json::json!({
+            "id": "native", "name": "Native", "home": home, "kind": "own"
+        })).unwrap();
+        let inst = InstanceList::link_sunrise(&paths, sunrise).unwrap();
+        let reloaded = Instance::load(&inst.root).unwrap();
+        assert!(matches!(&reloaded.kind, InstanceKind::Sunrise { id, home: linked_home, token: Some(_) }
+            if id == "native" && linked_home == &home));
+        assert_eq!(reloaded.kind, inst.kind);
+        assert_eq!(reloaded.game_root(), home);
+        assert!(!reloaded.root.join("mmc-pack.json").exists());
+        assert!(reloaded.is_external());
+        assert_eq!(reloaded.kind_label(), "Sunrise");
 
         InstanceList::remove(&paths, &inst.id).unwrap();
         assert!(!inst.root.exists());

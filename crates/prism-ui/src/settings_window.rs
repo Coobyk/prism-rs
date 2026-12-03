@@ -6,6 +6,7 @@ use crate::i18n::Locale;
 use crate::state::{self, SharedHandle};
 use crate::ui::{self, Palette};
 use prism_core::horizon::LAUNCHER_PATH_SETTING;
+use prism_core::sunrise::LAUNCHER_PATH_SETTING as SUNRISE_LAUNCHER_PATH_SETTING;
 use prism_core::net::ProxyMode;
 use prism_core::settings::{ApiKey, Settings};
 use prism_core::tools::Tool;
@@ -57,6 +58,7 @@ pub struct SettingsWin {
     pub java_path: TextEdit,
     pub jvm_args: TextEdit,
     pub horizon_path: TextEdit,
+    pub sunrise_path: TextEdit,
     pub win_width: TextEdit,
     pub win_height: TextEdit,
     // Proxy
@@ -107,6 +109,7 @@ impl SettingsWin {
             java_path: field(get("JavaPath", "")),
             jvm_args: field(get("JvmArgs", "")),
             horizon_path: field(get(LAUNCHER_PATH_SETTING, "")),
+            sunrise_path: field(get(SUNRISE_LAUNCHER_PATH_SETTING, "")),
             win_width: field(get("MinecraftWinWidth", "854")),
             win_height: field(get("MinecraftWinHeight", "480")),
             proxy_mode: ProxyMode::from_settings(&cfg),
@@ -228,6 +231,7 @@ impl SettingsWin {
                     ("MinecraftWinWidth", &self.win_width),
                     ("MinecraftWinHeight", &self.win_height),
                     (LAUNCHER_PATH_SETTING, &self.horizon_path),
+                    (SUNRISE_LAUNCHER_PATH_SETTING, &self.sunrise_path),
                 ] {
                     cfg.set(key, Self::value(field));
                 }
@@ -645,12 +649,21 @@ fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
             p,
         ));
     body = body.child(section_label(locale.text("Horizon"), p));
-    body.child(text_row(
+    body = body.child(text_row(
         "horizon-path",
         locale.text("Horizon launcher path"),
         locale.text("(find on PATH)"),
         &s.horizon_path,
         |s: &mut SettingsWin| &mut s.horizon_path,
+        p,
+    ));
+    body = body.child(section_label(locale.text("Sunrise"), p));
+    body.child(text_row(
+        "sunrise-path",
+        locale.text("Sunrise launcher path"),
+        locale.text("(find on PATH)"),
+        &s.sunrise_path,
+        |s: &mut SettingsWin| &mut s.sunrise_path,
         p,
     ))
 }

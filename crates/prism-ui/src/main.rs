@@ -152,10 +152,10 @@ fn headless_instances() -> i32 {
                 println!("No instances found.");
             }
             for inst in &list.instances {
-                if let prism_core::InstanceKind::Horizon { id, home, .. } = &inst.kind {
+                if let prism_core::InstanceKind::Horizon { id, home, .. } | prism_core::InstanceKind::Sunrise { id, home, .. } = &inst.kind {
                     println!(
-                        "- {:?} (id: {:?}, Horizon ID: {}, group {}, game dir: {})",
-                        inst.name, inst.id, id, inst.group.as_deref().unwrap_or("-"), home.display()
+                        "- {:?} (id: {:?}, {} ID: {}, group {}, game dir: {})",
+                        inst.name, inst.id, inst.kind_label(), id, inst.group.as_deref().unwrap_or("-"), home.display()
                     );
                     continue;
                 }
@@ -246,7 +246,7 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
                 return 1;
             }
         };
-        match list.get(id).filter(|instance| !instance.is_horizon()) {
+        match list.get(id).filter(|instance| !instance.is_external()) {
             Some(instance) => Some(instance.clone()),
             None => {
                 eprintln!("Java instance not found: {id}");

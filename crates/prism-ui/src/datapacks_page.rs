@@ -82,7 +82,7 @@ fn java_instance(s: &InstanceWin) -> Option<Instance> {
     state::lock(&s.shared)
         .instances
         .get(&s.instance_id)
-        .filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file())
+        .filter(|i| !i.is_external() && i.root.join("instance.cfg").is_file())
         .cloned()
 }
 
@@ -112,7 +112,7 @@ fn start_worlds_load(s: &mut InstanceWin) {
         s.worlds.datapacks.worlds = None;
         return;
     };
-    if inst.is_horizon() {
+    if inst.is_external() {
         s.worlds.datapacks.worlds = Some(Ok(Vec::new()));
         return;
     }
@@ -178,7 +178,7 @@ fn run_edit(
         )
     };
     let inst = inst
-        .filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file())
+        .filter(|i| !i.is_external() && i.root.join("instance.cfg").is_file())
         .ok_or_else(|| "The Java instance no longer exists".to_string())?;
     if inst.game_root() != world.game_root() {
         return Err("The instance game folder changed".into());
@@ -468,7 +468,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     drop(shared);
 
     let mut root = col().key("datapacks-page").w_full().h_full().min_h(0.0);
-    let Some(inst) = inst.filter(|i| !i.is_horizon() && i.root.join("instance.cfg").is_file()) else {
+    let Some(inst) = inst.filter(|i| !i.is_external() && i.root.join("instance.cfg").is_file()) else {
         return root.child(
             text("This Java instance no longer exists.")
                 .font(type_::BODY)

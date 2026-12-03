@@ -55,7 +55,7 @@ fn game_root(s: &InstanceWin) -> Option<std::path::PathBuf> {
     shared
         .instances
         .get(&s.instance_id)
-        .filter(|instance| !instance.is_horizon())
+        .filter(|instance| !instance.is_external())
         .map(|instance| instance.game_root())
 }
 
@@ -113,7 +113,7 @@ fn start_delete(s: &mut InstanceWin) {
             .instances
             .get(&s.instance_id)
             .filter(|instance| {
-                !instance.is_horizon() && instance.game_root() == file.game_root()
+                !instance.is_external() && instance.game_root() == file.game_root()
             })
             .cloned()
         else {

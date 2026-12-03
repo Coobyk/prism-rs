@@ -744,7 +744,7 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
                     .color(p.muted_text),
             );
     };
-    if instance.is_horizon() {
+    if instance.is_external() {
         return col()
             .key("servers-body")
             .grow(1.0)
@@ -752,7 +752,7 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
             .h_full()
             .center()
             .child(
-                text("This page is not available for Horizon instances.")
+                text(format!("This page is not available for {} instances.", instance.kind_label()))
                     .font(type_::BODY)
                     .color(p.muted_text),
             );
@@ -766,7 +766,7 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
     let selected_address = selected_entry.map(|entry| entry.address.clone());
     // Java quick-connect is always representable here: modern profiles use
     // quickPlayMultiplayer and prism-core falls back to --server/--port for
-    // older profiles. Horizon instances are rejected above.
+    // older profiles. External instances are rejected above.
     let join_enabled = editable
         && selected_entry.is_some_and(|entry| {
             matches!(

@@ -23,8 +23,8 @@ pub enum ExportError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Platform(#[from] crate::modplatform::PlatformError),
-    #[error("Horizon instances cannot be exported from Prism. Use the Horizon launcher to export the game.")]
-    HorizonInstance,
+    #[error("External game instances cannot be exported from Prism. Use the game's own launcher to export them.")]
+    ExternalInstance,
     #[error("{0}")]
     Invalid(String),
 }
@@ -141,8 +141,8 @@ fn writer(
 }
 
 pub fn export_zip(instance: &Instance, output: &Path) -> Result<(), ExportError> {
-    if instance.is_horizon() {
-        return Err(ExportError::HorizonInstance);
+    if instance.is_external() {
+        return Err(ExportError::ExternalInstance);
     }
     let mut files = Vec::new();
     collect(&instance.root, &instance.game_root(), &mut files, Some(&instance.root.join("libraries/.component-cache")))?;
@@ -192,8 +192,8 @@ where
     F: FnOnce(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = Result<BTreeMap<String, ModVersion>, ExportError>>,
 {
-    if instance.is_horizon() {
-        return Err(ExportError::HorizonInstance);
+    if instance.is_external() {
+        return Err(ExportError::ExternalInstance);
     }
     if metadata.name.trim().is_empty() || metadata.version.trim().is_empty() {
         return Err(ExportError::Invalid(
@@ -371,8 +371,8 @@ where
     F: FnOnce(Vec<u32>) -> Fut,
     Fut: std::future::Future<Output = Result<BTreeMap<u32, (ResourceType, FlameManifestFile)>, ExportError>>,
 {
-    if instance.is_horizon() {
-        return Err(ExportError::HorizonInstance);
+    if instance.is_external() {
+        return Err(ExportError::ExternalInstance);
     }
     if metadata.name.trim().is_empty() || metadata.version.trim().is_empty() {
         return Err(ExportError::Invalid("Pack name and version are required".into()));
@@ -609,12 +609,12 @@ mod tests {
         let zip = f.0.root.join("horizon.zip");
         let mrpack = f.0.root.join("horizon.mrpack");
 
-        assert!(matches!(export_zip(&f.1, &zip), Err(ExportError::HorizonInstance)));
+        assert!(matches!(export_zip(&f.1, &zip), Err(ExportError::ExternalInstance)));
         assert!(matches!(
             export_mrpack_with_lookup(&f.1, &mrpack, metadata(), |_| async {
                 panic!("Horizon export should not resolve Modrinth files")
             }).await,
-            Err(ExportError::HorizonInstance)
+            Err(ExportError::ExternalInstance)
         ));
         assert!(!zip.exists());
         assert!(!mrpack.exists());

@@ -36,7 +36,7 @@ pub fn start_check(st: &mut State, shared: &SharedHandle, instance_id: &str) {
         .instances
         .get(instance_id)
         .cloned()
-        .filter(|i| !i.is_horizon())
+        .filter(|i| !i.is_external())
     else {
         return;
     };
@@ -76,7 +76,7 @@ pub fn apply(st: &mut State, shared: &SharedHandle, instance_id: &str, update: M
         .instances
         .get(instance_id)
         .cloned()
-        .filter(|i| !i.is_horizon())
+        .filter(|i| !i.is_external())
     else {
         return;
     };

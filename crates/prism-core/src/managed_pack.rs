@@ -170,7 +170,7 @@ pub async fn install_modrinth(
 
 impl ManagedPack {
     pub fn present(instance: &Instance) -> bool {
-        !instance.is_horizon() && instance.root.join(RECORD).is_file()
+        !instance.is_external() && instance.root.join(RECORD).is_file()
     }
 }
 
@@ -185,8 +185,8 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn load(instance: Instance) -> Result<Self, ImportError> {
-        if instance.is_horizon()
-            || !Instance::load(&instance.root).is_some_and(|instance| !instance.is_horizon())
+        if instance.is_external()
+            || !Instance::load(&instance.root).is_some_and(|instance| !instance.is_external())
         {
             return Err(problem("The Java instance no longer exists."));
         }
@@ -234,7 +234,7 @@ impl Snapshot {
         require_file(&self.instance.root.join(RECORD))?;
         require_file(&self.instance.root.join(COMPONENTS))?;
         let live = Instance::load(&self.instance.root).ok_or_else(stale)?;
-        if live.is_horizon()
+        if live.is_external()
             || live.game_root() != self.game
             || live.shortcut_token()? != self.token
             || fs::read(live.root.join(RECORD))? != self.record

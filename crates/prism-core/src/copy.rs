@@ -62,7 +62,7 @@ pub fn copy_instance_files(
     name: &str,
     options: &CopyOptions,
 ) -> io::Result<Instance> {
-    if name.trim().is_empty() || source.is_horizon() {
+    if name.trim().is_empty() || source.is_external() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "A nonempty name and Java instance are required",

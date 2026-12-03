@@ -33,12 +33,16 @@ pub enum Page {
     Ftb,
     Technic,
     AtLauncher,
+    Horizon,
+    Sunrise,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 7] = [
         Page::Custom,
         Page::Import,
+        Page::Horizon,
+        Page::Sunrise,
         Page::Ftb,
         Page::Technic,
         Page::AtLauncher,
@@ -51,6 +55,8 @@ impl Page {
             Page::Ftb => "FTB",
             Page::Technic => "Technic",
             Page::AtLauncher => "ATLauncher",
+            Page::Horizon => "Horizon",
+            Page::Sunrise => "Sunrise",
         }
     }
 
@@ -61,6 +67,8 @@ impl Page {
             Page::Ftb => "ftb",
             Page::Technic => "technic",
             Page::AtLauncher => "atlauncher",
+            Page::Horizon => "horizon",
+            Page::Sunrise => "sunrise",
         }
     }
 }
@@ -204,6 +212,7 @@ pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
         Page::Ftb => ftb::view(d, s, p),
         Page::Technic => technic::view(d, s, p),
         Page::AtLauncher => atlauncher::view(d, s, p),
+        Page::Horizon | Page::Sunrise => external_view(d.page, p),
     };
 
     let mut pages = col()
@@ -303,6 +312,7 @@ fn page_valid(d: &CreateInstance) -> bool {
         }
         Page::Import => !d.import_field.text.trim().is_empty(),
         Page::Ftb | Page::Technic | Page::AtLauncher => browser::selection_valid(d, d.page),
+        Page::Horizon | Page::Sunrise => true,
     }
 }
 
@@ -928,6 +938,76 @@ pub(crate) fn confirm_icon_picker(d: &mut CreateInstance, key: String) {
 
 // -- confirm ----------------------------------------------------------------------
 
+fn external_view(page: Page, p: &Palette) -> El {
+    let (product, url, description) = match page {
+        Page::Horizon => (
+            "Horizon",
+            prism_core::horizon::DOWNLOAD_URL,
+            "Create a Horizon profile through the official Horizon launcher and link it into Spectra. Horizon owns installation, preparation, accounts and game updates.",
+        ),
+        Page::Sunrise => (
+            "Sunrise",
+            prism_core::sunrise::DOWNLOAD_URL,
+            "Create a Sunrise profile through the official Sunrise launcher and link it into Spectra. Sunrise owns installation, preparation, accounts and game updates.",
+        ),
+        _ => unreachable!(),
+    };
+    col()
+        .key(format!("wizard-{}-external", page.key()))
+        .w_full()
+        .gap(12.0)
+        .padding(12.0)
+        .child(text(format!("{product} instances are managed by the official {product} launcher.")).font(type_::BODY).color(p.text))
+        .child(text(description).font(type_::LABEL).color(p.secondary_text))
+        .child(text(format!("Download: {url}")).font(type_::LABEL).color(p.secondary_text))
+        .child(text("The launcher executable is found on PATH, or can be configured in Settings.").font(type_::LABEL).color(p.muted_text))
+}
+
+fn confirm_external(s: &mut MainWin, page: Page) {
+    let (paths, config) = {
+        let shared = state::lock(&s.shared);
+        (shared.paths.clone(), shared.paths.global_config())
+    };
+    let (name, group, icon_key) = {
+        let Some(d) = create_mut(s) else { return };
+        (d.name.text.trim().to_owned(), d.group.text.trim().to_owned(), d.icon_key.clone())
+    };
+    let settings = prism_core::settings::Settings::load(&config);
+    let result = match page {
+        Page::Horizon => prism_core::horizon::HorizonLauncher::from_settings(&settings)
+            .create(&name)
+            .map_err(|error| error.to_string())
+            .and_then(|external| prism_core::InstanceList::link_horizon(&paths, external).map_err(|error| error.to_string())),
+        Page::Sunrise => prism_core::sunrise::SunriseLauncher::from_settings(&settings)
+            .create(&name)
+            .map_err(|error| error.to_string())
+            .and_then(|external| prism_core::InstanceList::link_sunrise(&paths, external).map_err(|error| error.to_string())),
+        _ => unreachable!(),
+    };
+    match result {
+        Ok(mut inst) => {
+            inst.icon_key = icon_key;
+            let _ = inst.save();
+            let mut shared = state::lock(&s.shared);
+            if !group.is_empty() {
+                shared.instances.groups.set_group(&inst.id, Some(group.as_str()));
+                let _ = shared.instances.groups.save(&shared.paths.instances_dir());
+            }
+            shared.reload_instances();
+            shared.selected = Some(inst.id.clone());
+            shared.touch();
+            drop(shared);
+            s.dialog = None;
+        }
+        Err(error) => {
+            if let Some(d) = create_mut(s) {
+                d.error = Some(format!("Failed to create linked instance: {error}"));
+            }
+        }
+    }
+}
+
+
 fn confirm_create(s: &mut MainWin) {
     let page = {
         let Some(d) = create_mut(s) else {
@@ -947,6 +1027,7 @@ fn confirm_create(s: &mut MainWin) {
                 s.dialog = None;
             }
         }
+        Page::Horizon | Page::Sunrise => confirm_external(s, page),
     }
 }
 

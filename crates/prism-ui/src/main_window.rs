@@ -439,7 +439,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
     s.layout_rects.borrow_mut().clear();
     let shared = state::lock(&s.shared);
     let filter = s.search.text.trim().to_lowercase();
-    let instances: Vec<(String, String, Option<String>, bool)> = shared
+    let instances: Vec<(String, String, Option<String>, &'static str)> = shared
         .instances
         .instances
         .iter()
@@ -448,7 +448,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 || i.name.to_lowercase().contains(&filter)
                 || i.group.as_deref().is_some_and(|g| g.to_lowercase().contains(&filter))
         })
-        .map(|i| (i.id.clone(), i.name.clone(), i.group.clone(), i.is_horizon()))
+        .map(|i| (i.id.clone(), i.name.clone(), i.group.clone(), i.kind_label()))
         .collect();
     let selected = shared.selected.clone();
     let icons: Vec<(String, Option<std::path::PathBuf>)> = shared
@@ -575,21 +575,21 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         if s.list_view {
             let mut rows = col().key(format!("list-{group}")).w_full().gap(2.0);
             for idx in indices {
-                let (id, name, group_name, horizon) = instances[idx].clone();
+                let (id, name, group_name, kind) = instances[idx].clone();
                 let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
                 let is_selected = selected.as_deref() == Some(id.as_str());
                 let is_running = running.contains(&id);
-                rows = rows.child(instance_row(s, cx, id, name, group_name, icon, horizon, is_selected, is_running, p));
+                rows = rows.child(instance_row(s, cx, id, name, group_name, icon, kind, is_selected, is_running, p));
             }
             container = container.child(rows);
         } else {
             let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(5.0);
             for idx in indices {
-                let (id, name, _, horizon) = instances[idx].clone();
+                let (id, name, _, kind) = instances[idx].clone();
                 let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
                 let is_selected = selected.as_deref() == Some(id.as_str());
                 let is_running = running.contains(&id);
-                grid = grid.child(instance_tile(s, cx, id, name, icon, horizon, is_selected, is_running, p));
+                grid = grid.child(instance_tile(s, cx, id, name, icon, kind, is_selected, is_running, p));
             }
             container = container.child(grid);
         }
@@ -635,7 +635,7 @@ fn instance_row(
     name: String,
     group: Option<String>,
     icon_path: Option<std::path::PathBuf>,
-    horizon: bool,
+    kind: &'static str,
     selected: bool,
     running: bool,
     p: &Palette,
@@ -667,7 +667,7 @@ fn instance_row(
             .child(icon_el)
             .child(text(name).font(type_::LABEL).color(p.text).w(220.0).truncate())
             .child(text(group.unwrap_or_else(|| "-".into())).font(type_::MONO_CAPTION).color(p.secondary_text).w(130.0).truncate())
-            .child(text(if horizon { "Horizon" } else { "Java" }).font(type_::MONO_CAPTION).color(p.muted_text).grow(1.0)),
+            .child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text).grow(1.0)),
     )
 }
 
@@ -752,7 +752,7 @@ fn instance_tile(
     id: String,
     name: String,
     icon_path: Option<std::path::PathBuf>,
-    horizon: bool,
+    kind: &'static str,
     selected: bool,
     running: bool,
     p: &Palette,
@@ -820,8 +820,8 @@ fn instance_tile(
                 .color(p.text)
                 .max_w(90.0),
         );
-    if horizon {
-        tile = tile.child(text("Horizon").font(type_::MONO_CAPTION).color(p.muted_text));
+    if kind != "Java" {
+        tile = tile.child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text));
     }
     tile
 }
@@ -853,7 +853,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
         .and_then(|id| shared.instances.get(id))
         .cloned();
     let enabled = inst.is_some();
-    let horizon = inst.as_ref().is_some_and(|i| i.is_horizon());
+    let horizon = inst.as_ref().is_some_and(|i| i.is_external());
     let is_running = selected
         .as_deref()
         .map(|id| shared.is_running(id))
@@ -1203,7 +1203,7 @@ fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
     let locale = state::lock(&s.shared).locale;
     let horizon = state::lock(&s.shared)
         .selected_instance()
-        .is_some_and(|i| i.is_horizon());
+        .is_some_and(|i| i.is_external());
     let can_open = state::lock(&s.shared).selected.is_some();
 
     let trigger = row()
@@ -1269,7 +1269,7 @@ fn refresh_launch_tools(s: &mut MainWin) {
         let shared = state::lock(&s.shared);
         (
             shared.selected.clone(),
-            shared.selected_instance().is_some_and(|i| i.is_horizon()),
+            shared.selected_instance().is_some_and(|i| i.is_external()),
         )
     };
     let Some(id) = id else { return };

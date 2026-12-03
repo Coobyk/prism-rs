@@ -112,7 +112,7 @@ fn start_refresh(s: &mut InstanceWin) {
         return;
     };
     let game_root = inst.game_root();
-    let horizon = inst.is_horizon();
+    let horizon = inst.is_external();
     let horizon_worlds = if horizon { inst.worlds() } else { Vec::new() };
     let slot = state::task_slot::<Result<WorldList, String>>();
     s.worlds.refresh = Some(slot.clone());
@@ -240,7 +240,7 @@ fn start_world_import(s: &mut InstanceWin, sources: Vec<PathBuf>) {
     }
     let guard = (|| {
         let inst = current_instance(s)?;
-        if inst.is_horizon() {
+        if inst.is_external() {
             return Err(io::Error::other("World import is only for Java instances"));
         }
         let shared = state::lock(&s.shared);
@@ -318,7 +318,7 @@ fn worlds_drop_ready(s: &InstanceWin) -> bool {
         && shared
             .instances
             .get(&s.instance_id)
-            .is_some_and(|inst| !inst.is_horizon() && inst.root.join("instance.cfg").is_file())
+            .is_some_and(|inst| !inst.is_external() && inst.root.join("instance.cfg").is_file())
 }
 
 fn show_world_dialog(s: &mut InstanceWin, action: WorldAction, target: World, name: String) {
@@ -364,7 +364,7 @@ fn apply_world_action(s: &mut InstanceWin) {
     let WorldDialog { action, target, .. } = dialog;
     let guard = (|| {
         let inst = current_instance(s)?;
-        if inst.is_horizon() || inst.game_root() != target.game_root() {
+        if inst.is_external() || inst.game_root() != target.game_root() {
             return Err(io::Error::other("The Java instance game folder changed"));
         }
         let shared = state::lock(&s.shared);

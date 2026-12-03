@@ -11,6 +11,7 @@ pub mod copy;
 pub mod datapacks;
 pub mod export;
 pub mod horizon;
+pub mod sunrise;
 pub mod import;
 pub mod import_ftb;
 pub mod icons;

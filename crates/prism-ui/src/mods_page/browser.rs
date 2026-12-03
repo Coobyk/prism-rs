@@ -228,7 +228,7 @@ pub fn start_search(b: &mut Browser, shared: &SharedHandle, instance_id: &str, l
                 .instances
                 .get(instance_id)
                 .cloned()
-                .filter(|i| !i.is_horizon()),
+                .filter(|i| !i.is_external()),
             guard.paths.clone(),
             guard.curseforge_configured,
         )
@@ -305,7 +305,7 @@ pub fn install(b: &mut Browser, shared: &SharedHandle, instance_id: &str, pendin
         .instances
         .get(instance_id)
         .cloned()
-        .filter(|i| !i.is_horizon())
+        .filter(|i| !i.is_external())
     else {
         return;
     };
@@ -433,7 +433,7 @@ pub fn toggle_versions(b: &mut Browser, shared: &SharedHandle, instance_id: &str
         .instances
         .get(instance_id)
         .cloned()
-        .filter(|i| !i.is_horizon())
+        .filter(|i| !i.is_external())
     else {
         return;
     };

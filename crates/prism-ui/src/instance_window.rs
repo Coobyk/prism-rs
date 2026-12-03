@@ -269,7 +269,7 @@ fn refresh_launch_tools(s: &mut InstanceWin) {
         let horizon = shared
             .instances
             .get(&s.instance_id)
-            .is_some_and(|inst| inst.is_horizon());
+            .is_some_and(|inst| inst.is_external());
         (
             prism_core::settings::Settings::load(&shared.paths.global_config()),
             horizon,

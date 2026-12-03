@@ -7,6 +7,7 @@
 
 use crate::i18n::{self, Locale};
 use prism_core::horizon::HorizonLauncher;
+use prism_core::sunrise::SunriseLauncher;
 use prism_core::launch::LaunchSettings;
 use prism_core::meta::VersionManifest;
 use prism_core::net::CoreRuntime;
@@ -430,6 +431,40 @@ impl Shared {
             return;
         }
 
+        if let InstanceKind::Sunrise { id, home, token } = inst.kind {
+            let config = lock(handle).paths.global_config();
+            log_lock(&running.log).push(format!("Launching Sunrise instance {:?}", inst.name));
+            let h2 = handle.clone();
+            let inst_id = inst.id.clone();
+            runtime.handle().spawn_blocking(move || {
+                let settings = prism_core::settings::Settings::load(&config);
+                let launcher = SunriseLauncher::from_settings(&settings);
+                let mut moved_home = None;
+                let result = launcher.play_with(&id, token, |command| crate::instance_lock::spawn(command, &lock_file)).map(|(child, current_home)| {
+                    if home != current_home {
+                        moved_home = Some(current_home);
+                    }
+                    child
+                });
+                if let Some(current_home) = moved_home {
+                    let mut shared = lock(&h2);
+                    if let Some(instance) = shared.instances.get_mut(&inst_id) {
+                        if let InstanceKind::Sunrise { token: current_token, .. } = &instance.kind {
+                            if *current_token == token {
+                                if let Err(error) = instance.save_sunrise_home(current_home.clone()) {
+                                    log_lock(&running.log).push(format!("Could not save the moved Sunrise game folder: {error}"));
+                                }
+                                shared.touch();
+                            }
+                        }
+                    }
+                }
+                monitor_launch(h2, running, "Sunrise", result, lock_file, None, None);
+            });
+            wake(handle);
+            return;
+        }
+
         let resolved = {
             let shared = lock(handle);
             let mut settings = LaunchSettings::for_instance(&inst, &shared.paths);
@@ -526,7 +561,7 @@ impl Shared {
     }
 
     pub fn kill_instance(&mut self, id: &str) {
-        if !self.instances.get(id).is_some_and(|inst| !inst.is_horizon()) {
+        if !self.instances.get(id).is_some_and(|inst| !inst.is_external()) {
             return;
         }
         if let Some(running) = self.running.get(id) {

@@ -1,6 +1,6 @@
 //! Delete-instance confirmation. The legacy sidebar deleted immediately;
 //! the port asks first since deletion is destructive (the instance is moved
-//! to the `.trash` folder, and Horizon instances are only unlinked).
+//! to the `.trash` folder, and external game instances are only unlinked).
 
 use crate::dialogs::{self, Dialog};
 use crate::main_window::MainWin;
@@ -12,7 +12,8 @@ use rune::{col, row, text, El};
 pub struct DeleteInstance {
     id: String,
     name: String,
-    horizon: bool,
+    external: bool,
+    kind: &'static str,
 }
 
 #[allow(dead_code)] // Opened by the instance-window port.
@@ -21,16 +22,17 @@ impl DeleteInstance {
         DeleteInstance {
             id: inst.id.clone(),
             name: inst.name.clone(),
-            horizon: inst.is_horizon(),
+            external: inst.is_external(),
+            kind: inst.kind_label(),
         }
     }
 }
 
 pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
-    let message = if d.horizon {
+    let message = if d.external {
         format!(
-            "Remove \"{}\" from Prism? The Horizon game folder is left in place.",
-            d.name
+            "Remove \"{}\" from Prism? The {} game folder is left in place.",
+            d.name, d.kind
         )
     } else {
         format!(
@@ -42,7 +44,7 @@ pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
         .key("delete-dialog")
         .gap(12.0)
         .child(dialogs::dialog_title(
-            if d.horizon { "Remove Instance" } else { "Delete Instance" },
+            if d.external { "Remove Instance" } else { "Delete Instance" },
             p,
         ))
         .child(text(message).font(type_::BODY).color(p.text))
@@ -53,7 +55,7 @@ pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
                 .gap(8.0)
                 .justify_end()
                 .child(ui::button("delete-cancel", "Cancel", p, true, dialogs::close_dialog))
-                .child(ui::button("delete-confirm", if d.horizon { "Remove" } else { "Delete" }, p, true, confirm_delete)),
+                .child(ui::button("delete-confirm", if d.external { "Remove" } else { "Delete" }, p, true, confirm_delete)),
         )
 }
 

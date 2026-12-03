@@ -353,15 +353,16 @@ pub fn view<H: ListHost>(
     extra_actions: Vec<El>,
     post_actions: Vec<El>,
 ) -> El {
-    let (name, horizon, folder) = {
+    let (name, horizon, inst_kind, folder) = {
         let shared = state::lock(&s.shared);
         match shared.instances.get(&s.instance_id) {
             Some(inst) => (
                 inst.name.clone(),
-                inst.is_horizon(),
+                inst.is_external(),
+                inst.kind_label(),
                 inst.game_root().join(rtype.folder()),
             ),
-            None => (s.instance_id.clone(), false, PathBuf::new()),
+            None => (s.instance_id.clone(), false, "Java", PathBuf::new()),
         }
     };
     if horizon {
@@ -372,7 +373,7 @@ pub fn view<H: ListHost>(
             .h_full()
             .center()
             .child(
-                text("This page is not available for Horizon instances.")
+                text(format!("This page is not available for {} instances.", inst_kind))
                     .font(type_::BODY)
                     .color(p.muted_text),
             );

@@ -1,4 +1,5 @@
 use prism_core::horizon::HorizonLauncher;
+use prism_core::sunrise::SunriseLauncher;
 use prism_core::launch::{LaunchSettings, Launcher};
 use prism_core::{AccountList, Instance, InstanceKind, InstanceList, Paths};
 use std::{error::Error, io, process::{Child, Command, Stdio}};
@@ -40,6 +41,29 @@ pub fn launch(
                 {
                     if let Err(error) = stored.save_horizon_home(current_home) {
                         eprintln!("Could not save the moved Horizon game folder: {error}");
+                    }
+                }
+            }
+        }
+        return Ok(wait_for_game(child)?);
+    }
+
+    if let InstanceKind::Sunrise { id, home, token } = &instance.kind {
+        if profiler.is_some() {
+            return Err("Profilers are only available for Java instances".into());
+        }
+        println!("Launching Sunrise instance {:?}", instance.name);
+        let settings = prism_core::settings::Settings::load(&paths.global_config());
+        let (child, current_home) =
+            SunriseLauncher::from_settings(&settings).play_with(id, *token, |command| {
+                spawn_attached(command, &lock)
+            })?;
+        if *home != current_home {
+            if let Some(mut stored) = Instance::load(&instance.root) {
+                if matches!(&stored.kind, InstanceKind::Sunrise { id: stored_id, token: stored_token, .. } if stored_id == id && stored_token == token)
+                {
+                    if let Err(error) = stored.save_sunrise_home(current_home) {
+                        eprintln!("Could not save the moved Sunrise game folder: {error}");
                     }
                 }
             }
