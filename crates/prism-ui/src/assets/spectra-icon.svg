@@ -5,8 +5,8 @@
 <radialGradient id="amb" cx="128" cy="120" r="125" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3b5f9a" stop-opacity=".45"/><stop offset=".55" stop-color="#2a2f6e" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".3" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>
 <linearGradient id="gFront" x1="54" y1="56" x2="178" y2="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e8f7ff" stop-opacity=".55"/><stop offset=".35" stop-color="#8fc4e6" stop-opacity=".22"/><stop offset=".7" stop-color="#4a5fb0" stop-opacity=".22"/><stop offset="1" stop-color="#bfe9ff" stop-opacity=".4"/></linearGradient>
-<linearGradient id="gSide" x1="116" y1="56" x2="202" y2="158" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#cfeaff" stop-opacity=".55"/><stop offset=".5" stop-color="#5d86d6" stop-opacity=".32"/><stop offset="1" stop-color="#20306a" stop-opacity=".6"/></linearGradient>
-<linearGradient id="gTop" x1="116" y1="56" x2="140" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#bfe3ff" stop-opacity=".6"/></linearGradient>
+<linearGradient id="gSide" x1="116" y1="56" x2="190" y2="164" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#cfeaff" stop-opacity=".55"/><stop offset=".5" stop-color="#5d86d6" stop-opacity=".32"/><stop offset="1" stop-color="#20306a" stop-opacity=".6"/></linearGradient>
+<linearGradient id="gTop" x1="116" y1="56" x2="128" y2="50" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#bfe3ff" stop-opacity=".6"/></linearGradient>
 <linearGradient id="gBase" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".5" stop-color="#7fb4e0" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/></linearGradient>
 <linearGradient id="edgeG" x1="54" y1="56" x2="202" y2="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#9fd6ff"/><stop offset="1" stop-color="#d9c9ff"/></linearGradient>
 <linearGradient id="inBeam" x1="82" y1="118" x2="159" y2="135" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset=".7" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff"/></linearGradient>
@@ -29,6 +29,7 @@
 <ellipse cx="128" cy="12" rx="130" ry="60" fill="#fff" opacity=".06" filter="url(#b6)"/>
 <ellipse cx="126" cy="186" rx="82" ry="11" fill="#000" opacity=".7" filter="url(#b3)"/>
 <ellipse cx="215" cy="190" rx="60" ry="5" fill="#000" opacity=".25" filter="url(#b3)"/>
+<g transform="translate(6 14)">
 <g mask="url(#fanMask)" style="mix-blend-mode:screen">
 <g filter="url(#b6)" opacity=".75"><path d="M159 135 L269.0 136.5 L268.5 145.0 Z" fill="#ff2a3d"/>
 <path d="M159 135 L268.6 144.2 L267.6 152.6 Z" fill="#ff8a1f"/>
@@ -61,11 +62,11 @@
 <path d="M14 118 L82 118" stroke="url(#inBeamEnv)" stroke-width="16" filter="url(#b6)" opacity=".5"/>
 <path d="M14 113.4 L82 114 L82 122 L14 122.6 Z" fill="url(#inBeamEnv)" filter="url(#b1)"/>
 <path d="M14 116.4 L82 117 L82 119.6 L14 119.9 Z" fill="#fff" opacity=".95"/>
-<path d="M116 56 L140 44 L202 158 L178 170 Z" fill="url(#gSide)"/>
-<path d="M116 56 L140 44 L202 158 L178 170 Z" fill="none" stroke="#bfe0ff" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/>
-<path d="M116 56 L140 44 L140 44 L134 62 L131 66 Z" fill="url(#gTop)" opacity=".5"/>
-<path d="M176 160 L196 152 L200 156 L178 166 Z" fill="#fff" opacity=".18"/>
-<path d="M140 44 L202 158" stroke="#fff" stroke-opacity=".75" stroke-width="1.4" stroke-linecap="round"/>
+<path d="M116 56 L128 50 L190 164 L178 170 Z" fill="url(#gSide)"/>
+<path d="M116 56 L128 50 L190 164 L178 170 Z" fill="none" stroke="#bfe0ff" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/>
+<path d="M116 56 L128 50 L123 65 L118 66 Z" fill="url(#gTop)" opacity=".5"/>
+<path d="M174 161 L184 156 L188 160 L178 166 Z" fill="#fff" opacity=".18"/>
+<path d="M128 50 L190 164" stroke="#fff" stroke-opacity=".75" stroke-width="1.4" stroke-linecap="round"/>
 <path d="M116 56 L178 170 L54 170 Z" fill="url(#gFront)"/>
 <g clip-path="url(#front)">
 <path d="M116 56 L116 170 L54 170 Z" fill="#fff" opacity=".07"/>
@@ -93,6 +94,7 @@
 <circle cx="159" cy="135" r="12" fill="url(#flare)"/>
 <circle cx="116" cy="55" r="5" fill="url(#flare)"/>
 <circle cx="54" cy="170" r="4" fill="url(#flare)" opacity=".8"/>
+</g>
 </g>
 <rect x="12.6" y="12.6" width="230.8" height="230.8" rx="51.4" fill="none" stroke="url(#rim)" stroke-width="1.2"/>
 </svg>
