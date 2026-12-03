@@ -136,6 +136,9 @@ fn main() {
         std::process::exit(code);
     }
 
+    if let Err(error) = rune::set_app_icon(include_bytes!("assets/prism-icon.png").as_slice()) {
+        tracing::warn!("could not set the application icon: {error}");
+    }
     let shared = state::Shared::new().handle();
     main_window::app(shared).run();
 }

@@ -210,3 +210,4 @@ JVisualVM (also via `launch <instance-id> --profiler <jprofiler|jvisualvm>`), an
 MIT (see LICENSE). The original PrismLauncher is GPL-3.0; this is a clean-room reimplementation in
 a different language, following its feature set and file formats for interoperability.
 The [bundled translations](crates/prism-ui/src/translations/) include Apache-2.0 material.
+The bundled application icon is the [Prism Launcher logo](https://github.com/PrismLauncher/PrismLauncher/tree/develop/program_info/), used under CC BY-SA 4.0.
