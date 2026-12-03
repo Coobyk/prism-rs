@@ -766,6 +766,31 @@ impl Launcher {
         };
         if !settings.java_path_explicit {
             let java_dir = self.paths.java_dir();
+            let exact_cached = if let Some(component) = profile.java_component.as_deref() {
+                let java_dir = java_dir.clone();
+                let component = component.to_owned();
+                let needed = majors.clone();
+                tokio::task::spawn_blocking(move || {
+                    let path = crate::java::runtime_java_binary(&java_dir.join(&component))?;
+                    let install = crate::java::validate_java(&path).ok()?;
+                    (needed.contains(&install.version.major)
+                        && crate::java::bitness_matches_host(install.bitness))
+                    .then_some((path, component))
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            if let Some((java, component)) = exact_cached {
+                settings.java_path = java;
+                source = JavaSource::Runtime {
+                    component,
+                    vendor: "launcher-managed".into(),
+                    cached: true,
+                };
+            } else {
             let installs = tokio::task::spawn_blocking(crate::java::detect_system_installs)
                 .await
                 .ok()
@@ -838,6 +863,7 @@ impl Launcher {
                             .to_string(),
                     );
                 }
+            }
             }
         }
 

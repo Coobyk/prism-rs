@@ -86,12 +86,20 @@ mod tests {
         let fixture = Fixture::new();
         let mut global = IniFile::default();
         let mut local = IniFile::default();
+        let (global_java, local_java) = if cfg!(windows) {
+            (
+                r"C:\Windows\System32\cmd.exe",
+                r"C:\Windows\System32\where.exe",
+            )
+        } else {
+            ("/bin/sh", "/bin/echo")
+        };
         let values = [
             ("MinMemAlloc", "768", "1024"),
             ("MaxMemAlloc", "3072", "8192"),
             ("MinecraftWinWidth", "900", "1200"),
             ("MinecraftWinHeight", "600", "800"),
-            ("JavaPath", "/bin/sh", "/bin/echo"),
+            ("JavaPath", global_java, local_java),
             ("JvmArgs", "-Dsource=global", "-Dsource=instance"),
             ("PreLaunchCommand", "global-pre", "instance-pre"),
             ("WrapperCommand", "global-wrapper", "instance-wrapper"),
@@ -127,7 +135,7 @@ mod tests {
             assert_eq!(settings.window_height, if use_global { 600 } else { 800 });
             assert_eq!(
                 settings.java_path,
-                Path::new(if use_global { "/bin/sh" } else { "/bin/echo" })
+                Path::new(if use_global { global_java } else { local_java })
             );
             assert_eq!(
                 settings.extra_jvm_args,
@@ -174,7 +182,7 @@ mod tests {
             );
         }
         let inherited = fixture.resolve(&IniFile::default());
-        assert_eq!(inherited.java_path, Path::new("/bin/sh"));
+        assert_eq!(inherited.java_path, Path::new(global_java));
         assert_eq!(inherited.extra_jvm_args, ["-Dsource=global"]);
         assert_eq!(inherited.max_memory_mb, 3072);
         let invalid_local = IniFile::parse("MinMemAlloc=bad\nMaxMemAlloc=bad\n");
@@ -205,14 +213,22 @@ mod tests {
     fn legacy_keys_and_explicit_flags() {
         let fixture = Fixture::new();
         let mut local = IniFile::default();
-        local.set("OverrideJavaPath", "/bin/sh");
-        local.set("JavaPath", "/bin/echo");
+        let (legacy_java, override_java) = if cfg!(windows) {
+            (
+                r"C:\Windows\System32\cmd.exe",
+                r"C:\Windows\System32\where.exe",
+            )
+        } else {
+            ("/bin/sh", "/bin/echo")
+        };
+        local.set("OverrideJavaPath", legacy_java);
+        local.set("JavaPath", override_java);
         local.set("jvmArgs", "-Dlegacy=yes");
         let settings = fixture.resolve(&local);
-        assert_eq!(settings.java_path, Path::new("/bin/sh"));
+        assert_eq!(settings.java_path, Path::new(legacy_java));
         assert_eq!(settings.extra_jvm_args, ["-Dlegacy=yes"]);
         local.set("OverrideJavaLocation", "true");
-        assert_eq!(fixture.resolve(&local).java_path, Path::new("/bin/echo"));
+        assert_eq!(fixture.resolve(&local).java_path, Path::new(override_java));
     }
 
     #[test]

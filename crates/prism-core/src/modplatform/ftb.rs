@@ -386,7 +386,15 @@ impl FtbApi {
                     missing.push(MissingCurseForgeFile {
                         project_id: cf.project,
                         file_id: cf.file,
-                        filename: Some(path.to_string_lossy().into_owned()),
+                        filename: Some(
+                            path.components()
+                                .filter_map(|part| match part {
+                                    Component::Normal(part) => Some(part.to_string_lossy()),
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>()
+                                .join("/"),
+                        ),
                     });
                 }
             }

@@ -520,12 +520,12 @@ mod tests {
             os: Some(RuleOs { name: Some("linux".into()), arch: None, version: None }),
             features: None,
         }];
-        assert!(rules_allow(&rules, &Default::default()));
+        assert!(rules_allow_on(&rules, &Default::default(), "linux", "x86_64", false));
         let rules = vec![Rule {
             action: RuleAction::Allow,
             os: Some(RuleOs { name: Some("windows".into()), arch: None, version: None }),
             features: None,
         }];
-        assert!(!rules_allow(&rules, &Default::default()));
+        assert!(!rules_allow_on(&rules, &Default::default(), "linux", "x86_64", false));
     }
 }
