@@ -10,4 +10,5 @@ $wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & "$wix\light.exe" staging-msi\spectra.wixobj -out "$OutDir\spectra-$Version-windows-$Arch.msi"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Remove-Item "$OutDir\spectra-$Version-windows-$Arch.wixpdb" -Force -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force staging-msi
