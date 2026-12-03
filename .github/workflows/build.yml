@@ -136,10 +136,13 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd binutils
 
-      - name: Install WiX
+      - name: Install WiX when needed
         if: runner.os == 'Windows'
         shell: pwsh
-        run: choco install wixtoolset --version 3.14.1 -y --no-progress
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin\candle.exe")) {
+            choco install wixtoolset -y --no-progress
+          }
 
       - name: Cache cargo registry and build artifacts
         uses: actions/cache@v4
