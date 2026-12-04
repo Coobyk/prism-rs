@@ -85,9 +85,9 @@ pub fn expressive_hover(e: El) -> El {
 pub fn palette(dark: bool, paths: &prism_core::Paths) -> Palette {
     let p = if dark {
         Palette {
-            window: rune::oklch(0.158, 0.006, 150.0),
-            panel: rune::oklch(0.205, 0.007, 150.0),
-            base: rune::oklch(0.158, 0.006, 150.0),
+            window: rune::oklch(0.175, 0.007, 150.0),
+            panel: rune::oklch(0.232, 0.008, 150.0),
+            base: rune::oklch(0.175, 0.007, 150.0),
             hover: rune::oklcha(0.72, 0.10, 145.0, 0.10),
             press: rune::oklcha(0.72, 0.10, 145.0, 0.18),
             selection: rune::oklch(0.300, 0.040, 145.0),
@@ -101,9 +101,9 @@ pub fn palette(dark: bool, paths: &prism_core::Paths) -> Palette {
             success_bg: rune::oklch(0.285, 0.045, 145.0),
             danger: rune::oklch(0.68, 0.15, 25.0),
             warning: rune::oklch(0.76, 0.11, 75.0),
-            surface_low: rune::oklch(0.182, 0.007, 150.0),
-            surface_high: rune::oklch(0.238, 0.008, 150.0),
-            surface_highest: rune::oklch(0.285, 0.009, 150.0),
+            surface_low: rune::oklch(0.198, 0.007, 150.0),
+            surface_high: rune::oklch(0.270, 0.009, 150.0),
+            surface_highest: rune::oklch(0.322, 0.010, 150.0),
             on_accent: rune::oklch(0.15, 0.025, 145.0),
             accent_container: rune::oklch(0.300, 0.040, 145.0),
             on_accent_container: rune::oklch(0.86, 0.055, 145.0),
