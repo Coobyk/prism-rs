@@ -345,7 +345,7 @@ fn crash_banner(s: &InstanceWin, info: &CrashInfo, p: &Palette) -> El {
                 .h(220.0)
                 .fill(p.base)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(2.0)
                 .padding(8.0)
                 .scroll(ScrollSpec::default())
                 .child(
@@ -384,8 +384,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .px(11.0)
                 .fill(p.surface_high)
                 .border(1.0, p.outline_variant)
-                .radius(17.0)
-                .continuous_corners()
+                .radius(5.0)
                 .on_edit(|s: &mut InstanceWin| &mut s.other_logs.console.viewer.query)
                 .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
         )

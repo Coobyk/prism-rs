@@ -194,7 +194,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .padding(4.0)
         .gap(2.0)
         .fill(p.base)
-        .radius(8.0)
+        .radius(3.0)
         .scroll(ScrollSpec::default());
     for (index, listing) in results.iter().take(RESULTS_SHOWN).enumerate() {
         let slug = listing.slug.clone();
@@ -210,7 +210,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 .h(30.0)
                 .px(8.0)
                 .center_y()
-                .radius(5.0)
+                .radius(2.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
@@ -258,7 +258,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .padding(12.0)
         .gap(8.0)
         .fill(p.base)
-        .radius(8.0)
+        .radius(3.0)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = detail {
@@ -280,7 +280,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                     .w_full()
                     .padding(8.0)
                     .fill(p.panel)
-                    .radius(6.0)
+                    .radius(2.0)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(plain(&pack.description))
@@ -299,7 +299,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
             .padding(4.0)
             .gap(2.0)
             .fill(p.panel)
-            .radius(6.0)
+            .radius(2.0)
             .scroll(ScrollSpec::default());
         for (index, build) in pack.builds.iter().enumerate() {
             let selected = effective == Some(index);
@@ -317,7 +317,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                     .h(25.0)
                     .px(8.0)
                     .center_y()
-                    .radius(4.0)
+                    .radius(2.0)
                     .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
                     .on_press(move |s: &mut MainWin| {

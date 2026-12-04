@@ -304,7 +304,7 @@ fn chip(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(2.0)
         .fill(if selected { p.selection } else { p.panel })
         .border(1.0, if selected { p.accent } else { p.border })
         .hover_fill(p.hover)

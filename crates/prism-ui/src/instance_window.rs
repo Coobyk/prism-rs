@@ -13,7 +13,7 @@
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
+use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Spring, Transition, Tx, Waker};
 
 /// The page header's display name: bold and enlarged over the body text.
 const PAGE_TITLE: rune::TextStyle = rune::TextStyle::new(15.0, 700.0);
@@ -244,8 +244,7 @@ fn button_tx<S: 'static>(
         .h(34.0)
         .px(12.0)
         .center()
-        .radius(17.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = ui::tactile(
@@ -293,8 +292,7 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
         .w(36.0)
         .h(36.0)
         .center()
-        .radius(18.0)
-        .continuous_corners()
+        .radius(5.0)
         .fill(p.accent_container)
         .hover_fill(p.accent_container.mix(rune::Color::WHITE, 0.06))
         .press_fill(p.accent_container.mix(rune::Color::BLACK, 0.06))
@@ -407,8 +405,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                     .px(10.0)
                     .center_y()
                     .gap(9.0)
-                    .radius(15.0)
-                    .continuous_corners()
+                    .radius(5.0)
                     .fill(if selected { p.accent_container } else { rune::Color::TRANSPARENT })
                     .hover_fill(if selected { p.accent_container.mix(rune::Color::WHITE, 0.04) } else { p.hover })
                     .press_fill(if selected { p.accent_container.mix(rune::Color::BLACK, 0.04) } else { p.press }),
@@ -525,6 +522,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .w_full()
         .h_full()
         .fill(p.window)
+        .motion(Spring::snappy(0.30, 0.05))
         .child(page_list)
         .child(
             col()
@@ -539,7 +537,16 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                         .w_full()
                         .grow(1.0)
                         .min_h(0.0)
-                        .child(content),
+                        .child(
+                            col()
+                                .key(format!("page-surface-{:?}", s.page))
+                                .w_full()
+                                .grow(1.0)
+                                .min_h(0.0)
+                                .transition(Transition::offset(0.0, 10.0).combined(Transition::scale(0.985)))
+                                .transition_motion(Spring::new(0.30, 0.12), Spring::new(0.18, 0.0))
+                                .child(content),
+                        ),
                 )
                 .child(buttons),
         );

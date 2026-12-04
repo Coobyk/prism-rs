@@ -1,12 +1,12 @@
 //! Rune UI helpers shared by every window: theme bridge, palette, common
 //! widgets and dialog scaffolding.
 //!
-//! Spectra uses a Material 3 Expressive-inspired token system: tonal surfaces,
-//! pill-shaped controls, confident color roles and short springy interaction
-//! motion. The vocabulary is deliberately restrained—color comes from a small
-//! set of roles rather than per-widget decoration.
+//! Spectra uses a restrained stone-and-moss visual language: flat mineral
+//! surfaces, compact blocky controls, and a small set of semantic colors. The
+//! expressiveness lives in physics—springy presses, animated state changes and
+//! spatial transitions—rather than decorative color.
 
-use rune::{Color, Curve, Easing, El, col, row, text};
+use rune::{Color, El, MotionIntent, Spring, col, row, text};
 
 /// Semantic colors used across the launcher UI.
 #[derive(Clone, Copy)]
@@ -62,97 +62,94 @@ fn rgb_opt(hex: u32) -> Option<Color> {
     rune::color::hex(&format!("{:06x}", hex))
 }
 
-/// Material-style interaction motion: quick into the press, elastic enough on
-/// release to feel physical without calling attention to itself.
+/// Physical interaction motion: quick into the press, then a lightly
+/// under-damped release. State and fill changes use the same snappy spring so
+/// controls feel like one material object instead of recoloring instantly.
 pub fn tactile(e: El) -> El {
-    e.press_scale(0.975)
-        .press_offset(0.0, 1.0)
-        .press_motion(
-            Curve::tween(0.08, Easing::EASE_OUT),
-            Curve::tween(0.18, Easing::EASE_OUT),
-        )
+    e.press_scale(0.955)
+        .press_offset(0.0, 1.5)
+        .press_motion(Spring::new(0.11, 0.0), Spring::new(0.34, 0.34))
+        .hover_motion(Spring::new(0.14, 0.0), Spring::new(0.24, 0.12))
+        .motion(Spring::snappy(0.28, 0.04))
+        .motion_intent(MotionIntent::OVERSHOOT)
 }
 
 /// Shared hover timing for every interactive surface in a window.
 pub fn expressive_hover(e: El) -> El {
-    e.hover_motion_within(
-        Curve::tween(0.10, Easing::EASE_OUT),
-        Curve::tween(0.16, Easing::EASE_OUT),
-    )
+    e.hover_motion_within(Spring::new(0.14, 0.0), Spring::new(0.24, 0.12))
 }
 
-/// Build the palette for the current appearance. The roles follow Material 3's
-/// tonal structure, tuned for Spectra instead of copied wholesale: violet is
-/// the primary voice, teal is the successful/game voice, and warm pink is used
-/// only as a small expressive counterpoint.
+/// Build the palette for the current appearance. The roles are deliberately
+/// mineral and low-chroma: stone surfaces, moss-green actions, and only small
+/// amounts of ore-like secondary color.
 pub fn palette(dark: bool, paths: &prism_core::Paths) -> Palette {
     let p = if dark {
         Palette {
-            window: rune::oklch(0.168, 0.018, 286.0),
-            panel: rune::oklch(0.215, 0.020, 286.0),
-            base: rune::oklch(0.168, 0.018, 286.0),
-            hover: rune::oklcha(0.78, 0.11, 286.0, 0.12),
-            press: rune::oklcha(0.78, 0.11, 286.0, 0.20),
-            selection: rune::oklch(0.355, 0.070, 286.0),
-            border: rune::oklcha(0.86, 0.025, 286.0, 0.17),
-            strong_border: rune::oklcha(0.86, 0.025, 286.0, 0.28),
-            text: rune::oklch(0.94, 0.012, 286.0),
-            secondary_text: rune::oklch(0.76, 0.025, 286.0),
-            muted_text: rune::oklch(0.61, 0.025, 286.0),
-            accent: rune::oklch(0.76, 0.135, 286.0),
-            success: rune::oklch(0.78, 0.13, 160.0),
-            success_bg: rune::oklch(0.32, 0.055, 160.0),
-            danger: rune::oklch(0.72, 0.16, 25.0),
-            warning: rune::oklch(0.80, 0.13, 75.0),
-            surface_low: rune::oklch(0.190, 0.019, 286.0),
-            surface_high: rune::oklch(0.255, 0.023, 286.0),
-            surface_highest: rune::oklch(0.305, 0.026, 286.0),
-            on_accent: rune::oklch(0.22, 0.055, 286.0),
-            accent_container: rune::oklch(0.355, 0.070, 286.0),
-            on_accent_container: rune::oklch(0.90, 0.045, 286.0),
-            secondary: rune::oklch(0.76, 0.11, 185.0),
-            secondary_container: rune::oklch(0.33, 0.055, 185.0),
-            on_secondary_container: rune::oklch(0.89, 0.045, 185.0),
-            tertiary: rune::oklch(0.78, 0.12, 350.0),
-            tertiary_container: rune::oklch(0.36, 0.060, 350.0),
-            on_tertiary_container: rune::oklch(0.91, 0.040, 350.0),
-            outline_variant: rune::oklcha(0.84, 0.025, 286.0, 0.13),
-            scrim: Color::BLACK.alpha(0.58),
-            shadow: rune::oklcha(0.05, 0.01, 286.0, 0.42),
+            window: rune::oklch(0.158, 0.006, 150.0),
+            panel: rune::oklch(0.205, 0.007, 150.0),
+            base: rune::oklch(0.158, 0.006, 150.0),
+            hover: rune::oklcha(0.72, 0.10, 145.0, 0.10),
+            press: rune::oklcha(0.72, 0.10, 145.0, 0.18),
+            selection: rune::oklch(0.300, 0.040, 145.0),
+            border: rune::oklcha(0.82, 0.014, 150.0, 0.22),
+            strong_border: rune::oklcha(0.84, 0.016, 150.0, 0.36),
+            text: rune::oklch(0.91, 0.010, 150.0),
+            secondary_text: rune::oklch(0.72, 0.014, 150.0),
+            muted_text: rune::oklch(0.56, 0.012, 150.0),
+            accent: rune::oklch(0.72, 0.125, 145.0),
+            success: rune::oklch(0.74, 0.12, 145.0),
+            success_bg: rune::oklch(0.285, 0.045, 145.0),
+            danger: rune::oklch(0.68, 0.15, 25.0),
+            warning: rune::oklch(0.76, 0.11, 75.0),
+            surface_low: rune::oklch(0.182, 0.007, 150.0),
+            surface_high: rune::oklch(0.238, 0.008, 150.0),
+            surface_highest: rune::oklch(0.285, 0.009, 150.0),
+            on_accent: rune::oklch(0.15, 0.025, 145.0),
+            accent_container: rune::oklch(0.300, 0.040, 145.0),
+            on_accent_container: rune::oklch(0.86, 0.055, 145.0),
+            secondary: rune::oklch(0.70, 0.065, 215.0),
+            secondary_container: rune::oklch(0.285, 0.025, 215.0),
+            on_secondary_container: rune::oklch(0.83, 0.032, 215.0),
+            tertiary: rune::oklch(0.70, 0.09, 45.0),
+            tertiary_container: rune::oklch(0.295, 0.035, 45.0),
+            on_tertiary_container: rune::oklch(0.84, 0.040, 45.0),
+            outline_variant: rune::oklcha(0.82, 0.014, 150.0, 0.15),
+            scrim: Color::BLACK.alpha(0.62),
+            shadow: rune::oklcha(0.04, 0.005, 150.0, 0.34),
         }
     } else {
         Palette {
-            window: rune::oklch(0.958, 0.014, 286.0),
-            panel: rune::oklch(0.985, 0.007, 286.0),
-            base: rune::oklch(0.958, 0.014, 286.0),
-            hover: rune::oklcha(0.52, 0.16, 286.0, 0.10),
-            press: rune::oklcha(0.52, 0.16, 286.0, 0.16),
-            selection: rune::oklch(0.885, 0.065, 286.0),
-            border: rune::oklcha(0.32, 0.035, 286.0, 0.20),
-            strong_border: rune::oklcha(0.32, 0.035, 286.0, 0.30),
-            text: rune::oklch(0.23, 0.025, 286.0),
-            secondary_text: rune::oklch(0.43, 0.035, 286.0),
-            muted_text: rune::oklch(0.55, 0.030, 286.0),
-            accent: rune::oklch(0.52, 0.165, 286.0),
-            success: rune::oklch(0.55, 0.13, 160.0),
-            success_bg: rune::oklch(0.90, 0.055, 160.0),
-            danger: rune::oklch(0.53, 0.17, 25.0),
-            warning: rune::oklch(0.57, 0.13, 70.0),
-            surface_low: rune::oklch(0.935, 0.018, 286.0),
-            surface_high: rune::oklch(0.900, 0.025, 286.0),
-            surface_highest: rune::oklch(0.865, 0.032, 286.0),
-            on_accent: rune::oklch(0.985, 0.005, 286.0),
-            accent_container: rune::oklch(0.885, 0.065, 286.0),
-            on_accent_container: rune::oklch(0.29, 0.075, 286.0),
-            secondary: rune::oklch(0.53, 0.11, 185.0),
-            secondary_container: rune::oklch(0.89, 0.055, 185.0),
-            on_secondary_container: rune::oklch(0.27, 0.060, 185.0),
-            tertiary: rune::oklch(0.55, 0.14, 350.0),
-            tertiary_container: rune::oklch(0.90, 0.055, 350.0),
-            on_tertiary_container: rune::oklch(0.31, 0.065, 350.0),
-            outline_variant: rune::oklcha(0.32, 0.035, 286.0, 0.14),
-            scrim: Color::BLACK.alpha(0.34),
-            shadow: rune::oklcha(0.28, 0.04, 286.0, 0.20),
+            window: rune::oklch(0.885, 0.008, 150.0),
+            panel: rune::oklch(0.925, 0.007, 150.0),
+            base: rune::oklch(0.885, 0.008, 150.0),
+            hover: rune::oklcha(0.45, 0.11, 145.0, 0.10),
+            press: rune::oklcha(0.45, 0.11, 145.0, 0.17),
+            selection: rune::oklch(0.760, 0.050, 145.0),
+            border: rune::oklcha(0.28, 0.018, 150.0, 0.26),
+            strong_border: rune::oklcha(0.27, 0.018, 150.0, 0.42),
+            text: rune::oklch(0.22, 0.015, 150.0),
+            secondary_text: rune::oklch(0.39, 0.016, 150.0),
+            muted_text: rune::oklch(0.51, 0.014, 150.0),
+            accent: rune::oklch(0.46, 0.12, 145.0),
+            success: rune::oklch(0.48, 0.12, 145.0),
+            success_bg: rune::oklch(0.83, 0.045, 145.0),
+            danger: rune::oklch(0.48, 0.15, 25.0),
+            warning: rune::oklch(0.52, 0.11, 70.0),
+            surface_low: rune::oklch(0.845, 0.009, 150.0),
+            surface_high: rune::oklch(0.800, 0.010, 150.0),
+            surface_highest: rune::oklch(0.755, 0.011, 150.0),
+            on_accent: rune::oklch(0.96, 0.008, 145.0),
+            accent_container: rune::oklch(0.760, 0.050, 145.0),
+            on_accent_container: rune::oklch(0.22, 0.045, 145.0),
+            secondary: rune::oklch(0.46, 0.065, 215.0),
+            secondary_container: rune::oklch(0.78, 0.026, 215.0),
+            on_secondary_container: rune::oklch(0.23, 0.032, 215.0),
+            tertiary: rune::oklch(0.48, 0.09, 45.0),
+            tertiary_container: rune::oklch(0.80, 0.040, 45.0),
+            on_tertiary_container: rune::oklch(0.25, 0.038, 45.0),
+            outline_variant: rune::oklcha(0.28, 0.018, 150.0, 0.18),
+            scrim: Color::BLACK.alpha(0.38),
+            shadow: rune::oklcha(0.20, 0.012, 150.0, 0.18),
         }
     };
     let mut p = p;
@@ -222,8 +219,7 @@ pub fn button<S: 'static>(
         .h(34.0)
         .px(14.0)
         .center()
-        .radius(17.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
     if enabled {
         b = tactile(b.fill(p.surface_high).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -256,15 +252,13 @@ pub fn primary_button<S: 'static>(
         .h(36.0)
         .px(16.0)
         .center()
-        .radius(18.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(content);
     if enabled {
         b = tactile(
             b.fill(p.accent)
                 .hover_fill(p.accent.mix(Color::WHITE, 0.08))
                 .press_fill(p.accent.mix(Color::BLACK, 0.10))
-                .shadow(1.0, 5.0, p.shadow.alpha(0.16))
                 .on_press(on_press),
         );
     } else {
@@ -290,8 +284,7 @@ pub fn sidebar_button<S: 'static>(
         .h(34.0)
         .px(12.0)
         .center_y()
-        .radius(14.0)
-        .continuous_corners()
+        .radius(4.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }));
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -317,8 +310,7 @@ pub fn strip_button<S: 'static>(
         .h(32.0)
         .px(10.0)
         .center_y()
-        .radius(13.0)
-        .continuous_corners()
+        .radius(4.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }).truncate());
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -343,8 +335,7 @@ pub fn strip_button_tx<S: 'static>(
         .h(32.0)
         .px(10.0)
         .center_y()
-        .radius(13.0)
-        .continuous_corners()
+        .radius(4.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }).truncate());
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press_tx(on_press));
@@ -371,8 +362,7 @@ pub fn icon_button<S: 'static>(
         .px(12.0)
         .center()
         .gap(7.0)
-        .radius(17.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
     if enabled {
@@ -401,8 +391,7 @@ pub fn icon_sidebar_button<S: 'static>(
         .px(11.0)
         .center_y()
         .gap(8.0)
-        .radius(15.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -431,8 +420,7 @@ pub fn icon_strip_button<S: 'static>(
         .px(10.0)
         .center_y()
         .gap(7.0)
-        .radius(13.0)
-        .continuous_corners()
+        .radius(4.0)
         .child(rune::icon(icon, 14.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -461,8 +449,7 @@ pub fn icon_strip_button_tx<S: 'static>(
         .px(10.0)
         .center_y()
         .gap(7.0)
-        .radius(13.0)
-        .continuous_corners()
+        .radius(4.0)
         .child(rune::icon(icon, 14.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -479,8 +466,7 @@ pub fn chip(key: impl Into<String>, label: impl Into<String>, fill: Color, fg: C
         .h_fit()
         .px(8.0)
         .py(3.0)
-        .radius(999.0)
-        .continuous_corners()
+        .radius(4.0)
         .fill(fill)
         .child(text(label.into()).font(rune::tok::type_::MONO_CAPTION).color(fg))
 }
@@ -551,9 +537,8 @@ pub fn modal_backdrop<S: 'static>(
         .max_h(700.0)
         .fill(p.panel)
         .border(1.0, p.outline_variant)
-        .radius(28.0)
-        .continuous_corners()
-        .shadow(8.0, 30.0, p.shadow)
+        .radius(7.0)
+        .shadow(3.0, 14.0, p.shadow.alpha(0.28))
         .padding(20.0)
         .gap(10.0)
         .modal(true, dismiss)

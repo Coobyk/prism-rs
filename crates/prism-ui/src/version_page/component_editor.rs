@@ -177,7 +177,7 @@ fn field(edit: &TextEdit, key: &'static str, placeholder: &str, p: &Palette, dis
         .h(30.0)
         .px(6.0)
         .border(1.0, p.border)
-        .radius(6.0)
+        .radius(2.0)
         .placeholder(placeholder.to_owned(), p.muted_text)
         .read_only(disabled)
 }

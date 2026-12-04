@@ -19,7 +19,7 @@ mod shortcuts;
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, el, row, text, text_input, AppSpec, Color, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
+use rune::{col, el, row, text, text_input, AppSpec, Color, Cx, El, ImageCache, ScrollSpec, Spring, TextEdit, Transition, Tx, Waker};
 
 pub struct MainWin {
     pub shared: SharedHandle,
@@ -216,7 +216,7 @@ fn close_button(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(2.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -288,6 +288,7 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
         .w_full()
         .h_full()
         .fill(p.window)
+        .motion(Spring::snappy(0.32, 0.06))
         .accepts_files(|path: &std::path::Path| dnd::is_modpack(path))
         .on_drop_files(|s: &mut MainWin, files, _tx| {
             if let Some(path) = dnd::first_modpack(files) {
@@ -337,11 +338,9 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 .max_w(420.0)
                 .px(14.0)
                 .py(10.0)
-                .radius(18.0)
-                .continuous_corners()
+                .radius(5.0)
                 .fill(p.success_bg)
                 .border(1.0, p.success.alpha(0.45))
-                .shadow(2.0, 10.0, p.shadow.alpha(0.18))
                 .child(text(message).font(type_::LABEL).color(p.text)),
         );
     }
@@ -380,8 +379,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
         .px(10.0)
         .center_y()
         .gap(6.0)
-        .radius(17.0)
-        .continuous_corners()
+        .radius(5.0)
         .fill(p.surface_high)
         .hover_fill(p.surface_highest)
         .child(rune::icon(&crate::icons::SEARCH, 14.0).color(p.secondary_text))
@@ -391,6 +389,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .label(locale.text("Search instances"))
                 .placeholder(locale.text("Search instances"), p.muted_text)
                 .on_edit(|s: &mut MainWin| &mut s.search)
+                .animate_edit_layout()
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -412,9 +411,9 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .child(
                     el()
                         .size(32.0, 32.0)
-                        .radius(13.0)
-                        .continuous_corners()
-                        .linear_gradient(0.8, [(0.0, p.accent), (1.0, p.secondary)])
+                        .radius(3.0)
+                        .fill(p.accent)
+                        .border(2.0, p.on_accent.alpha(0.22))
                         .center()
                         .child(text("S").font(type_::TITLE).color(p.on_accent)),
                 )
@@ -437,8 +436,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .help("It's a fluffy kitty :3")
                 .size(34.0, 34.0)
                 .center()
-                .radius(17.0)
-                .continuous_corners()
+                .radius(5.0)
                 .fill(if s.cat_on { p.tertiary_container } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .press_fill(p.press)
@@ -456,8 +454,7 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .help("Toggle detailed list view")
                 .size(34.0, 34.0)
                 .center()
-                .radius(17.0)
-                .continuous_corners()
+                .radius(5.0)
                 .fill(if s.list_view { p.accent_container } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .press_fill(p.press)
@@ -521,7 +518,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(p.window)
-        .linear_gradient(1.57, [(0.0, p.window), (1.0, p.surface_low)])
+        .motion(Spring::snappy(0.32, 0.06))
         .accepts_files(|path: &std::path::Path| dnd::is_modpack(path))
         .on_drop_files(|s: &mut MainWin, files, _tx| {
             if let Some(path) = dnd::first_modpack(files) {
@@ -547,17 +544,15 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                         .padding(28.0)
                         .gap(12.0)
                         .items_center()
-                        .radius(32.0)
-                        .continuous_corners()
+                        .radius(8.0)
                         .fill(p.surface_high)
                         .border(1.0, p.outline_variant)
-                        .shadow(2.0, 14.0, p.shadow.alpha(0.16))
                         .child(
                             el()
                                 .size(72.0, 72.0)
-                                .radius(26.0)
-                                .continuous_corners()
-                                .linear_gradient(0.8, [(0.0, p.accent), (1.0, p.secondary)])
+                                .radius(4.0)
+                                .fill(p.accent)
+                                .border(2.0, p.on_accent.alpha(0.22))
                                 .center()
                                 .child(rune::icon(if welcome { &crate::icons::PLUS } else { &crate::icons::SEARCH }, 30.0).color(p.on_accent)),
                         )
@@ -624,8 +619,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 .px(8.0)
                 .gap(7.0)
                 .center_y()
-                .radius(15.0)
-                .continuous_corners()
+                .radius(5.0)
                 .hover_fill(p.hover)
                 .press_fill(p.press)
                 .on_press(move |s: &mut MainWin| {
@@ -646,7 +640,12 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
             continue;
         }
         if s.list_view {
-            let mut rows = col().key(format!("list-{group}")).w_full().gap(2.0);
+            let mut rows = col()
+                .key(format!("list-{group}"))
+                .w_full()
+                .gap(2.0)
+                .transition(Transition::offset(0.0, 12.0))
+                .transition_motion(Spring::new(0.30, 0.12), Spring::new(0.20, 0.0));
             for idx in indices {
                 let (id, name, group_name, kind) = instances[idx].clone();
                 let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
@@ -656,7 +655,13 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
             }
             container = container.child(rows);
         } else {
-            let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(10.0);
+            let mut grid = row()
+                .key(format!("grid-{group}"))
+                .w_full()
+                .flex_wrap()
+                .gap(10.0)
+                .transition(Transition::offset(0.0, 14.0).combined(Transition::scale(0.96)))
+                .transition_motion(Spring::new(0.32, 0.16), Spring::new(0.20, 0.0));
             for idx in indices {
                 let (id, name, _, kind) = instances[idx].clone();
                 let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
@@ -699,22 +704,6 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         }
     }
     column
-        .child(
-            el()
-                .key("ambient-primary")
-                .pin(None, Some(10.0), Some(10.0), None)
-                .size(300.0, 190.0)
-                .radius(95.0)
-                .radial_gradient([0.5, 0.5], [150.0, 95.0], [(0.0, p.accent.alpha(0.11)), (1.0, p.accent.alpha(0.0))]),
-        )
-        .child(
-            el()
-                .key("ambient-secondary")
-                .pin(Some(40.0), None, None, Some(30.0))
-                .size(260.0, 170.0)
-                .radius(85.0)
-                .radial_gradient([0.5, 0.5], [130.0, 85.0], [(0.0, p.secondary.alpha(0.09)), (1.0, p.secondary.alpha(0.0))]),
-        )
         .child(content.child(container))
 }
 
@@ -737,9 +726,9 @@ fn instance_row(
     let icon_el = match (&s.cache, &icon_path) {
         (Some(cache), Some(path)) => {
             let image = cache.file(path, 20.0, 2.0);
-            el().size(20.0, 20.0).radius(4.0).clip_soft(0.0).fill(p.panel).pixels(image.pixels())
+            el().size(20.0, 20.0).radius(2.0).clip_soft(0.0).fill(p.panel).pixels(image.pixels())
         }
-        _ => el().size(28.0, 28.0).radius(11.0).continuous_corners().fill(p.secondary_container).center()
+        _ => el().size(28.0, 28.0).radius(4.0).fill(p.secondary_container).center()
             .child(text(name.chars().next().unwrap_or('?').to_uppercase().to_string()).font(type_::MONO_CAPTION).color(p.on_secondary_container)),
     };
     instance_interactive_row(
@@ -762,20 +751,23 @@ fn instance_row(
 }
 
 fn instance_interactive_row(key: String, id: String, selected: bool, running: bool, p: &Palette, content: El) -> El {
-    let tile_bg = if selected { p.accent_container } else { p.surface_high };
+    let tile_bg = if selected { p.surface_high.mix(p.accent_container, 0.28) } else { p.surface_high };
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
     ui::tactile(
         content
             .key(key)
-            .radius(16.0)
-            .continuous_corners()
+            .radius(5.0)
             .fill(tile_bg)
             .border(1.0, if running { p.success } else if selected { p.accent } else { p.outline_variant })
             .hover_fill(if selected { p.accent_container.mix(Color::WHITE, 0.04) } else { p.surface_highest })
             .press_fill(if selected { p.accent_container.mix(Color::BLACK, 0.05) } else { p.surface_high.mix(Color::BLACK, 0.04) }),
     )
+    .scale(if selected { 1.025 } else { 1.0 })
+    .scale_motion(Spring::bouncy(0.34, 0.02))
+    .transition(Transition::scale(0.94).combined(Transition::offset(0.0, 10.0)))
+    .transition_motion(Spring::new(0.30, 0.18), Spring::new(0.18, 0.0))
         .on_press(move |s: &mut MainWin| {
             let mut shared = state::lock(&s.shared);
             shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
@@ -855,7 +847,7 @@ fn instance_tile(
     if let Some(rect) = cx.window_layout(&key) {
         s.layout_rects.borrow_mut().insert(key.clone(), rect);
     }
-    let tile_bg = if selected { p.accent_container } else { p.surface_high };
+    let tile_bg = if selected { p.surface_high.mix(p.accent_container, 0.28) } else { p.surface_high };
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
@@ -865,8 +857,7 @@ fn instance_tile(
             let image = cache.file(path, 52.0, 2.0);
             el()
                 .size(52.0, 52.0)
-                .radius(17.0)
-                .continuous_corners()
+                .radius(5.0)
                 .clip_soft(0.0)
                 .fill(p.panel)
                 .pixels(image.pixels())
@@ -881,17 +872,19 @@ fn instance_tile(
             .padding(8.0)
             .gap(6.0)
             .items_center()
-            .radius(22.0)
-            .continuous_corners()
+            .radius(4.0)
             .fill(tile_bg)
             .border(
                 if running || selected { 1.5 } else { 1.0 },
                 if running { p.success } else if selected { p.accent } else { p.outline_variant },
             )
-            .shadow(1.0, 5.0, p.shadow.alpha(if selected { 0.18 } else { 0.10 }))
             .hover_fill(if selected { p.accent_container.mix(Color::WHITE, 0.04) } else { p.surface_highest })
             .press_fill(if selected { p.accent_container.mix(Color::BLACK, 0.05) } else { p.surface_high.mix(Color::BLACK, 0.04) }),
     )
+    .scale(if selected { 1.025 } else { 1.0 })
+    .scale_motion(Spring::bouncy(0.34, 0.02))
+    .transition(Transition::scale(0.94).combined(Transition::offset(0.0, 10.0)))
+    .transition_motion(Spring::new(0.30, 0.18), Spring::new(0.18, 0.0))
     .on_press(move |s: &mut MainWin| {
         let mut shared = state::lock(&s.shared);
         shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
@@ -931,9 +924,9 @@ fn name_hue(name: &str) -> f32 {
     (hash % 360) as f32
 }
 
-/// Generated instance artwork for the default icon: a stable two-tone OKLCH
-/// gradient with the instance initial. It is intentionally small and geometric,
-/// more like a Material avatar than a fake Minecraft asset.
+/// Generated instance artwork for the default icon: a stable flat mineral
+/// square with a darker inset edge and the instance initial. It deliberately
+/// stays blocky rather than imitating a real Minecraft texture.
 fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
     letter_tile_sized(name, running, p, 52.0)
 }
@@ -946,11 +939,9 @@ fn letter_tile_sized(name: &str, running: bool, p: &Palette, size: f32) -> El {
     let fg = if dark { rune::oklch(0.96, 0.01, hue) } else { Color::WHITE };
     let tile = el()
         .size(size, size)
-        .radius(size * 0.35)
-        .continuous_corners()
+        .radius((size * 0.10).max(2.0))
         .fill(hi)
-        .linear_gradient(0.8, [(0.0, hi), (1.0, lo)])
-        .shadow(1.0, 4.0, p.shadow.alpha(0.16))
+        .border((size * 0.055).max(2.0), lo.mix(Color::BLACK, 0.18))
         .center();
     if running {
         tile.child(rune::icon(&crate::icons::PLAY, 28.0).color(fg))
@@ -1003,8 +994,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
             _ if enabled => letter_tile_sized(&name, is_running, p, 64.0),
             _ => el()
                 .size(64.0, 64.0)
-                .radius(23.0)
-                .continuous_corners()
+                .radius(7.0)
                 .fill(p.surface_highest.alpha(0.55))
                 .center()
                 .child(rune::icon(&crate::icons::LAYERS, 28.0).color(p.muted_text)),
@@ -1017,12 +1007,9 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                 .w_full()
                 .h(104.0)
                 .center()
-                .radius(24.0)
-                .continuous_corners()
+                .radius(7.0)
                 .fill(if enabled { p.surface_high } else { p.surface_high.alpha(0.5) })
-                .linear_gradient(0.7, [(0.0, p.accent_container.alpha(0.55)), (1.0, p.surface_high)])
                 .border(1.0, if enabled { p.outline_variant } else { p.outline_variant.alpha(0.5) })
-                .shadow(1.0, 5.0, p.shadow.alpha(0.12))
                 .hover_fill(p.surface_highest)
                 .press_fill(p.surface_high),
         )
@@ -1049,8 +1036,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
             .w_full()
             .h(34.0)
             .center()
-            .radius(17.0)
-            .continuous_corners()
+            .radius(5.0)
             .hover_fill(p.hover)
             .press_fill(p.press)
             .on_press(move |s: &mut MainWin| {
@@ -1116,12 +1102,10 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                         .h(44.0)
                         .px(12.0)
                         .center()
-                        .radius(22.0)
-                        .continuous_corners()
+                        .radius(7.0)
                         .fill(if live { p.accent } else { p.surface_highest.alpha(0.55) })
                         .hover_fill(if live { p.accent.mix(Color::WHITE, 0.08) } else { p.surface_highest.alpha(0.55) })
-                        .press_fill(if live { p.accent.mix(Color::BLACK, 0.10) } else { p.surface_highest.alpha(0.55) })
-                        .shadow(1.0, 6.0, p.shadow.alpha(if live { 0.20 } else { 0.0 })),
+                        .press_fill(if live { p.accent.mix(Color::BLACK, 0.10) } else { p.surface_highest.alpha(0.55) }),
                 )
                     .on_press(move |s: &mut MainWin| {
                         if live {
@@ -1193,8 +1177,7 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                             .h(36.0)
                             .px(10.0)
                             .center_y()
-                            .radius(18.0)
-                            .continuous_corners()
+                            .radius(5.0)
                             .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
                             .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
                             .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) }),
@@ -1277,8 +1260,7 @@ fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .w(36.0)
         .h(36.0)
         .center()
-        .radius(18.0)
-        .continuous_corners()
+        .radius(5.0)
         .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
         .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
         .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
@@ -1369,8 +1351,7 @@ fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .w(44.0)
         .h(44.0)
         .center()
-        .radius(22.0)
-        .continuous_corners()
+        .radius(7.0)
         .fill(if can_open { p.accent_container } else { p.surface_highest.alpha(0.45) })
         .hover_fill(if can_open { p.accent_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
         .press_fill(if can_open { p.accent_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
@@ -1506,7 +1487,7 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
                         .w(24.0)
                         .h(24.0)
                         .center()
-                        .radius(4.0)
+                        .radius(2.0)
                         .hover_fill(p.hover)
                         .on_press(|s: &mut MainWin| s.console_open = false)
                         .child(rune::icon(&crate::icons::X, 12.0).color(p.text)),
@@ -1557,8 +1538,7 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
                 .px(8.0)
                 .gap(7.0)
                 .center_y()
-                .radius(13.0)
-                .continuous_corners()
+                .radius(4.0)
                 .hover_fill(if live { p.hover } else { rune::Color::TRANSPARENT })
                 .press_fill(if live { p.press } else { rune::Color::TRANSPARENT })
                 .on_press(move |_s: &mut MainWin| {
@@ -1583,8 +1563,7 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
                 .px(9.0)
                 .center_y()
                 .gap(5.0)
-                .radius(13.0)
-                .continuous_corners()
+                .radius(4.0)
                 .fill(p.accent_container)
                 .hover_fill(p.accent_container.mix(Color::WHITE, 0.06))
                 .press_fill(p.accent_container.mix(Color::BLACK, 0.06))

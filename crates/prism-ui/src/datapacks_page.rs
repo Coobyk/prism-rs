@@ -445,7 +445,7 @@ fn small_button<S: 'static>(
         .h(26.0)
         .px(8.0)
         .center()
-        .radius(6.0)
+        .radius(2.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b
@@ -510,7 +510,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .h(26.0)
                         .px(8.0)
                         .center_y()
-                        .radius(6.0)
+                        .radius(2.0)
                         .fill(if active { p.selection } else { rune::Color::TRANSPARENT })
                         .hover_fill(p.hover)
                         .on_press(move |s: &mut InstanceWin| select(s, selected_name.clone()))
@@ -620,7 +620,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .h(26.0)
                 .px(8.0)
                 .center()
-                .radius(6.0)
+                .radius(2.0)
                 .fill(p.panel)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
@@ -721,7 +721,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .h(26.0)
                         .px(6.0)
                         .border(1.0, p.border)
-                        .radius(6.0)
+                        .radius(2.0)
                         .on_edit(|s: &mut InstanceWin| &mut s.worlds.datapacks.zip_path),
                 )
                 .child(small_button(
@@ -774,7 +774,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .h(26.0)
                         .px(6.0)
                         .border(1.0, p.border)
-                        .radius(6.0)
+                        .radius(2.0)
                         .on_edit(|s: &mut InstanceWin| &mut s.worlds.datapacks.query),
                 )
                 .child(small_button(
@@ -809,7 +809,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                             .px(8.0)
                             .py(4.0)
                             .fill(p.panel)
-                            .radius(6.0)
+                            .radius(2.0)
                             .child(
                                 col()
                                     .grow(1.0)
@@ -843,7 +843,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .h(160.0)
                         .w_full()
                         .border(1.0, p.border)
-                        .radius(6.0),
+                        .radius(2.0),
                 );
             }
             Some(Err(e)) => {
@@ -891,7 +891,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .px(8.0)
                         .py(4.0)
                         .fill(p.panel)
-                        .radius(6.0)
+                        .radius(2.0)
                         .child(
                             col()
                                 .grow(1.0)

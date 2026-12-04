@@ -481,7 +481,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .w(204.0)
                 .padding(8.0)
                 .gap(4.0)
-                .radius(8.0)
+                .radius(3.0)
                 .fill(if active { p.selection } else { p.panel })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut InstanceWin| {
@@ -668,7 +668,7 @@ fn dialog_overlay(dialog: &ShotDialog, p: &Palette) -> El {
                 .h(30.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(2.0)
                 .on_edit(|s: &mut InstanceWin| match s.screenshots.dialog.as_mut() {
                     Some(d) => &mut d.input,
                     None => unreachable!(),

@@ -236,8 +236,7 @@ pub(crate) fn button_tx<S: 'static>(
         .h(32.0)
         .px(11.0)
         .center()
-        .radius(16.0)
-        .continuous_corners()
+        .radius(5.0)
         .child(
             text(label)
                 .font(type_::LABEL)
