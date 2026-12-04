@@ -13,8 +13,7 @@ use prism_core::launch::QuickPlayTarget;
 use prism_core::tools::Tool;
 use prism_core::worlds::{RenameOutcome, World, WorldDetails};
 use rune::tok::type_;
-use rune::{col, el, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit};
-use std::fs;
+use rune::{col, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -28,18 +27,10 @@ pub enum Section {
     DataPacks,
 }
 
-#[derive(Clone, Default)]
-pub struct WorldCardFacts {
-    pub icon_path: Option<PathBuf>,
-    pub size_bytes: Option<u64>,
-    pub datapacks: Option<usize>,
-}
-
 pub enum WorldRow {
     Java {
         world: World,
         details: Result<WorldDetails, String>,
-        facts: WorldCardFacts,
     },
     Horizon(String),
 }
@@ -115,64 +106,6 @@ fn current_instance(s: &InstanceWin) -> io::Result<Instance> {
         .ok_or_else(|| io::Error::other("The instance no longer exists"))
 }
 
-fn directory_size(path: &Path) -> Option<u64> {
-    fn visit(path: &Path, depth: usize, total: &mut u64) {
-        if depth > 32 {
-            return;
-        }
-        let Ok(entries) = fs::read_dir(path) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                visit(&entry.path(), depth + 1, total);
-            } else {
-                *total = total.saturating_add(meta.len());
-            }
-        }
-    }
-
-    let mut total = 0;
-    visit(path, 0, &mut total);
-    Some(total)
-}
-
-fn datapack_count(world_path: &Path) -> Option<usize> {
-    let count_entries = |path: &Path| {
-        fs::read_dir(path)
-            .ok()
-            .map(|entries| entries.flatten().count())
-    };
-    let enabled = count_entries(&world_path.join("datapacks"));
-    let disabled = count_entries(&world_path.join("datapacks.disabled"));
-    match (enabled, disabled) {
-        (Some(enabled), Some(disabled)) => Some(enabled + disabled),
-        (Some(enabled), None) => Some(enabled),
-        (None, Some(disabled)) => Some(disabled),
-        (None, None) => None,
-    }
-}
-
-/// Presentation-only facts gathered on the refresh worker so the frame loop
-/// never touches the filesystem.
-fn world_card_facts(world: &World) -> WorldCardFacts {
-    let path = world.world_path().ok();
-    let icon_path = path
-        .as_ref()
-        .map(|path| path.join("icon.png"))
-        .filter(|path| path.is_file());
-    let size_bytes = path.as_deref().and_then(directory_size);
-    let datapacks = path.as_deref().and_then(datapack_count);
-    WorldCardFacts {
-        icon_path,
-        size_bytes,
-        datapacks,
-    }
-}
-
 fn start_refresh(s: &mut InstanceWin) {
     let Ok(inst) = current_instance(s) else {
         s.worlds.list = None;
@@ -198,14 +131,9 @@ fn start_refresh(s: &mut InstanceWin) {
                     game_root,
                     rows: worlds
                         .into_iter()
-                        .map(|world| {
-                            let details = world.details().map_err(|e| e.to_string());
-                            let facts = world_card_facts(&world);
-                            WorldRow::Java {
-                                world,
-                                details,
-                                facts,
-                            }
+                        .map(|world| WorldRow::Java {
+                            details: world.details().map_err(|e| e.to_string()),
+                            world,
                         })
                         .collect(),
                     error: None,
@@ -468,16 +396,14 @@ fn apply_world_action(s: &mut InstanceWin) {
             Err("The instance game folder changed".to_string())
         } else {
             match action {
-                WorldAction::Rename => {
-                    target
-                        .rename(name.as_deref().unwrap())
-                        .map(|outcome| match outcome {
-                            RenameOutcome::Renamed => "World renamed.".into(),
-                            RenameOutcome::NameOnly(error) => format!(
+                WorldAction::Rename => target
+                    .rename(name.as_deref().unwrap())
+                    .map(|outcome| match outcome {
+                        RenameOutcome::Renamed => "World renamed.".into(),
+                        RenameOutcome::NameOnly(error) => format!(
                             "World name changed, but the save folder could not be renamed: {error}"
                         ),
-                        })
-                }
+                    }),
                 WorldAction::Copy => target
                     .copy(name.as_deref().unwrap())
                     .map(|_| "World copied.".into()),
@@ -587,12 +513,7 @@ fn section_tabs(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El
         .px(12.0)
         .pt(8.0)
         .gap(4.0)
-        .child(tab(
-            "tab-worlds",
-            locale.text("Worlds"),
-            worlds_active,
-            Section::Worlds,
-        ))
+        .child(tab("tab-worlds", locale.text("Worlds"), worlds_active, Section::Worlds))
         .child(tab(
             "tab-datapacks",
             locale.text("Data Packs"),
@@ -620,245 +541,72 @@ fn details_label(details: &WorldDetails) -> String {
     format!("{mode}  ·  Seed: {seed}  ·  Last played: {played}")
 }
 
-fn format_world_size(bytes: u64) -> String {
-    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else if value >= 10.0 {
-        format!("{value:.0} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-fn game_mode_label(mode: Option<i32>) -> String {
-    match mode {
-        Some(0) => "Survival".into(),
-        Some(1) => "Creative".into(),
-        Some(2) => "Adventure".into(),
-        Some(3) => "Spectator".into(),
-        Some(mode) => format!("Mode {mode}"),
-        None => "Unknown mode".into(),
-    }
-}
-
-fn game_mode_tint(mode: Option<i32>, p: &Palette) -> rune::Color {
-    match mode {
-        Some(0) => p.success,
-        Some(1) => p.accent_tertiary,
-        Some(2) => p.warning,
-        Some(3) => p.badge_quilt,
-        _ => p.accent_secondary,
-    }
-}
-
-fn world_thumbnail(
-    index: usize,
-    name: &str,
-    icon_path: Option<&Path>,
-    cache: Option<&rune::ImageCache>,
-    p: &Palette,
-) -> El {
-    if let (Some(cache), Some(path)) = (cache, icon_path) {
-        let image = cache.file(path, 48.0, 2.0);
-        el().key(format!("world-icon-image-{index}"))
-            .size(48.0, 48.0)
-            .radius(10.0)
-            .clip_rounded(10.0)
-            .fill(p.panel)
-            .pixels(image.pixels())
-    } else {
-        ui::procedural_instance_art(name, "World", false, 48.0, p)
-    }
-}
-
-fn world_badges(
-    index: usize,
-    details: Option<&WorldDetails>,
-    facts: Option<&WorldCardFacts>,
-    horizon: bool,
-    p: &Palette,
-) -> El {
-    let mut badges = row()
-        .key(format!("world-badges-{index}"))
-        .gap(6.0)
-        .items_center();
-    if horizon {
-        badges = badges.child(ui::pill_badge("Horizon world", p.badge_horizon, p));
-    } else {
-        let mode = details.and_then(|details| details.game_mode);
-        badges = badges.child(ui::pill_badge(
-            game_mode_label(mode),
-            game_mode_tint(mode, p),
-            p,
-        ));
-    }
-    if let Some(bytes) = facts.and_then(|facts| facts.size_bytes) {
-        badges = badges.child(ui::icon_pill_badge(
-            &crate::icons::HARD_DRIVE,
-            format_world_size(bytes),
-            p.accent_secondary,
-            p,
-        ));
-    }
-    if let Some(date) = details.and_then(|details| details.last_played) {
-        badges = badges.child(ui::icon_pill_badge(
-            &crate::icons::CLOCK,
-            date.format("%Y-%m-%d").to_string(),
-            p.accent_tertiary,
-            p,
-        ));
-    }
-    if let Some(count) = facts
-        .and_then(|facts| facts.datapacks)
-        .filter(|count| *count > 0)
-    {
-        badges = badges.child(ui::icon_pill_badge(
-            &crate::icons::PACKAGE,
-            format!("{count} data pack{}", if count == 1 { "" } else { "s" }),
-            p.badge_java,
-            p,
-        ));
-    }
-    badges
-}
-
-fn world_card(
+fn world_row(
     index: usize,
     row_data: &WorldRow,
     selected: bool,
-    idle: bool,
-    cache: Option<&rune::ImageCache>,
     p: &Palette,
 ) -> El {
     let folder = row_data.folder().to_string();
-    let (world, details_result, facts, horizon) = match row_data {
-        WorldRow::Java {
-            world,
-            details,
-            facts,
-        } => (Some(world.clone()), Some(details), Some(facts), false),
-        WorldRow::Horizon(_) => (None, None, None, true),
+    let (world, details) = match row_data {
+        WorldRow::Java { world, details } => (Some(world.clone()), details.as_ref().ok()),
+        WorldRow::Horizon(_) => (None, None),
     };
-    let details = details_result.and_then(|details| details.as_ref().ok());
     let name = details.map_or_else(|| folder.clone(), |d| d.display_name.clone());
 
-    let mut meta = col()
-        .key(format!("world-card-meta-{index}"))
+    let mut description = col()
+        .key(format!("world-desc-{index}"))
         .grow(1.0)
         .min_w(0.0)
-        .gap(5.0)
+        .gap(2.0)
         .child(
             text(name.clone())
                 .font(type_::TITLE)
                 .color(p.text)
                 .truncate(),
-        )
-        .child(world_badges(index, details, facts, horizon, p));
-    if let Some(details) = details {
-        meta = meta.child(
-            text(details_label(details))
-                .font(type_::LABEL)
-                .color(p.secondary_text)
-                .truncate(),
         );
-    } else if horizon {
-        meta = meta.child(
-            text("External instance world")
+    if world.is_some() {
+        description = description
+            .child(
+                text(format!("Folder: {folder}"))
+                    .font(type_::LABEL)
+                    .color(p.secondary_text)
+                    .truncate(),
+            )
+            .child(
+                text(match row_data {
+                    WorldRow::Java { details, .. } => details.as_ref().map_or_else(
+                        |_| "Could not read level.dat".to_string(),
+                        details_label,
+                    ),
+                    WorldRow::Horizon(_) => String::new(),
+                })
                 .font(type_::LABEL)
-                .color(p.secondary_text)
-                .truncate(),
-        );
-    } else {
-        meta = meta.child(
-            text("Could not read level.dat")
-                .font(type_::LABEL)
-                .color(p.danger)
-                .truncate(),
-        );
+                .color(p.secondary_text),
+            );
     }
-    meta = meta.child(
-        text(format!("Folder: {folder}"))
-            .font(type_::MONO_CAPTION)
-            .color(p.muted_text)
-            .truncate(),
-    );
 
+    // Rows are click-to-select; the actions the per-row buttons had live in
+    // the right-hand strip now (upstream layout). The per-world "Open
+    // Folder" button was dropped — the strip's "View Folder" opens the
+    // saves folder one level up.
     let select_folder = folder.clone();
-    let play_folder = folder.clone();
-    let play_world = world.clone();
-    let play = ui::spectral_button(
-        format!("play-world-{index}"),
-        Some(&crate::icons::PLAY),
-        "Play",
-        p,
-        idle,
-        move |s: &mut InstanceWin| {
-            join_world(s, play_folder.clone(), play_world.clone());
-        },
-    );
-
-    let mut card = ui::elevated_card(format!("world-card-{index}"), p)
+    row()
+        .key(format!("world-row-{index}"))
         .role("button")
-        .label(format!("Play {name}"))
+        .label(name.clone())
         .w_full()
-        .radius(12.0)
-        .press_scale(0.98)
+        .items_center()
+        .gap(8.0)
+        .px(12.0)
+        .py(8.0)
+        .fill(if selected { p.selection } else { p.panel })
+        .hover_fill(p.hover)
+        .radius(8.0)
         .on_press(move |s: &mut InstanceWin| {
             s.worlds.selected = Some(select_folder.clone());
         })
-        .child(
-            row()
-                .key(format!("world-card-layout-{index}"))
-                .w_full()
-                .padding(12.0)
-                .gap(12.0)
-                .items_center()
-                .child(world_thumbnail(
-                    index,
-                    &name,
-                    facts.and_then(|facts| facts.icon_path.as_deref()),
-                    cache,
-                    p,
-                ))
-                .child(meta)
-                .child(play),
-        );
-    if selected {
-        card = card.border(1.5, p.accent).shadow(
-            7.0,
-            22.0,
-            p.accent.alpha(if p.dark { 0.22 } else { 0.12 }),
-        );
-    }
-    card
-}
-
-fn empty_worlds_card(p: &Palette) -> El {
-    ui::elevated_card("worlds-empty-card", p)
-        .w_full()
-        .radius(12.0)
-        .padding(24.0)
-        .gap(8.0)
-        .items_center()
-        .child(rune::icon(&crate::icons::SPARKLES, 30.0).color(p.accent))
-        .child(
-            text("No worlds yet")
-                .font(type_::TITLE)
-                .color(p.text),
-        )
-        .child(
-            text("Import a world zip or drop a save folder here — your next adventure is one click away.")
-                .font(type_::BODY)
-                .color(p.secondary_text)
-                .wrap(),
-        )
+        .child(description)
 }
 
 fn world_dialog(_s: &InstanceWin, dialog: &WorldDialog, running: bool, p: &Palette) -> El {
@@ -900,12 +648,14 @@ fn world_dialog(_s: &InstanceWin, dialog: &WorldDialog, running: bool, p: &Palet
                 .border(1.0, p.border)
                 .radius(6.0)
                 .placeholder("World name", p.muted_text)
-                .on_edit(|s: &mut InstanceWin| match s.worlds.dialog.as_mut() {
-                    Some(d) => match d.input.as_mut() {
-                        Some(i) => i,
+                .on_edit(|s: &mut InstanceWin| {
+                    match s.worlds.dialog.as_mut() {
+                        Some(d) => match d.input.as_mut() {
+                            Some(i) => i,
+                            None => unreachable!(),
+                        },
                         None => unreachable!(),
-                    },
-                    None => unreachable!(),
+                    }
                 }),
         );
     }
@@ -918,22 +668,12 @@ fn world_dialog(_s: &InstanceWin, dialog: &WorldDialog, running: bool, p: &Palet
             .w_full()
             .justify_end()
             .gap(8.0)
-            .child(ui::button(
-                "cancel-world-action",
-                "Cancel",
-                p,
-                true,
-                |s: &mut InstanceWin| {
-                    s.worlds.dialog = None;
-                },
-            ))
-            .child(ui::button(
-                "confirm-world-action",
-                action,
-                p,
-                !running,
-                |s: &mut InstanceWin| apply_world_action(s),
-            )),
+            .child(ui::button("cancel-world-action", "Cancel", p, true, |s: &mut InstanceWin| {
+                s.worlds.dialog = None;
+            }))
+            .child(ui::button("confirm-world-action", action, p, !running, |s: &mut InstanceWin| {
+                apply_world_action(s)
+            })),
     )
 }
 
@@ -962,11 +702,9 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
         .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut rune::Tx| {
             s.worlds.drop_over = over;
         })
-        .on_drop_files(
-            move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
-                start_world_import(s, files.to_vec());
-            },
-        );
+        .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
+            start_world_import(s, files.to_vec());
+        });
     if inst.is_none() {
         return root.child(
             text("The instance no longer exists.")
@@ -994,13 +732,10 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
         .as_ref()
         .and_then(|sel| list.rows.iter().find(|row| row.folder() == sel.as_str()));
     let (sel_world, sel_details_ok, sel_seed) = match sel_row {
-        Some(WorldRow::Java { world, details, .. }) => (
+        Some(WorldRow::Java { world, details }) => (
             Some(world.clone()),
             details.is_ok(),
-            details
-                .as_ref()
-                .ok()
-                .and_then(|d| d.seed.map(|seed| seed.to_string())),
+            details.as_ref().ok().and_then(|d| d.seed.map(|seed| seed.to_string())),
         ),
         _ => (None, false, None),
     };
@@ -1017,62 +752,36 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     // The leading "Add" imports world zips (upstream `actionAdd`); world
     // folders and zips also install by dropping them on the page.
     let mut strip_top: Vec<El> = Vec::new();
-    strip_top.push(ui::icon_strip_button_tx(
-        "add-world",
-        &crate::icons::PLUS,
-        "Add",
-        p,
-        idle,
-        |_s: &mut InstanceWin, tx: &mut rune::Tx| {
-            let options = FileDialogOptions {
-                title: "Import World — select world .zip files".into(),
-                ..Default::default()
+    strip_top.push(ui::icon_strip_button_tx("add-world", &crate::icons::PLUS, "Add", p, idle, |_s: &mut InstanceWin, tx: &mut rune::Tx| {
+        let options = FileDialogOptions {
+            title: "Import World — select world .zip files".into(),
+            ..Default::default()
+        }
+        .filter("World zip", &["zip"]);
+        tx.open_files(options, move |s: &mut InstanceWin, result: rune::FileDialogFilesResult, _tx: &mut rune::Tx| {
+            match result {
+                Ok(Some(paths)) => start_world_import(s, paths),
+                Ok(None) => {}
+                Err(error) => {
+                    s.worlds.status = Some(format!("Could not open file dialog: {error}"));
+                }
             }
-            .filter("World zip", &["zip"]);
-            tx.open_files(
-                options,
-                move |s: &mut InstanceWin,
-                      result: rune::FileDialogFilesResult,
-                      _tx: &mut rune::Tx| {
-                    match result {
-                        Ok(Some(paths)) => start_world_import(s, paths),
-                        Ok(None) => {}
-                        Err(error) => {
-                            s.worlds.status = Some(format!("Could not open file dialog: {error}"));
-                        }
-                    }
-                },
-            );
-        },
-    ));
+        });
+    }));
     {
         let folder = sel_folder.clone().unwrap_or_default();
         let world = sel_world.clone();
-        strip_top.push(ui::icon_strip_button(
-            "join-world",
-            &crate::icons::PLAY,
-            "Join",
-            p,
-            idle && sel_row.is_some(),
-            move |s: &mut InstanceWin| {
-                join_world(s, folder.clone(), world.clone());
-            },
-        ));
+        strip_top.push(ui::icon_strip_button("join-world", &crate::icons::PLAY, "Join", p, idle && sel_row.is_some(), move |s: &mut InstanceWin| {
+            join_world(s, folder.clone(), world.clone());
+        }));
     }
     {
         let world = sel_world.clone();
-        strip_top.push(ui::icon_strip_button(
-            "mcedit-world",
-            &crate::icons::PENCIL,
-            "MCEdit",
-            p,
-            idle && sel_world.is_some(),
-            move |s: &mut InstanceWin| {
-                if let Some(world) = world.clone() {
-                    mcedit_world(s, world);
-                }
-            },
-        ));
+        strip_top.push(ui::icon_strip_button("mcedit-world", &crate::icons::PENCIL, "MCEdit", p, idle && sel_world.is_some(), move |s: &mut InstanceWin| {
+            if let Some(world) = world.clone() {
+                mcedit_world(s, world);
+            }
+        }));
     }
     for (action, key) in [
         (WorldAction::Rename, "rename-world"),
@@ -1081,68 +790,35 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     ] {
         let world = sel_world.clone();
         let name = sel_name.clone().unwrap_or_default();
-        let enabled = idle
-            && sel_world.is_some()
-            && (sel_details_ok || matches!(action, WorldAction::Delete));
-        strip_top.push(ui::strip_button(
-            key,
-            action.label(),
-            p,
-            enabled,
-            move |s: &mut InstanceWin| {
-                if let Some(target) = world.clone() {
-                    show_world_dialog(s, action, target, name.clone());
-                }
-            },
-        ));
+        let enabled = idle && sel_world.is_some() && (sel_details_ok || matches!(action, WorldAction::Delete));
+        strip_top.push(ui::strip_button(key, action.label(), p, enabled, move |s: &mut InstanceWin| {
+            if let Some(target) = world.clone() {
+                show_world_dialog(s, action, target, name.clone());
+            }
+        }));
     }
-    strip_top.push(ui::strip_button(
-        "worlds-datapacks",
-        locale.text("Data Packs"),
-        p,
-        true,
-        |s: &mut InstanceWin| {
-            s.worlds.section = Section::DataPacks;
-        },
-    ));
+    strip_top.push(ui::strip_button("worlds-datapacks", locale.text("Data Packs"), p, true, |s: &mut InstanceWin| {
+        s.worlds.section = Section::DataPacks;
+    }));
     strip_top.push(ui::strip_separator(p));
     {
         let seed = sel_seed.clone();
-        strip_top.push(ui::icon_strip_button_tx(
-            "copy-seed",
-            &crate::icons::COPY,
-            "Copy Seed",
-            p,
-            sel_seed.is_some(),
-            move |s: &mut InstanceWin, tx: &mut rune::Tx| {
-                if let Some(seed) = seed.clone() {
-                    tx.copy(seed);
-                    s.worlds.status = Some("Seed copied to clipboard.".into());
-                }
-            },
-        ));
+        strip_top.push(ui::icon_strip_button_tx("copy-seed", &crate::icons::COPY, "Copy Seed", p, sel_seed.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+            if let Some(seed) = seed.clone() {
+                tx.copy(seed);
+                s.worlds.status = Some("Seed copied to clipboard.".into());
+            }
+        }));
     }
 
     let strip_bottom: Vec<El> = vec![
-        ui::strip_button(
-            "refresh-worlds",
-            locale.text("Refresh"),
-            p,
-            !busy,
-            |s: &mut InstanceWin| {
-                s.worlds.status = None;
-                start_refresh(s);
-            },
-        ),
-        ui::strip_button(
-            "view-saves",
-            locale.text("View Folder"),
-            p,
-            true,
-            |s: &mut InstanceWin| {
-                open_world_folder(s, None);
-            },
-        ),
+        ui::strip_button("refresh-worlds", locale.text("Refresh"), p, !busy, |s: &mut InstanceWin| {
+            s.worlds.status = None;
+            start_refresh(s);
+        }),
+        ui::strip_button("view-saves", locale.text("View Folder"), p, true, |s: &mut InstanceWin| {
+            open_world_folder(s, None);
+        }),
     ];
 
     root = root.child(
@@ -1173,18 +849,15 @@ fn worlds_body(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El 
     if let Some(error) = &list.error {
         rows = rows.child(text(error.clone()).font(type_::BODY).color(p.danger));
     } else if list.rows.is_empty() {
-        rows = rows.child(empty_worlds_card(p));
+        rows = rows.child(
+            text("No worlds.")
+                .font(type_::BODY)
+                .color(p.secondary_text),
+        );
     }
     for (index, row_data) in list.rows.iter().enumerate() {
         let row_selected = s.worlds.selected.as_deref() == Some(row_data.folder());
-        rows = rows.child(world_card(
-            index,
-            row_data,
-            row_selected,
-            idle,
-            s.cache.as_ref(),
-            p,
-        ));
+        rows = rows.child(world_row(index, row_data, row_selected, p));
     }
     root = root.child(
         rows.scroll(ScrollSpec::default())
@@ -1215,14 +888,9 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(dialog) = &s.worlds.dialog {
         let running = state::lock(&s.shared).is_running(&s.instance_id);
         root = root.child(
-            ui::modal_backdrop::<InstanceWin>(
-                world_dialog(s, dialog, running, p),
-                p,
-                380.0,
-                |s: &mut InstanceWin| {
-                    s.worlds.dialog = None;
-                },
-            )
+            ui::modal_backdrop::<InstanceWin>(world_dialog(s, dialog, running, p), p, 380.0, |s: &mut InstanceWin| {
+                s.worlds.dialog = None;
+            })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
         );
     }

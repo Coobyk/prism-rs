@@ -10,7 +10,7 @@ use rune::{col, row, text, El, ScrollSpec};
 use std::sync::Arc;
 
 use super::browser::{complete_instance_install, icon_override, installing_toast};
-use super::widgets::{self, empty_note, plain};
+use super::widgets::{empty_note, plain};
 use super::{create_mut, suggest_name, CreateInstance};
 
 const RESULTS_SHOWN: usize = 50;
@@ -155,8 +155,9 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
     };
     let detail = current_detail(d);
     let detail_error = detail_error(d);
-    let loading_detail =
-        d.platforms.technic_selected.is_some() && detail.is_none() && detail_error.is_none();
+    let loading_detail = d.platforms.technic_selected.is_some()
+        && detail.is_none()
+        && detail_error.is_none();
 
     let search = row()
         .key("wizard-technic-search-row")
@@ -179,11 +180,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         )
         .child(ui::button(
             "wizard-technic-search-button",
-            if loading_search {
-                "Searching…"
-            } else {
-                "Search"
-            },
+            if loading_search { "Searching…" } else { "Search" },
             p,
             !loading_search,
             start_search,
@@ -194,20 +191,13 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .w(240.0)
         .h_full()
         .min_h(0.0)
-        .padding(7.0)
-        .gap(6.0)
-        .fill(p.surface_glass)
-        .border(1.0, p.border.alpha(0.7))
-        .radius(14.0)
-        .shadow(
-            4.0,
-            16.0,
-            p.shadow_color.alpha(if p.dark { 0.18 } else { 0.07 }),
-        )
+        .padding(4.0)
+        .gap(2.0)
+        .fill(p.base)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
     for (index, listing) in results.iter().take(RESULTS_SHOWN).enumerate() {
         let slug = listing.slug.clone();
-        let slug_label = format!("@{slug}");
         let title = plain(&listing.name);
         let title_click = title.clone();
         let selected = d.platforms.technic_selected.as_deref() == Some(slug.as_str());
@@ -217,81 +207,32 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 .role("button")
                 .label(title.clone())
                 .w_full()
+                .h(30.0)
                 .px(8.0)
-                .py(7.0)
-                .gap(8.0)
                 .center_y()
-                .radius(13.0)
-                .fill(if selected {
-                    ui::accent_for_tag("neoforge", p).alpha(if p.dark { 0.22 } else { 0.13 })
-                } else {
-                    p.surface_elevated.alpha(if p.dark { 0.78 } else { 0.92 })
-                })
-                .border(
-                    1.0,
-                    if selected {
-                        ui::accent_for_tag("neoforge", p).alpha(0.76)
-                    } else {
-                        p.border.alpha(0.68)
-                    },
-                )
-                .hover_fill(ui::accent_for_tag("neoforge", p).alpha(if p.dark {
-                    0.15
-                } else {
-                    0.08
-                }))
-                .hover_border(ui::accent_for_tag("neoforge", p).alpha(0.48))
-                .press_scale(0.98)
-                .shadow(
-                    2.0,
-                    if selected { 12.0 } else { 6.0 },
-                    if selected {
-                        ui::accent_for_tag("neoforge", p).alpha(if p.dark { 0.24 } else { 0.13 })
-                    } else {
-                        p.shadow_color.alpha(if p.dark { 0.15 } else { 0.06 })
-                    },
-                )
+                .radius(5.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
                     select_pack(s, slug.clone(), title_click.clone());
                 })
-                .child(widgets::pack_icon(
-                    title
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_else(|| "T".into()),
-                    &title,
-                    ui::accent_for_tag("neoforge", p),
-                    42.0,
-                    p,
-                ))
                 .child(
-                    col()
+                    text(title)
+                        .font(type_::LABEL)
+                        .color(p.text)
                         .grow(1.0)
                         .min_w(0.0)
-                        .gap(3.0)
-                        .child(text(title).font(type_::LABEL).color(p.text).truncate())
-                        .child(
-                            text(slug_label)
-                                .font(type_::MONO_CAPTION)
-                                .color(p.muted_text)
-                                .truncate(),
-                        ),
-                )
-                .child(ui::pill_badge("pack", ui::accent_for_tag("neoforge", p), p)),
+                        .truncate(),
+                ),
         );
     }
     if results.len() > RESULTS_SHOWN {
         list = list.child(
-            text(format!(
-                "Showing {} of {} packs",
-                RESULTS_SHOWN,
-                results.len()
-            ))
-            .key("wizard-technic-more-note")
-            .font(type_::MONO_CAPTION)
-            .color(p.muted_text)
-            .padding(8.0),
+            text(format!("Showing {} of {} packs", RESULTS_SHOWN, results.len()))
+                .key("wizard-technic-more-note")
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text)
+                .padding(8.0),
         );
     }
     if results.is_empty() && !loading_search {
@@ -314,21 +255,10 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .padding(14.0)
-        .gap(9.0)
-        .fill(p.surface_elevated)
-        .gradient(
-            p.surface_elevated
-                .mix(rune::Color::WHITE, if p.dark { 0.035 } else { 0.07 }),
-            p.surface_elevated,
-        )
-        .border(1.0, p.strong_border.alpha(0.72))
-        .radius(15.0)
-        .shadow(
-            6.0,
-            22.0,
-            p.shadow_color.alpha(if p.dark { 0.28 } else { 0.12 }),
-        )
+        .padding(12.0)
+        .gap(8.0)
+        .fill(p.base)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = detail {
@@ -341,12 +271,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .collect::<Vec<_>>()
         .join("  •  ");
         detail_pane = detail_pane
-            .child(
-                text(plain(&pack.title))
-                    .font(type_::TITLE)
-                    .color(p.text)
-                    .wrap(),
-            )
+            .child(text(plain(&pack.title)).font(type_::TITLE).color(p.text).wrap())
             .child(text(byline).font(type_::LABEL).color(p.muted_text).wrap())
             .child(
                 col()
@@ -392,22 +317,9 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                     .h(25.0)
                     .px(8.0)
                     .center_y()
-                    .radius(999.0)
-                    .fill(if selected {
-                        p.accent.alpha(if p.dark { 0.24 } else { 0.14 })
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .border(
-                        1.0,
-                        if selected {
-                            p.accent.alpha(0.7)
-                        } else {
-                            rune::Color::TRANSPARENT
-                        },
-                    )
+                    .radius(4.0)
+                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
-                    .press_scale(0.98)
                     .on_press(move |s: &mut MainWin| {
                         if let Some(d) = create_mut(s) {
                             d.platforms.technic_build = Some(index);

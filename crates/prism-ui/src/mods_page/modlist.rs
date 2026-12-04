@@ -2,13 +2,11 @@
 //! in-page modal overlay (the Rune port has no per-dialog windows).
 
 use crate::instance_window::InstanceWin;
-use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
-use crate::ui::{self, Palette};
+use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
+use crate::ui::Palette;
 use prism_core::mod_list::{self, Fields, Format, ModListEntry};
 use rune::tok::type_;
-use rune::{
-    col, row, text, text_input, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit,
-};
+use rune::{El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, col, row, text, text_input};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -141,27 +139,14 @@ fn chip_button<S: 'static>(
         .key(key)
         .role("button")
         .label(label.clone())
-        .h(30.0)
-        .px(12.0)
+        .h(28.0)
+        .px(10.0)
         .center()
-        .radius(999.0)
-        .fill(if selected {
-            p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-        } else {
-            p.surface_elevated
-        })
-        .border(
-            1.0,
-            if selected {
-                p.accent.alpha(0.62)
-            } else {
-                p.border
-            },
-        )
+        .radius(6.0)
+        .fill(if selected { p.selection } else { p.panel })
+        .border(1.0, p.border)
         .hover_fill(p.hover)
-        .hover_border(p.accent.alpha(0.42))
         .press_fill(p.press)
-        .press_scale(0.96)
         .on_press(on_press)
         .gap(5.0);
     let base = if selected {
@@ -169,11 +154,11 @@ fn chip_button<S: 'static>(
     } else {
         base
     };
-    base.child(text(label).font(type_::LABEL).color(if selected {
-        p.text
-    } else {
-        p.secondary_text
-    }))
+    base.child(
+        text(label)
+            .font(type_::LABEL)
+            .color(if selected { p.text } else { p.secondary_text }),
+    )
 }
 
 fn action_button<S: 'static>(
@@ -184,11 +169,26 @@ fn action_button<S: 'static>(
     primary: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    if primary {
-        ui::spectral_button(key, None, label, p, enabled, on_press)
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(text(label).font(type_::LABEL).color(p.text));
+    if enabled {
+        b = b
+            .fill(if primary { p.accent.alpha(0.25) } else { p.panel })
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
     } else {
-        ui::button(key, label, p, enabled, on_press)
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
     }
+    b
 }
 
 /// Build the dialog card content; the caller wraps it in
@@ -229,7 +229,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                     .on_edit(|s: &mut InstanceWin| match s.mods.export.as_mut() {
                         Some(d) => &mut d.template,
                         None => unreachable!(),
-                    }),
+                    })
             )
     } else {
         let fields: [(&str, fn(&mut Fields) -> &mut bool); 4] = [
@@ -374,11 +374,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                     .px(10.0)
                     .center()
                     .radius(6.0)
-                    .child(text("Copy").font(type_::LABEL).color(if ready {
-                        p.text
-                    } else {
-                        p.muted_text
-                    }));
+                    .child(text("Copy").font(type_::LABEL).color(if ready { p.text } else { p.muted_text }));
                 if ready {
                     b = b
                         .fill(p.panel)
@@ -398,28 +394,14 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                 }
                 b
             })
-            .child(action_button(
-                "mod-list-save",
-                "Save",
-                p,
-                ready,
-                true,
-                move |s: &mut InstanceWin| {
-                    if let Some(d) = s.mods.export.as_mut() {
-                        save(d);
-                    }
-                },
-            ))
-            .child(action_button(
-                "mod-list-close",
-                "Close",
-                p,
-                true,
-                false,
-                |s: &mut InstanceWin| {
-                    s.mods.export = None;
-                },
-            )),
+            .child(action_button("mod-list-save", "Save", p, ready, true, move |s: &mut InstanceWin| {
+                if let Some(d) = s.mods.export.as_mut() {
+                    save(d);
+                }
+            }))
+            .child(action_button("mod-list-close", "Close", p, true, false, |s: &mut InstanceWin| {
+                s.mods.export = None;
+            })),
     );
     Some(content)
 }

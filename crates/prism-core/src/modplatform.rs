@@ -1,10 +1,10 @@
 //! Mod platform integrations. Mirrors `launcher/modplatform/`.
 //! Modrinth first (api.modrinth.com/v2), CurseForge next.
 
-pub mod atlauncher;
-pub mod dependencies;
 pub mod flame;
 pub mod ftb;
+pub mod atlauncher;
+pub mod dependencies;
 pub mod metadata_overrides;
 pub mod modrinth;
 pub mod technic;

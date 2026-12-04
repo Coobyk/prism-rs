@@ -4,7 +4,7 @@
 
 use crate::instance_window::InstanceWin;
 use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
-use crate::ui::{self, Palette};
+use crate::ui::Palette;
 use prism_core::loaders::Loader;
 use prism_core::modplatform::updates::{self, ModUpdate, UpdateReport};
 use rune::tok::type_;
@@ -195,48 +195,23 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
         .as_ref()
         .map(|(_, mc, _)| format!("Mod Updates · Minecraft {mc}"))
         .unwrap_or_else(|| "Mod Updates".into());
-    let count = st.report.updates.len();
 
     let header = row()
         .key("updates-header")
         .w_full()
         .px(12.0)
-        .py(10.0)
-        .gap(9.0)
+        .py(8.0)
+        .gap(8.0)
         .items_center()
-        .fill(p.surface_glass)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .child(
             col()
                 .key("updates-header-text")
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
-                .child(text(subtitle).font(type_::TITLE).color(p.text).truncate())
-                .child(
-                    text(if count == 0 {
-                        "Everything is checked against its upstream provider".to_string()
-                    } else {
-                        format!(
-                            "{count} compatible update{} ready",
-                            if count == 1 { "" } else { "s" }
-                        )
-                    })
-                    .font(type_::LABEL)
-                    .color(p.muted_text)
-                    .truncate(),
-                ),
+                .child(text(subtitle).font(type_::TITLE).color(p.text).truncate()),
         )
-        .child(ui::pill_badge(
-            format!("{count} update{}", if count == 1 { "" } else { "s" }),
-            if count == 0 {
-                p.success
-            } else {
-                p.accent_secondary
-            },
-            p,
-        ))
-        .child(ui::button(
+        .child(row_button_pub(
             "recheck-mod-updates",
             "Check again",
             p,
@@ -249,7 +224,7 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
                 }
             },
         ))
-        .child(ui::button(
+        .child(row_button_pub(
             "back-to-mods",
             "Back to installed",
             p,
@@ -259,158 +234,70 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
 
     let mut list = col()
         .key("mod-updates-list")
-        .gap(10.0)
+        .gap(8.0)
         .w_full()
         .padding(12.0);
-
-    if count == 0 && !st.busy {
-        list = list.child(
-            ui::elevated_card("updates-empty-card", p)
-                .w_full()
-                .padding(22.0)
-                .center()
-                .gap(8.0)
-                .child(
-                    row()
-                        .key("updates-empty-icon")
-                        .size(50.0, 50.0)
-                        .center()
-                        .radius(16.0)
-                        .fill(p.success.alpha(0.14))
-                        .border(1.0, p.success.alpha(0.34))
-                        .child(rune::icon(&crate::icons::SPARKLES, 24.0).color(p.success)),
-                )
-                .child(
-                    text("All shiny and up to date")
-                        .font(type_::SECTION)
-                        .color(p.text),
-                )
-                .child(
-                    text("No compatible updates were found for the installed mods that could be checked.")
-                        .font(type_::BODY)
-                        .color(p.secondary_text)
-                        .wrap(),
-                ),
-        );
-    }
-
     for update in &st.report.updates {
         let row_update = update.clone();
         let filename = update.installed_filename().to_owned();
-        let provider_tint = if update.provider.contains("Modrinth") {
-            ui::hex_color("#1bd96a").unwrap_or(p.success)
-        } else if update.provider.contains("CurseForge") {
-            ui::hex_color("#f16436").unwrap_or(p.warning)
-        } else {
-            p.muted_text
-        };
         list = list.child(
-            ui::elevated_card(format!("update-{filename}"), p)
+            row()
+                .key(format!("update-{filename}"))
                 .w_full()
-                .padding(12.0)
-                .radius(12.0)
+                .px(12.0)
+                .py(8.0)
+                .gap(12.0)
+                .items_center()
+                .fill(p.panel)
+                .radius(8.0)
                 .child(
-                    row()
-                        .key(format!("update-row-{filename}"))
-                        .w_full()
-                        .gap(10.0)
-                        .items_center()
+                    col()
+                        .key(format!("update-text-{filename}"))
+                        .grow(1.0)
+                        .min_w(0.0)
                         .child(
-                            row()
-                                .key(format!("update-icon-{filename}"))
-                                .size(40.0, 40.0)
-                                .center()
-                                .radius(12.0)
-                                .fill(provider_tint.alpha(0.14))
-                                .border(1.0, provider_tint.alpha(0.36))
-                                .child(
-                                    rune::icon(&crate::icons::DOWNLOAD, 18.0).color(provider_tint),
-                                ),
+                            text(update.title.clone())
+                                .font(type_::BODY)
+                                .color(p.text)
+                                .truncate(),
                         )
                         .child(
-                            col()
-                                .key(format!("update-text-{filename}"))
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(5.0)
-                                .child(
-                                    row()
-                                        .key(format!("update-title-row-{filename}"))
-                                        .gap(7.0)
-                                        .items_center()
-                                        .child(
-                                            text(update.title.clone())
-                                                .font(type_::SECTION)
-                                                .color(p.text)
-                                                .truncate(),
-                                        )
-                                        .child(ui::pill_badge(update.provider, provider_tint, p)),
-                                )
-                                .child(
-                                    row()
-                                        .key(format!("update-version-pills-{filename}"))
-                                        .gap(6.0)
-                                        .items_center()
-                                        .child(ui::pill_badge(
-                                            update.current_version.clone(),
-                                            p.muted_text,
-                                            p,
-                                        ))
-                                        .child(
-                                            text("→").font(type_::LABEL).color(p.accent_secondary),
-                                        )
-                                        .child(ui::icon_pill_badge(
-                                            &crate::icons::SPARKLES,
-                                            update.new_version.clone(),
-                                            p.accent_secondary,
-                                            p,
-                                        )),
-                                ),
-                        )
-                        .child(ui::spectral_button(
-                            format!("apply-update-{filename}"),
-                            Some(&crate::icons::DOWNLOAD),
-                            if st.busy {
-                                "Updating…"
-                            } else {
-                                "Update Selected"
-                            },
-                            p,
-                            !st.busy && !running,
-                            move |s: &mut InstanceWin| {
-                                let shared = s.shared.clone();
-                                let id = s.instance_id.clone();
-                                if let Some(u) = s.mods.updates.as_mut() {
-                                    apply(u, &shared, &id, row_update.clone());
-                                }
-                            },
-                        )),
-                ),
+                            text(format!(
+                                "{} → {} · {}",
+                                update.current_version, update.new_version, update.provider
+                            ))
+                            .font(type_::LABEL)
+                            .color(p.secondary_text)
+                            .truncate(),
+                        ),
+                )
+                .child(row_button_pub(
+                    format!("apply-update-{filename}"),
+                    "Update",
+                    p,
+                    !st.busy && !running,
+                    move |s: &mut InstanceWin| {
+                        let shared = s.shared.clone();
+                        let id = s.instance_id.clone();
+                        if let Some(u) = s.mods.updates.as_mut() {
+                            apply(u, &shared, &id, row_update.clone());
+                        }
+                    },
+                )),
         );
     }
     if st.report.locked > 0 || st.report.unmatched > 0 {
-        list = list.child(row().key("updates-skipped-pill").child(ui::pill_badge(
-            format!(
-                "Skipped: {} locked, {} without a provider match",
+        list = list.child(
+            text(format!(
+                "Skipped: {} locked, {} without a provider match.",
                 st.report.locked, st.report.unmatched
-            ),
-            p.warning,
-            p,
-        )));
+            ))
+            .font(type_::LABEL)
+            .color(p.secondary_text),
+        );
     }
     for warning in &st.report.warnings {
-        list = list.child(
-            ui::elevated_card(format!("update-warning-{}", warning.len()), p)
-                .w_full()
-                .padding(10.0)
-                .border(1.0, p.warning.alpha(0.45))
-                .child(
-                    text(warning.clone())
-                        .font(type_::LABEL)
-                        .color(p.warning)
-                        .wrap(),
-                ),
-        );
+        list = list.child(text(warning.clone()).font(type_::LABEL).color(p.warning));
     }
 
     col()
@@ -420,24 +307,11 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
         .h_full()
         .child(header)
         .child(
-            row()
-                .key("updates-status-row")
+            text(st.status.clone())
+                .font(type_::BODY)
+                .color(p.accent)
                 .px(12.0)
-                .pt(10.0)
-                .child(ui::icon_pill_badge(
-                    if st.busy {
-                        &crate::icons::REFRESH
-                    } else {
-                        &crate::icons::CHECK
-                    },
-                    st.status.clone(),
-                    if st.status.starts_with("Could") {
-                        p.danger
-                    } else {
-                        p.accent
-                    },
-                    p,
-                )),
+                .pt(12.0),
         )
         .child(
             list.scroll(ScrollSpec::default())
@@ -445,4 +319,38 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
                 .min_h(0.0)
                 .w_full(),
         )
+}
+
+fn row_button_pub<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
+    if enabled {
+        b = b
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .press_fill(p.press)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
 }

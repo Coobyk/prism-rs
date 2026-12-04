@@ -791,79 +791,79 @@ impl Launcher {
                     cached: true,
                 };
             } else {
-                let installs = tokio::task::spawn_blocking(crate::java::detect_system_installs)
-                    .await
-                    .ok()
-                    .unwrap_or_default();
-                if let Some(java) = crate::java::compatible_install(&installs, &majors) {
-                    settings.java_path = java.path.clone();
-                    source = JavaSource::System;
-                } else {
-                    let scan_dir = java_dir.clone();
-                    let boundary = java_dir.clone();
-                    let needed = majors.clone();
-                    let cached = tokio::task::spawn_blocking(move || {
-                        let installs = crate::java::detect_installs(&[scan_dir]);
-                        crate::java::compatible_install(&installs, &needed)
-                            .filter(|java| java.path.starts_with(&boundary))
-                            .map(|java| java.path.clone())
-                    })
-                    .await
-                    .ok()
-                    .flatten();
-                    if let Some(java) = cached {
-                        let component = java
-                            .strip_prefix(&java_dir)
-                            .ok()
-                            .and_then(|relative| relative.components().next())
-                            .and_then(|component| component.as_os_str().to_str())
-                            .unwrap_or("launcher-managed")
-                            .to_owned();
-                        settings.java_path = java;
-                        source = JavaSource::Runtime {
-                            component,
-                            vendor: "launcher-managed".into(),
-                            cached: true,
-                        };
-                    } else if settings.auto_java_download {
-                        progress(
-                            "No compatible system Java found; checking launcher-managed runtimes"
-                                .to_string(),
-                        );
-                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-                        let java_dir = self.paths.java_dir();
-                        let install = crate::java::install_java_runtime(
-                            &self.downloader,
-                            &java_dir,
-                            profile.java_component.as_deref(),
-                            &majors,
-                            tx,
-                        );
-                        let forward = async {
-                            let mut last_percent: Option<usize> = None;
-                            while let Some(event) = rx.recv().await {
-                                if let Some(message) =
-                                    java_install_progress_message(event, &mut last_percent)
-                                {
-                                    progress(message);
-                                }
+            let installs = tokio::task::spawn_blocking(crate::java::detect_system_installs)
+                .await
+                .ok()
+                .unwrap_or_default();
+            if let Some(java) = crate::java::compatible_install(&installs, &majors) {
+                settings.java_path = java.path.clone();
+                source = JavaSource::System;
+            } else {
+                let scan_dir = java_dir.clone();
+                let boundary = java_dir.clone();
+                let needed = majors.clone();
+                let cached = tokio::task::spawn_blocking(move || {
+                    let installs = crate::java::detect_installs(&[scan_dir]);
+                    crate::java::compatible_install(&installs, &needed)
+                        .filter(|java| java.path.starts_with(&boundary))
+                        .map(|java| java.path.clone())
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(java) = cached {
+                    let component = java
+                        .strip_prefix(&java_dir)
+                        .ok()
+                        .and_then(|relative| relative.components().next())
+                        .and_then(|component| component.as_os_str().to_str())
+                        .unwrap_or("launcher-managed")
+                        .to_owned();
+                    settings.java_path = java;
+                    source = JavaSource::Runtime {
+                        component,
+                        vendor: "launcher-managed".into(),
+                        cached: true,
+                    };
+                } else if settings.auto_java_download {
+                    progress(
+                        "No compatible system Java found; checking launcher-managed runtimes"
+                            .to_string(),
+                    );
+                    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                    let java_dir = self.paths.java_dir();
+                    let install = crate::java::install_java_runtime(
+                        &self.downloader,
+                        &java_dir,
+                        profile.java_component.as_deref(),
+                        &majors,
+                        tx,
+                    );
+                    let forward = async {
+                        let mut last_percent: Option<usize> = None;
+                        while let Some(event) = rx.recv().await {
+                            if let Some(message) =
+                                java_install_progress_message(event, &mut last_percent)
+                            {
+                                progress(message);
                             }
-                        };
-                        let (runtime, ()) = tokio::join!(install, forward);
-                        let runtime = runtime?;
-                        settings.java_path = runtime.java.clone();
-                        source = JavaSource::Runtime {
-                            component: runtime.component,
-                            vendor: runtime.vendor,
-                            cached: runtime.cached,
-                        };
-                    } else {
-                        progress(
-                            "No compatible system Java found; automatic Java download is disabled"
-                                .to_string(),
-                        );
-                    }
+                        }
+                    };
+                    let (runtime, ()) = tokio::join!(install, forward);
+                    let runtime = runtime?;
+                    settings.java_path = runtime.java.clone();
+                    source = JavaSource::Runtime {
+                        component: runtime.component,
+                        vendor: runtime.vendor,
+                        cached: runtime.cached,
+                    };
+                } else {
+                    progress(
+                        "No compatible system Java found; automatic Java download is disabled"
+                            .to_string(),
+                    );
                 }
+            }
             }
         }
 

@@ -5,10 +5,9 @@
 use crate::instance_window::InstanceWin;
 use crate::mods_page::browser::{self, Browser, Provider};
 use crate::mods_page::resources::{self, Host, ListState};
-use crate::resource_packs_page::{pack_badges, pack_hero};
 use crate::ui::{self, Palette};
 use prism_core::modplatform::ResourceType;
-use rune::{col, El};
+use rune::El;
 
 #[derive(Default)]
 pub struct State {
@@ -35,47 +34,19 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if let Some(b) = s.shader_packs.browser.as_ref() {
         return browser::view(s, p, Host::ShaderPacks, b);
     }
-    let tint = ui::accent_for_tag("shader pack", p);
-    let banner = pack_hero(
-        "shaderpacks-hero",
-        &crate::icons::SPARKLES,
-        "Shader Packs",
-        "Reimagined lighting, colors and skies — drop .zip packs here or browse Modrinth.",
-        tint,
+    // RUNE-PORT: shader packs only have a Modrinth browser (no update check
+    // or list export exists for them), so the strip's top group is a single
+    // download action.
+    let actions = vec![ui::strip_button(
+        "browse-shaderpacks",
+        "Download Shader Packs",
         p,
-        pack_badges(
-            &crate::icons::SPARKLES,
-            "Shader Packs",
-            tint,
-            &s.shader_packs.list,
-            p,
-        ),
-        Some(ui::spectral_button(
-            "browse-shaderpacks",
-            Some(&crate::icons::DOWNLOAD),
-            "Browse Modrinth",
-            p,
-            true,
-            |s: &mut InstanceWin| {
-                s.shader_packs.browser =
-                    Some(Browser::new(Provider::Modrinth(ResourceType::ShaderPack)));
-            },
-        )),
-    );
-    let body = resources::view(
-        s,
-        p,
-        Host::ShaderPacks,
-        ResourceType::ShaderPack,
-        Vec::new(),
-        Vec::new(),
-    );
-    col()
-        .key("shader-packs-page")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(8.0)
-        .child(banner)
-        .child(body)
+        true,
+        |s: &mut InstanceWin| {
+            s.shader_packs.browser = Some(Browser::new(Provider::Modrinth(
+                ResourceType::ShaderPack,
+            )));
+        },
+    )];
+    resources::view(s, p, Host::ShaderPacks, ResourceType::ShaderPack, actions, Vec::new())
 }

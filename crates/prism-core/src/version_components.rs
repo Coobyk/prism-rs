@@ -216,10 +216,7 @@ impl Pack {
     }
 
     pub fn dependency_only(&self, uid: &str) -> bool {
-        self.data["components"]
-            .as_array()
-            .unwrap()
-            .iter()
+        self.data["components"].as_array().unwrap().iter()
             .any(|row| row["uid"] == uid && row["dependencyOnly"] == true)
     }
 
@@ -398,11 +395,7 @@ impl Pack {
                     Ok(file)
                 })
                 .transpose()?;
-            staged.push(StagedFile {
-                path: path.clone(),
-                file: temp,
-                previous,
-            });
+            staged.push(StagedFile { path: path.clone(), file: temp, previous });
         }
         self.check()?;
         publish_files(staged)?;
@@ -629,8 +622,7 @@ fn publish_files(mut staged: Vec<StagedFile>) -> io::Result<()> {
             for entry in staged[..index].iter().rev() {
                 let rollback = match &entry.previous {
                     Some(bytes) => (|| -> io::Result<()> {
-                        let mut file =
-                            tempfile::NamedTempFile::new_in(entry.path.parent().unwrap())?;
+                        let mut file = tempfile::NamedTempFile::new_in(entry.path.parent().unwrap())?;
                         file.write_all(bytes)?;
                         file.persist(&entry.path)?;
                         Ok(())
@@ -638,9 +630,7 @@ fn publish_files(mut staged: Vec<StagedFile>) -> io::Result<()> {
                     None => fs::remove_file(&entry.path),
                 };
                 if let Err(rollback) = rollback {
-                    return Err(io::Error::other(format!(
-                        "{error}; rollback failed: {rollback}"
-                    )));
+                    return Err(io::Error::other(format!("{error}; rollback failed: {rollback}")));
                 }
             }
             return Err(error);
@@ -778,12 +768,8 @@ mod tests {
     fn changing_minecraft_reverts_the_customized_document() {
         let root = tempfile::tempdir().unwrap();
         instance(root.path());
-        let document =
-            json!({"uid":MINECRAFT,"version":"1.20.4","formatVersion":1,"mainClass":"custom.Main"});
-        let pack = Pack::load(root.path())
-            .unwrap()
-            .customize(MINECRAFT, &document)
-            .unwrap();
+        let document = json!({"uid":MINECRAFT,"version":"1.20.4","formatVersion":1,"mainClass":"custom.Main"});
+        let pack = Pack::load(root.path()).unwrap().customize(MINECRAFT, &document).unwrap();
         assert!(pack.clone().set_minecraft("../bad").is_err());
         assert!(pack.is_custom(MINECRAFT));
         let pack = pack.set_minecraft("1.20.1").unwrap();
@@ -797,12 +783,8 @@ mod tests {
     fn unchanged_minecraft_version_preserves_the_customized_patch() {
         let root = tempfile::tempdir().unwrap();
         instance(root.path());
-        let document =
-            json!({"uid":MINECRAFT,"version":"1.20.4","formatVersion":1,"mainClass":"custom.Main"});
-        let pack = Pack::load(root.path())
-            .unwrap()
-            .customize(MINECRAFT, &document)
-            .unwrap();
+        let document = json!({"uid":MINECRAFT,"version":"1.20.4","formatVersion":1,"mainClass":"custom.Main"});
+        let pack = Pack::load(root.path()).unwrap().customize(MINECRAFT, &document).unwrap();
         let before = fs::read(root.path().join(PACK)).unwrap();
         let patch = pack.patch_text(MINECRAFT).unwrap();
         let pack = pack.set_minecraft("1.20.4").unwrap();
@@ -817,22 +799,15 @@ mod tests {
     fn explicit_lwjgl_selection_clears_dependency_only() {
         let root = tempfile::tempdir().unwrap();
         instance(root.path());
-        let mut data: Value =
-            serde_json::from_reader(fs::File::open(root.path().join(PACK)).unwrap()).unwrap();
-        data["components"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"uid":LWJGL3,"version":"3.3.1","dependencyOnly":true,"opaque":true}));
+        let mut data: Value = serde_json::from_reader(fs::File::open(root.path().join(PACK)).unwrap()).unwrap();
+        data["components"].as_array_mut().unwrap().push(json!({"uid":LWJGL3,"version":"3.3.1","dependencyOnly":true,"opaque":true}));
         fs::write(root.path().join(PACK), data.to_string()).unwrap();
         let pack = Pack::load(root.path()).unwrap();
         assert!(pack.dependency_only(LWJGL3));
         let pack = pack.set_lwjgl(LWJGL3, Some("3.3.3")).unwrap();
         assert!(!pack.dependency_only(LWJGL3));
         assert_eq!(pack.lwjgl(), Some((LWJGL3, "3.3.3")));
-        assert_eq!(
-            pack.data["components"].as_array().unwrap().last().unwrap()["opaque"],
-            true
-        );
+        assert_eq!(pack.data["components"].as_array().unwrap().last().unwrap()["opaque"], true);
         assert!(pack.set_lwjgl(LWJGL3, None).unwrap().lwjgl().is_none());
     }
 
@@ -917,22 +892,12 @@ mod tests {
         let blocked = root.path().join("blocked.json");
         fs::write(&existing, "original").unwrap();
         fs::create_dir(&blocked).unwrap();
-        let staged = [
-            (&existing, Some(b"original".to_vec())),
-            (&added, None),
-            (&blocked, None),
-        ]
-        .into_iter()
-        .map(|(path, previous)| {
-            let mut file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
-            file.write_all(b"replacement").unwrap();
-            StagedFile {
-                path: path.clone(),
-                file: Some(file),
-                previous,
-            }
-        })
-        .collect();
+        let staged = [(&existing, Some(b"original".to_vec())), (&added, None), (&blocked, None)]
+            .into_iter().map(|(path, previous)| {
+                let mut file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+                file.write_all(b"replacement").unwrap();
+                StagedFile { path: path.clone(), file: Some(file), previous }
+            }).collect();
         assert!(publish_files(staged).is_err());
         assert_eq!(fs::read_to_string(existing).unwrap(), "original");
         assert!(!added.exists());
@@ -943,20 +908,14 @@ mod tests {
     fn malformed_patch_can_be_opened_and_repaired() {
         let root = tempfile::tempdir().unwrap();
         instance(root.path());
-        let pack = Pack::load(root.path())
-            .unwrap()
-            .add_empty("local.broken", "Broken")
-            .unwrap();
+        let pack = Pack::load(root.path()).unwrap().add_empty("local.broken", "Broken").unwrap();
         let text = pack.patch_text("local.broken").unwrap();
         fs::write(root.path().join("patches/local.broken.json"), "{broken").unwrap();
         let pack = Pack::load(root.path()).unwrap();
         assert_eq!(pack.patch_text("local.broken").unwrap(), "{broken");
         assert!(pack.patch("local.broken").is_err());
         let pack = pack.save_patch("local.broken", &text).unwrap();
-        assert_eq!(
-            pack.patch("local.broken").unwrap().unwrap().id(),
-            "local.broken"
-        );
+        assert_eq!(pack.patch("local.broken").unwrap().unwrap().id(), "local.broken");
     }
 
     #[test]

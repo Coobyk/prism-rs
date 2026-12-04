@@ -37,11 +37,7 @@ impl IniFile {
             };
             let key = unquote(key.trim());
             let value = unescape_value(&unquote(value.trim()));
-            sections
-                .last_mut()
-                .unwrap()
-                .1
-                .push((key.clone(), value.clone()));
+            sections.last_mut().unwrap().1.push((key.clone(), value.clone()));
         }
 
         let mut entries = BTreeMap::new();
@@ -137,7 +133,11 @@ impl IniFile {
         }
         if !updated {
             let target = self.default_section.clone();
-            match self.sections.iter_mut().find(|(name, _)| *name == target) {
+            match self
+                .sections
+                .iter_mut()
+                .find(|(name, _)| *name == target)
+            {
                 Some((_, kvs)) => kvs.push((key.to_string(), value.clone())),
                 None => self
                     .sections
@@ -205,11 +205,7 @@ fn escape_value(s: &str) -> String {
         || s.contains('#')
         || s.contains('=')
         || s.contains('\n');
-    let escaped = s
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\t', "\\t");
+    let escaped = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t");
     if needs_quotes {
         format!("\"{escaped}\"")
     } else {
@@ -246,8 +242,7 @@ mod tests {
 
     #[test]
     fn preserves_sections() {
-        let text =
-            "[General]\nname=26.3 Coobyk\nMaxMemAlloc=8192\n\n[UI]\nmods_Page\\Columns=\"AAAA\"\n";
+        let text = "[General]\nname=26.3 Coobyk\nMaxMemAlloc=8192\n\n[UI]\nmods_Page\\Columns=\"AAAA\"\n";
         let mut ini = IniFile::parse(text);
         assert_eq!(ini.get("name"), Some("26.3 Coobyk"));
         assert_eq!(ini.get("mods_Page\\Columns"), Some("AAAA"));
@@ -259,14 +254,8 @@ mod tests {
         assert!(out.starts_with("[General]\n"), "sections preserved: {out}");
         // QSettings quoting: the base64 value needed quotes in the source
         // file but re-serializes bare since it needs no escaping now.
-        assert!(
-            out.contains("[UI]\nmods_Page\\Columns=AAAA\n"),
-            "UI section kept: {out}"
-        );
-        assert!(
-            out.contains("name=26.3 Coobyk\n"),
-            "unquoted value kept: {out}"
-        );
+        assert!(out.contains("[UI]\nmods_Page\\Columns=AAAA\n"), "UI section kept: {out}");
+        assert!(out.contains("name=26.3 Coobyk\n"), "unquoted value kept: {out}");
         assert!(out.contains("MaxMemAlloc=16384\n"));
     }
 

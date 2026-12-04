@@ -3,7 +3,6 @@
 //! pack metadata fields; copy adds a group field and content checkboxes.
 
 use crate::dialogs::{self, Dialog};
-use crate::icons;
 use crate::main_window::MainWin;
 use crate::state;
 use crate::ui::{self, Palette};
@@ -144,24 +143,6 @@ impl Prompt {
             PromptKind::Copy => "Copy Instance",
         }
     }
-
-    fn icon(&self) -> &'static rune::Icon {
-        match self.kind {
-            PromptKind::Rename => &icons::PENCIL,
-            PromptKind::ChangeGroup => &icons::LAYERS,
-            PromptKind::Export => &icons::UPLOAD,
-            PromptKind::Copy => &icons::COPY,
-        }
-    }
-
-    fn tint(&self, p: &Palette) -> rune::Color {
-        match self.kind {
-            PromptKind::Rename => p.accent,
-            PromptKind::ChangeGroup => p.accent_secondary,
-            PromptKind::Export => p.accent_tertiary,
-            PromptKind::Copy => p.success,
-        }
-    }
 }
 
 pub fn width(d: &Prompt) -> f32 {
@@ -173,18 +154,10 @@ pub fn width(d: &Prompt) -> f32 {
 }
 
 pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
-    let tint = d.tint(p);
     let mut content = col()
         .key("prompt-dialog")
-        .gap(10.0)
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(dialogs::icon_chip(d.icon(), tint, p))
-                .child(dialogs::dialog_title(d.title(), p)),
-        )
+        .gap(8.0)
+        .child(dialogs::dialog_title(d.title(), p))
         .child(dialogs::field(
             &d.field,
             "prompt-field",
@@ -197,8 +170,7 @@ pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
         ));
 
     if d.kind == PromptKind::Copy {
-        content = content
-            .child(dialogs::field(
+        content = content.child(dialogs::field(
                 &d.copy_group,
                 "prompt-copy-group",
                 "Group (empty = none)",
@@ -208,33 +180,17 @@ pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
                     _ => unreachable!(),
                 }),
             ))
-            .child(
-                ui::elevated_card("prompt-copy-card", p)
-                    .padding(10.0)
-                    .gap(8.0)
-                    .child(copy_options(d, p)),
-            );
+            .child(copy_options(d, p));
     }
 
     if d.kind == PromptKind::Export {
-        content = content.child(
-            ui::elevated_card("prompt-export-card", p)
-                .padding(10.0)
-                .gap(8.0)
-                .child(export_options(d, p)),
-        );
+        content = content.child(export_options(d, p));
     }
 
     if let Some(err) = &d.error {
         content = content.child(text(err.clone()).font(type_::LABEL).color(p.danger));
     }
-    content.child(dialogs::spectral_buttons(
-        "OK",
-        Some(d.icon()),
-        true,
-        confirm_prompt,
-        p,
-    ))
+    content.child(dialogs::buttons("OK", true, confirm_prompt, p))
 }
 
 fn copy_options(d: &Prompt, p: &Palette) -> El {
@@ -253,42 +209,29 @@ fn copy_options(d: &Prompt, p: &Palette) -> El {
                 .build(&kit),
         );
     }
-    col().gap(6.0).child(list).child(
-        row()
-            .key("prompt-copy-flags")
-            .gap(8.0)
-            .child(ui::button(
-                "prompt-copy-all",
-                "Select all",
-                p,
-                true,
-                |s: &mut MainWin| {
+    col()
+        .gap(6.0)
+        .child(list)
+        .child(
+            row()
+                .key("prompt-copy-flags")
+                .gap(8.0)
+                .child(ui::button("prompt-copy-all", "Select all", p, true, |s: &mut MainWin| {
                     if let Some(Dialog::Prompt(d)) = s.dialog.as_mut() {
                         d.copy_flags.fill(true);
                     }
-                },
-            ))
-            .child(ui::button(
-                "prompt-copy-none",
-                "Select none",
-                p,
-                true,
-                |s: &mut MainWin| {
+                }))
+                .child(ui::button("prompt-copy-none", "Select none", p, true, |s: &mut MainWin| {
                     if let Some(Dialog::Prompt(d)) = s.dialog.as_mut() {
                         d.copy_flags.fill(false);
                     }
-                },
-            )),
-    )
+                })),
+        )
 }
 
 fn export_options(d: &Prompt, p: &Palette) -> El {
     let mut formats = row().key("prompt-formats").gap(8.0).flex_wrap();
-    for format in [
-        ExportFormat::Prism,
-        ExportFormat::Modrinth,
-        ExportFormat::CurseForge,
-    ] {
+    for format in [ExportFormat::Prism, ExportFormat::Modrinth, ExportFormat::CurseForge] {
         let selected = d.export_format == format;
         formats = formats.child(chip(
             match format {
@@ -309,11 +252,7 @@ fn export_options(d: &Prompt, p: &Palette) -> El {
     let mut section = col().gap(6.0).child(formats);
     if d.export_format != ExportFormat::Prism {
         // Pack name + version always; summary for mrpack, author for CF zip.
-        let detail = if d.export_format == ExportFormat::Modrinth {
-            2
-        } else {
-            3
-        };
+        let detail = if d.export_format == ExportFormat::Modrinth { 2 } else { 3 };
         for index in [0usize, 1, detail] {
             let label = EXPORT_FIELD_LABELS[index];
             section = section.child(dialogs::field(
@@ -365,7 +304,7 @@ fn chip(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(8.0)
+        .radius(6.0)
         .fill(if selected { p.selection } else { p.panel })
         .border(1.0, if selected { p.accent } else { p.border })
         .hover_fill(p.hover)
@@ -406,13 +345,12 @@ fn confirm_prompt(s: &mut MainWin) {
                 PromptKind::ChangeGroup => {
                     shared.instances.groups.set_group(
                         &target,
-                        if value.is_empty() {
-                            None
-                        } else {
-                            Some(value.as_str())
-                        },
+                        if value.is_empty() { None } else { Some(value.as_str()) },
                     );
-                    let _ = shared.instances.groups.save(&shared.paths.instances_dir());
+                    let _ = shared
+                        .instances
+                        .groups
+                        .save(&shared.paths.instances_dir());
                 }
                 _ => unreachable!(),
             }
@@ -478,13 +416,13 @@ fn confirm_copy(s: &mut MainWin, value: String) {
             Ok(instance) => {
                 shared.instances.groups.set_group(
                     &instance.id,
-                    if group.is_empty() {
-                        None
-                    } else {
-                        Some(group.as_str())
-                    },
+                    if group.is_empty() { None } else { Some(group.as_str()) },
                 );
-                if let Err(error) = shared.instances.groups.save(&shared.paths.instances_dir()) {
+                if let Err(error) = shared
+                    .instances
+                    .groups
+                    .save(&shared.paths.instances_dir())
+                {
                     shared.toast = Some((
                         format!(
                             "Copied {}, but could not save group: {error}",
@@ -550,7 +488,9 @@ fn confirm_export(s: &mut MainWin, value: String) {
     s.dialog = None;
     runtime.spawn(async move {
         let result = match format {
-            ExportFormat::Prism => prism_core::export::export_zip(&instance, &output),
+            ExportFormat::Prism => {
+                prism_core::export::export_zip(&instance, &output)
+            }
             ExportFormat::Modrinth => {
                 prism_core::export::export_mrpack(&instance, &output, metadata).await
             }

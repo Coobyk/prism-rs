@@ -1,6 +1,6 @@
 use crate::nbt::{self, Compound, Tag};
 use chrono::{DateTime, Utc};
-use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     fs, io,
     io::{Read, Write},
@@ -599,13 +599,17 @@ fn import_folder(saves: &Directory, source: &Path) -> io::Result<String> {
     }
     let canonical = fs::canonicalize(source)?;
     if saves.path.starts_with(&canonical) {
-        return Err(io::Error::other("Cannot import a world folder into itself"));
+        return Err(io::Error::other(
+            "Cannot import a world folder into itself",
+        ));
     }
     let preferred = source
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("World");
-    install_world_dir(saves, preferred, |dest| copy_tree(source, dest, false))
+    install_world_dir(saves, preferred, |dest| {
+        copy_tree(source, dest, false)
+    })
 }
 
 /// The `level.dat` entry at the archive root or inside a single top-level
@@ -623,10 +627,7 @@ fn zip_level_dat(zip: &zip::ZipArchive<fs::File>) -> Option<(String, String)> {
             continue;
         }
         let depth = usize::from(!dir.is_empty());
-        if best
-            .as_ref()
-            .is_none_or(|(_, best_depth)| depth < *best_depth)
-        {
+        if best.as_ref().is_none_or(|(_, best_depth)| depth < *best_depth) {
             best = Some((name.to_string(), depth));
         }
     }
@@ -649,12 +650,10 @@ fn zip_level_name(bytes: &[u8]) -> io::Result<Option<String>> {
         ));
     }
     let (_, root) = nbt::read(&raw)?;
-    Ok(
-        match nbt_child(&root, "Data").and_then(|data| nbt_child(data, "LevelName")) {
-            Some(Tag::String(name)) if !name.is_empty() => Some(name.clone()),
-            _ => None,
-        },
-    )
+    Ok(match nbt_child(&root, "Data").and_then(|data| nbt_child(data, "LevelName")) {
+        Some(Tag::String(name)) if !name.is_empty() => Some(name.clone()),
+        _ => None,
+    })
 }
 
 fn import_zip(saves: &Directory, source: &Path) -> io::Result<String> {
@@ -1074,7 +1073,10 @@ mod tests {
     fn level_dat_bytes(level_name: &str) -> Vec<u8> {
         let tags = Tag::Compound(vec![(
             "Data".into(),
-            Tag::Compound(vec![("LevelName".into(), Tag::String(level_name.into()))]),
+            Tag::Compound(vec![(
+                "LevelName".into(),
+                Tag::String(level_name.into()),
+            )]),
         )]);
         let raw = nbt::write("Root", &tags).unwrap();
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());

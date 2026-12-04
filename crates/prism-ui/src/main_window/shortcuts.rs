@@ -38,10 +38,7 @@ pub fn on_key(s: &mut MainWin, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 let shared = state::lock(&s.shared);
                 (
                     shared.selected.clone(),
-                    shared
-                        .selected
-                        .as_deref()
-                        .is_some_and(|id| shared.is_running(id)),
+                    shared.selected.as_deref().is_some_and(|id| shared.is_running(id)),
                 )
             };
             if let Some(id) = selected.filter(|_| !running) {
@@ -62,11 +59,7 @@ fn select_account(s: &mut MainWin, digit: usize) {
         if digit == 0 {
             None
         } else {
-            shared
-                .accounts
-                .accounts
-                .get(digit - 1)
-                .map(|account| account.id.clone())
+            shared.accounts.accounts.get(digit - 1).map(|account| account.id.clone())
         }
     };
     if digit == 0 || account_id.is_some() {

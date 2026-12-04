@@ -119,9 +119,7 @@ pub fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), ImportError> {
     let mut archive = zip::ZipArchive::new(file).map_err(|e| ImportError::Zip(e.to_string()))?;
     std::fs::create_dir_all(dest).map_err(ImportError::Io)?;
     for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| ImportError::Zip(e.to_string()))?;
+        let mut entry = archive.by_index(i).map_err(|e| ImportError::Zip(e.to_string()))?;
         let Some(name) = entry.enclosed_name().map(|n| n.to_path_buf()) else {
             continue;
         };
@@ -165,15 +163,13 @@ pub async fn import_source(
 ) -> Result<ImportOutcome, ImportError> {
     if let Some(source) = crate::modplatform::ftb::Source::parse(source)? {
         return crate::modplatform::ftb::FtbApi::new(downloader.clone())
-            .install(paths, source.pack, source.version)
-            .await;
+            .install(paths, source.pack, source.version).await;
     }
     let paths = paths.clone();
     let source = PathBuf::from(source);
     let downloader = downloader.clone();
     tokio::task::spawn_blocking(move || import_sync(&paths, &source, Some(&downloader)))
-        .await
-        .map_err(|error| ImportError::Other(error.to_string()))?
+        .await.map_err(|error| ImportError::Other(error.to_string()))?
 }
 
 fn install_curseforge_manifest_files(
@@ -195,11 +191,7 @@ fn install_curseforge_manifest_files(
         .enable_all()
         .build()?;
     let result = runtime.block_on(install_curseforge_files(
-        files,
-        game_root,
-        downloader,
-        api,
-        |project, file| async move {
+        files, game_root, downloader, api, |project, file| async move {
             let file = api.file(project, file).await?;
             let resource_type = if has_curseforge_download(&file) {
                 api.project_resource_type(project).await?
@@ -210,10 +202,7 @@ fn install_curseforge_manifest_files(
         },
     ));
     match result {
-        Ok(missing_files) => Ok(CurseForgeFiles {
-            missing_files,
-            key_issue: None,
-        }),
+        Ok(missing_files) => Ok(CurseForgeFiles { missing_files, key_issue: None }),
         Err(ImportError::Platform(PlatformError::CurseForgeApiKeyRejected(_))) => {
             Ok(CurseForgeFiles::manual(files, CurseForgeKeyIssue::Rejected))
         }
@@ -225,7 +214,10 @@ fn import_with_curseforge_installer(
     paths: &Paths,
     source: &Path,
     downloader: Option<&Arc<Downloader>>,
-    install_files: impl FnOnce(&[FlameManifestFile], &Path) -> Result<CurseForgeFiles, ImportError>,
+    install_files: impl FnOnce(
+        &[FlameManifestFile],
+        &Path,
+    ) -> Result<CurseForgeFiles, ImportError>,
 ) -> Result<ImportOutcome, ImportError> {
     // Extract zips to a temp dir first.
     let temp;
@@ -257,7 +249,10 @@ fn import_with_curseforge_installer(
 fn import_curseforge(
     paths: &Paths,
     dir: &Path,
-    install_files: impl FnOnce(&[FlameManifestFile], &Path) -> Result<CurseForgeFiles, ImportError>,
+    install_files: impl FnOnce(
+        &[FlameManifestFile],
+        &Path,
+    ) -> Result<CurseForgeFiles, ImportError>,
 ) -> Result<ImportOutcome, ImportError> {
     let manifest = FlameManifest::from_dir(dir)?;
     if manifest.manifestType != "minecraftModpack" {
@@ -285,9 +280,7 @@ fn import_curseforge(
             .as_array()
             .is_some_and(|loaders| !loaders.is_empty()) =>
         {
-            return Err(ImportError::Other(
-                "invalid CurseForge mod loader".to_string(),
-            ));
+            return Err(ImportError::Other("invalid CurseForge mod loader".to_string()));
         }
         None => Loader::None,
     };
@@ -306,11 +299,7 @@ fn import_curseforge(
             copy_dir_recursive(&overrides, &game_root)?;
         }
         if !files.missing_files.is_empty() {
-            let report: String = files
-                .missing_files
-                .iter()
-                .map(|file| format!("{file}\n"))
-                .collect();
+            let report: String = files.missing_files.iter().map(|file| format!("{file}\n")).collect();
             std::fs::write(instance.root.join(CURSEFORGE_MISSING_FILES_REPORT), report)?;
         }
         Ok(files)
@@ -352,9 +341,7 @@ fn curseforge_overrides(dir: &Path, overrides: &str) -> Result<Option<PathBuf>, 
 }
 
 fn has_curseforge_download(file: &FlameFile) -> bool {
-    file.downloadUrl
-        .as_deref()
-        .is_some_and(|url| !url.is_empty())
+    file.downloadUrl.as_deref().is_some_and(|url| !url.is_empty())
 }
 
 async fn install_curseforge_files<F>(
@@ -381,11 +368,7 @@ where
             {
                 Ok(_) => {
                     if resource_type == ResourceType::Mod {
-                        crate::modplatform::updates::record_curseforge(
-                            game_root,
-                            entry.projectID,
-                            &file,
-                        );
+                        crate::modplatform::updates::record_curseforge(game_root, entry.projectID, &file);
                     }
                     continue;
                 }
@@ -413,7 +396,10 @@ fn import_modrinth(
     } else {
         index.name.clone()
     };
-    let mc_version = index.minecraft_version().unwrap_or("1.20.1").to_string();
+    let mc_version = index
+        .minecraft_version()
+        .unwrap_or("1.20.1")
+        .to_string();
 
     let inst = InstanceList::create(paths, &name, "default", &mc_version)
         .map_err(|e| ImportError::Io(e))?;
@@ -436,7 +422,11 @@ fn import_modrinth(
             .enable_all()
             .build()
             .map_err(|e| ImportError::Other(e.to_string()))?;
-        rt.block_on(async { index.install_files(dl, &inst.game_root()).await })?;
+        rt.block_on(async {
+            index
+                .install_files(dl, &inst.game_root())
+                .await
+        })?;
     } else {
         return Err(ImportError::Other(
             "network downloader required for modpack files".to_string(),
@@ -470,9 +460,7 @@ fn import_multimc(paths: &Paths, dir: &Path) -> Result<Instance, ImportError> {
     };
     let inst = Instance::load(src).ok_or(ImportError::UnknownFormat)?;
     if inst.is_external() {
-        return Err(ImportError::Other(
-            "External game links cannot be imported as Prism instances".into(),
-        ));
+        return Err(ImportError::Other("External game links cannot be imported as Prism instances".into()));
     }
 
     // Copy into the instances dir under a fresh unique name.
@@ -481,13 +469,7 @@ fn import_multimc(paths: &Paths, dir: &Path) -> Result<Instance, ImportError> {
     let base: String = inst
         .name
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
         .collect();
     let mut candidate = dest_root.join(&base);
     let mut n = 1;
@@ -520,9 +502,7 @@ pub fn copy_dir_recursive(src: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 /// Download helper for pack file lists (used by importers).
-pub fn download_requests_from_urls(
-    urls: Vec<(String, PathBuf, Option<String>)>,
-) -> Vec<DownloadRequest> {
+pub fn download_requests_from_urls(urls: Vec<(String, PathBuf, Option<String>)>) -> Vec<DownloadRequest> {
     urls.into_iter()
         .map(|(url, dest, sha1)| {
             let r = DownloadRequest::new(url, dest);
@@ -542,23 +522,16 @@ mod tests {
     #[test]
     fn concurrent_archives_keep_their_own_overrides_and_clean_up() {
         let root = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            root: root.path().into(),
-        };
+        let paths = Paths { root: root.path().into() };
         let archive = |name: &str| {
             let source = root.path().join(format!("{name}.zip"));
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&source).unwrap());
             let options = zip::write::SimpleFileOptions::default();
             zip.start_file("manifest.json", options).unwrap();
-            zip.write_all(
-                serde_json::json!({
-                    "manifestType":"minecraftModpack", "name":name,
-                    "minecraft":{"version":"1.20.1"}, "files":[], "overrides":"overrides"
-                })
-                .to_string()
-                .as_bytes(),
-            )
-            .unwrap();
+            zip.write_all(serde_json::json!({
+                "manifestType":"minecraftModpack", "name":name,
+                "minecraft":{"version":"1.20.1"}, "files":[], "overrides":"overrides"
+            }).to_string().as_bytes()).unwrap();
             zip.start_file("overrides/identity.txt", options).unwrap();
             zip.write_all(name.as_bytes()).unwrap();
             zip.finish().unwrap();
@@ -572,22 +545,15 @@ mod tests {
         let first = std::thread::spawn(move || {
             import_with_curseforge_installer(&first_paths, &first_source, None, |_, _| {
                 ready.send(()).unwrap();
-                resume
-                    .recv_timeout(std::time::Duration::from_secs(10))
+                resume.recv_timeout(std::time::Duration::from_secs(10))
                     .map_err(|error| ImportError::Other(error.to_string()))?;
                 Ok(CurseForgeFiles::default())
             })
         });
-        waiting
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
+        waiting.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         let second = import_with_curseforge_installer(&paths, &second_source, None, |_, _| {
-            let extracted: std::collections::BTreeSet<_> = std::fs::read_dir(paths.cache_dir())
-                .unwrap()
-                .map(|entry| {
-                    std::fs::read_to_string(entry.unwrap().path().join("overrides/identity.txt"))
-                        .unwrap()
-                })
+            let extracted: std::collections::BTreeSet<_> = std::fs::read_dir(paths.cache_dir()).unwrap()
+                .map(|entry| std::fs::read_to_string(entry.unwrap().path().join("overrides/identity.txt")).unwrap())
                 .collect();
             assert_eq!(extracted, ["first".into(), "second".into()].into());
             Ok(CurseForgeFiles::default())
@@ -596,10 +562,7 @@ mod tests {
         let first = first.join().unwrap().unwrap();
         let second = second.unwrap();
         for (outcome, expected) in [(first, "first"), (second, "second")] {
-            assert_eq!(
-                std::fs::read_to_string(outcome.instance.game_root().join("identity.txt")).unwrap(),
-                expected
-            );
+            assert_eq!(std::fs::read_to_string(outcome.instance.game_root().join("identity.txt")).unwrap(), expected);
         }
         assert_eq!(std::fs::read_dir(paths.cache_dir()).unwrap().count(), 0);
 
@@ -662,62 +625,31 @@ mod tests {
         zip.write_all(b"enabled = true").unwrap();
         zip.finish().unwrap();
 
-        let outcome =
-            import_with_curseforge_installer(&paths, &source, None, |files, game_root| {
-                let downloader = Arc::new(Downloader::new());
-                let api = FlameApi::new();
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let missing_files = runtime.block_on(install_curseforge_files(
-                    files,
-                    game_root,
-                    &downloader,
-                    &api,
-                    |project, file| {
-                        assert_eq!((project, file), (42, 73));
-                        std::future::ready(Ok((
-                            serde_json::from_str::<FlameFile>(
-                                r#"{"id":73,"fileName":"blocked.jar","downloadUrl":null}"#,
-                            )
-                            .unwrap(),
-                            ResourceType::Mod,
-                        )))
-                    },
-                ))?;
-                Ok(CurseForgeFiles {
-                    missing_files,
-                    key_issue: None,
-                })
-            })
-            .unwrap();
+        let outcome = import_with_curseforge_installer(&paths, &source, None, |files, game_root| {
+            let downloader = Arc::new(Downloader::new());
+            let api = FlameApi::new();
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let missing_files = runtime.block_on(install_curseforge_files(files, game_root, &downloader, &api, |project, file| {
+                assert_eq!((project, file), (42, 73));
+                std::future::ready(Ok((serde_json::from_str::<FlameFile>(
+                    r#"{"id":73,"fileName":"blocked.jar","downloadUrl":null}"#,
+                ).unwrap(), ResourceType::Mod)))
+            }))?;
+            Ok(CurseForgeFiles { missing_files, key_issue: None })
+        }).unwrap();
         let instance = outcome.instance;
-        assert_eq!(
-            Instance::load(&instance.root).unwrap().name,
-            "Test CurseForge"
-        );
-        assert_eq!(
-            crate::instance::loader_of(&instance),
-            Loader::Forge {
-                version: "47.2.0".into()
-            }
-        );
-        let pack: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(instance.root.join("mmc-pack.json")).unwrap())
-                .unwrap();
+        assert_eq!(Instance::load(&instance.root).unwrap().name, "Test CurseForge");
+        assert_eq!(crate::instance::loader_of(&instance), Loader::Forge { version: "47.2.0".into() });
+        let pack: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(instance.root.join("mmc-pack.json")).unwrap(),
+        ).unwrap();
         assert_eq!(pack["components"][0]["version"], "1.20.1");
-        assert_eq!(
-            std::fs::read_to_string(instance.game_root().join("config/test.toml")).unwrap(),
-            "enabled = true"
-        );
-        assert_eq!(
-            outcome.missing_files,
-            vec![MissingCurseForgeFile {
-                project_id: 42,
-                file_id: 73,
-                filename: Some("blocked.jar".into()),
-            }]
-        );
+        assert_eq!(std::fs::read_to_string(instance.game_root().join("config/test.toml")).unwrap(), "enabled = true");
+        assert_eq!(outcome.missing_files, vec![MissingCurseForgeFile {
+            project_id: 42,
+            file_id: 73,
+            filename: Some("blocked.jar".into()),
+        }]);
         assert_eq!(
             std::fs::read_to_string(instance.root.join(CURSEFORGE_MISSING_FILES_REPORT)).unwrap(),
             "blocked.jar (CurseForge project 42, file 73)\n",
@@ -744,24 +676,14 @@ mod tests {
     #[test]
     fn imports_overrides_and_reports_all_files_without_a_curseforge_api_key() {
         let (paths, source) = offline_curseforge_fixture();
-        let outcome =
-            import_with_curseforge_installer(&paths, &source, None, |files, game_root| {
-                install_curseforge_manifest_files(files, game_root, None, None)
-            })
-            .unwrap();
-        assert_eq!(
-            outcome.curseforge_key_issue,
-            Some(CurseForgeKeyIssue::Missing)
-        );
+        let outcome = import_with_curseforge_installer(&paths, &source, None, |files, game_root| {
+            install_curseforge_manifest_files(files, game_root, None, None)
+        }).unwrap();
+        assert_eq!(outcome.curseforge_key_issue, Some(CurseForgeKeyIssue::Missing));
         assert_eq!(outcome.missing_files.len(), 2);
-        assert!(outcome
-            .instance
-            .game_root()
-            .join("config/test.toml")
-            .is_file());
+        assert!(outcome.instance.game_root().join("config/test.toml").is_file());
         assert_eq!(
-            std::fs::read_to_string(outcome.instance.root.join(CURSEFORGE_MISSING_FILES_REPORT))
-                .unwrap(),
+            std::fs::read_to_string(outcome.instance.root.join(CURSEFORGE_MISSING_FILES_REPORT)).unwrap(),
             "CurseForge project 42, file 73\nCurseForge project 43, file 74\n"
         );
         std::fs::remove_dir_all(&paths.root).unwrap();
@@ -815,31 +737,16 @@ mod tests {
                 &source,
                 Some(&downloader),
                 |files, game_root| {
-                    install_curseforge_manifest_files(
-                        files,
-                        game_root,
-                        Some(&downloader),
-                        Some(&api),
-                    )
+                    install_curseforge_manifest_files(files, game_root, Some(&downloader), Some(&api))
                 },
             );
             server.join().unwrap();
             let outcome = outcome.unwrap();
-            assert_eq!(
-                outcome.curseforge_key_issue,
-                Some(CurseForgeKeyIssue::Rejected)
-            );
+            assert_eq!(outcome.curseforge_key_issue, Some(CurseForgeKeyIssue::Rejected));
             assert_eq!(outcome.missing_files.len(), 2);
-            assert!(outcome
-                .instance
-                .game_root()
-                .join("config/test.toml")
-                .is_file());
+            assert!(outcome.instance.game_root().join("config/test.toml").is_file());
             assert_eq!(
-                std::fs::read_to_string(
-                    outcome.instance.root.join(CURSEFORGE_MISSING_FILES_REPORT)
-                )
-                .unwrap(),
+                std::fs::read_to_string(outcome.instance.root.join(CURSEFORGE_MISSING_FILES_REPORT)).unwrap(),
                 "CurseForge project 42, file 73\nCurseForge project 43, file 74\n"
             );
             std::fs::remove_dir_all(&paths.root).unwrap();
@@ -860,10 +767,8 @@ mod tests {
             },
         );
         server.join().unwrap();
-        assert!(
-            matches!(result, Err(ImportError::Platform(PlatformError::Request(message)))
-            if message.contains("503 Service Unavailable"))
-        );
+        assert!(matches!(result, Err(ImportError::Platform(PlatformError::Request(message)))
+            if message.contains("503 Service Unavailable")));
         assert_eq!(paths.instances_dir().read_dir().unwrap().count(), 0);
         std::fs::remove_dir_all(&paths.root).unwrap();
     }

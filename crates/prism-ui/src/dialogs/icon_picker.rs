@@ -128,13 +128,9 @@ pub(crate) fn close_active(s: &mut MainWin) {
 
 pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
     let mut tiles: Vec<(String, Option<std::path::PathBuf>)> = vec![("default".to_string(), None)];
-    tiles.extend(
-        d.icons
-            .iter()
-            .map(|i| (i.key.clone(), Some(i.path.clone()))),
-    );
+    tiles.extend(d.icons.iter().map(|i| (i.key.clone(), Some(i.path.clone()))));
 
-    let mut wrap = row().key("icon-grid").w_full().flex_wrap().gap(10.0);
+    let mut wrap = row().key("icon-grid").w_full().flex_wrap().gap(8.0);
     for (key, path) in tiles {
         let selected = d.selected == key;
         let key_press = key.clone();
@@ -143,36 +139,11 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
             col()
                 .key(format!("icon-{key}"))
                 .w(96.0)
-                .padding(8.0)
-                .gap(6.0)
+                .padding(6.0)
+                .gap(4.0)
                 .items_center()
-                .radius(12.0)
-                .fill(if selected {
-                    p.selection
-                } else {
-                    p.surface_elevated
-                })
-                .border(
-                    if selected { 1.5 } else { 1.0 },
-                    if selected {
-                        p.accent
-                    } else {
-                        p.border.alpha(0.55)
-                    },
-                )
-                .hover_fill(p.hover)
-                .hover_border(p.accent.alpha(0.6))
-                .press_fill(p.press)
-                .press_scale(0.94)
-                .shadow(
-                    0.0,
-                    14.0,
-                    if selected {
-                        p.accent.alpha(if p.dark { 0.45 } else { 0.28 })
-                    } else {
-                        p.shadow_color.alpha(if p.dark { 0.22 } else { 0.1 })
-                    },
-                )
+                .radius(8.0)
+                .fill(if selected { p.selection } else { p.hover })
                 .role("button")
                 .label(key.clone())
                 .on_press(move |s: &mut MainWin| {
@@ -190,7 +161,7 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                 .child(
                     text(key.clone())
                         .font(type_::MONO_CAPTION)
-                        .color(if selected { p.text } else { p.secondary_text })
+                        .color(p.secondary_text)
                         .max_w(84.0)
                         .truncate(),
                 ),
@@ -200,22 +171,11 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
     let mut content = col()
         .key("icon-picker")
         .gap(10.0)
+        .child(dialogs::dialog_title("Change Icon", p))
         .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(dialogs::icon_chip(
-                    &crate::icons::IMAGE,
-                    p.accent_tertiary,
-                    p,
-                ))
-                .child(dialogs::dialog_title("Change Icon", p)),
-        )
-        .child(
-            ui::elevated_card("icon-grid-card", p)
-                .padding(10.0)
-                .child(wrap.scroll(ScrollSpec::default()).h(280.0).w_full()),
+            wrap.scroll(ScrollSpec::default())
+                .h(280.0)
+                .w_full(),
         );
     if let Some(err) = &d.error {
         content = content.child(text(err.clone()).font(type_::LABEL).color(p.danger));
@@ -268,26 +228,26 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                 .gap(8.0)
                 .justify_end()
                 .child(ui::button("icon-cancel", "Cancel", p, true, close_active))
-                .child(ui::spectral_button(
-                    "icon-ok",
-                    Some(&crate::icons::CHECK),
-                    "OK",
-                    p,
-                    true,
-                    confirm_icon,
-                )),
+                .child(ui::button("icon-ok", "OK", p, true, confirm_icon)),
         )
 }
 
-/// "Add Icon…" needs `Tx::open_file`, so it uses `spectral_button_tx`.
+/// "Add Icon…" needs `Tx::open_file`, so it can't use `ui::button`.
 fn add_icon_button(p: &Palette) -> El {
-    ui::spectral_button_tx(
-        "icon-add",
-        Some(&crate::icons::IMAGE),
-        "Add Icon…",
-        p,
-        true,
-        |_s: &mut MainWin, tx: &mut rune::Tx| {
+    row()
+        .key("icon-add")
+        .role("button")
+        .label("Add Icon…")
+        .h(28.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .child(text("Add Icon…").font(type_::LABEL).color(p.text))
+        .on_press_tx(|_s: &mut MainWin, tx: &mut rune::Tx| {
             let options = FileDialogOptions {
                 title: "Add Icon".into(),
                 ..Default::default()
@@ -310,24 +270,17 @@ fn add_icon_button(p: &Palette) -> El {
                     Err(e) => d.error = Some(e.to_string()),
                 }
             });
-        },
-    )
+        })
 }
 
-fn icon_tile(
-    key: &str,
-    path: Option<&std::path::Path>,
-    initial: &str,
-    s: &MainWin,
-    p: &Palette,
-) -> El {
+fn icon_tile(key: &str, path: Option<&std::path::Path>, initial: &str, s: &MainWin, p: &Palette) -> El {
     let size = 64.0;
     if let (Some(cache), Some(path)) = (&s.cache, path) {
         if let Ok(bytes) = std::fs::read(path) {
             let image = cache.load_scaled(bytes, size, 2.0);
             return rune::el()
                 .size(size, size)
-                .radius(10.0)
+                .radius(8.0)
                 .clip_soft(0.0)
                 .pixels(image.pixels());
         }
@@ -343,15 +296,15 @@ fn icon_tile(
     };
     rune::el()
         .size(size, size)
-        .radius(10.0)
+        .radius(8.0)
         .fill(p.success_bg)
         .center()
         .child(text(letter).font(type_::TITLE).color(p.success))
 }
 
 fn confirm_icon(s: &mut MainWin) {
-    let Some((target, key)) =
-        active_picker_mut(s).map(|picker| (picker.target.clone(), picker.selected.clone()))
+    let Some((target, key)) = active_picker_mut(s)
+        .map(|picker| (picker.target.clone(), picker.selected.clone()))
     else {
         return;
     };

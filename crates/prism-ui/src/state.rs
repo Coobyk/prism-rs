@@ -7,14 +7,14 @@
 
 use crate::i18n::{self, Locale};
 use prism_core::horizon::HorizonLauncher;
+use prism_core::sunrise::SunriseLauncher;
 use prism_core::launch::LaunchSettings;
 use prism_core::meta::VersionManifest;
 use prism_core::net::CoreRuntime;
-use prism_core::sunrise::SunriseLauncher;
 use prism_core::{AccountList, InstanceKind, InstanceList, Paths};
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// Handle to the shared launcher state, cloned into every window state and
 /// every background task that needs it.
@@ -87,98 +87,29 @@ pub struct Shared {
     pub revision: u64,
 }
 
-fn minecraft_version_cache() -> &'static Mutex<HashMap<PathBuf, Option<String>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn loader_label_cache() -> &'static Mutex<HashMap<PathBuf, Option<&'static str>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<&'static str>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Remove cached metadata for one instance root after an out-of-band edit.
-#[allow(dead_code)]
-pub fn invalidate_instance_metadata_cache(root: &Path) {
-    minecraft_version_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(root);
-    loader_label_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(root);
-}
-
-fn clear_instance_metadata_caches() {
-    minecraft_version_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clear();
-    loader_label_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clear();
-}
 
 /// The instance's Minecraft component version from mmc-pack.json, cached
 /// per instance root so callers can use it in frame-rate code paths.
 fn minecraft_version_of(inst: &prism_core::instance::Instance) -> Option<String> {
-    let root = &inst.root;
-    if let Some(hit) = minecraft_version_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(root)
-        .cloned()
-    {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Option<String>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let root = inst.root.clone();
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&root).cloned()) {
         return hit;
     }
-    let version = std::fs::read_to_string(root.join("mmc-pack.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|json| {
-            json["components"]
-                .as_array()?
-                .iter()
-                .find(|c| c["uid"].as_str() == Some("net.minecraft"))
-                .and_then(|c| c["version"].as_str())
-                .map(str::to_owned)
-        });
-    minecraft_version_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(root.clone(), version.clone());
+    let text = std::fs::read_to_string(root.join("mmc-pack.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let version = json["components"]
+        .as_array()?
+        .iter()
+        .find(|c| c["uid"].as_str() == Some("net.minecraft"))
+        .and_then(|c| c["version"].as_str())
+        .map(str::to_owned);
+    if let Ok(mut c) = cache.lock() {
+        c.insert(root, version.clone());
+    }
     version
-}
-
-/// The instance's mod-loader label from mmc-pack.json, cached per instance
-/// root for frame-rate UI paths. Vanilla and external instances have no label.
-#[allow(dead_code)]
-fn loader_label_of(inst: &prism_core::instance::Instance) -> Option<&'static str> {
-    if inst.is_external() {
-        return None;
-    }
-    let root = &inst.root;
-    if let Some(hit) = loader_label_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(root)
-        .copied()
-    {
-        return hit;
-    }
-    let label = match prism_core::instance::loader_of(inst) {
-        prism_core::loaders::Loader::Fabric { .. } => Some("Fabric"),
-        prism_core::loaders::Loader::NeoForge { .. } => Some("NeoForge"),
-        prism_core::loaders::Loader::Forge { .. } => Some("Forge"),
-        prism_core::loaders::Loader::Quilt { .. } => Some("Quilt"),
-        prism_core::loaders::Loader::None => None,
-    };
-    loader_label_cache()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(root.clone(), label);
-    label
 }
 
 impl Shared {
@@ -253,12 +184,7 @@ impl Shared {
             (shared.runtime.clone(), handle.clone())
         };
         runtime.spawn(async move {
-            let downloader = h2
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .runtime
-                .downloader
-                .clone();
+            let downloader = h2.lock().unwrap_or_else(|p| p.into_inner()).runtime.downloader.clone();
             let news = prism_core::news::fetch_news(&downloader).await;
             let mut shared = lock(&h2);
             shared.news = news;
@@ -334,12 +260,7 @@ impl Shared {
             (shared.runtime.clone(), handle.clone())
         };
         runtime.spawn(async move {
-            let downloader = h2
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .runtime
-                .downloader
-                .clone();
+            let downloader = h2.lock().unwrap_or_else(|p| p.into_inner()).runtime.downloader.clone();
             let result = prism_core::meta::VersionManifest::fetch(&downloader.client()).await;
             let mut shared = lock(&h2);
             match result {
@@ -353,7 +274,6 @@ impl Shared {
     }
 
     pub fn reload_instances(&mut self) {
-        clear_instance_metadata_caches();
         self.instances = InstanceList::load(&self.paths).unwrap_or_else(|e| {
             tracing::error!("failed to load instances: {e}");
             InstanceList::default()
@@ -366,87 +286,14 @@ impl Shared {
             Ok((accounts, backup)) => {
                 self.accounts = accounts;
                 self.touch();
-                backup.map(|path| {
-                    format!(
-                        "The account list could not be read and was reset. Backup: {}",
-                        path.display()
-                    )
-                })
+                backup.map(|path| format!("The account list could not be read and was reset. Backup: {}", path.display()))
             }
             Err(error) => Some(format!("Could not save accounts: {error}")),
         }
     }
 
     pub fn selected_instance(&self) -> Option<&prism_core::Instance> {
-        self.selected
-            .as_deref()
-            .and_then(|id| self.instances.get(id))
-    }
-
-    /// Cached Minecraft version for a Java instance. External Horizon and
-    /// Sunrise instances do not have a Prism Minecraft component version.
-    pub fn instance_mc_version(&self, inst: &prism_core::instance::Instance) -> Option<String> {
-        if inst.is_external() {
-            None
-        } else {
-            minecraft_version_of(inst)
-        }
-    }
-
-    /// Cached display label for the instance's mod loader, or `None` for
-    /// vanilla Java instances and external Horizon/Sunrise instances.
-    #[allow(dead_code)]
-    pub fn instance_loader_label(
-        &self,
-        inst: &prism_core::instance::Instance,
-    ) -> Option<&'static str> {
-        loader_label_of(inst)
-    }
-
-    /// Live launch state for an instance, `Idle` when it is not running.
-    pub fn instance_run_state(&self, id: &str) -> InstanceRunState {
-        self.run_state(id)
-    }
-
-    /// Up to `limit` instance ids ordered by most recent launch. Unlaunched
-    /// instances sort below launched ones while preserving list order.
-    #[allow(dead_code)]
-    pub fn recent_instance_ids(&self, limit: usize) -> Vec<String> {
-        let mut instances: Vec<&prism_core::Instance> = self.instances.instances.iter().collect();
-        instances.sort_by(|a, b| b.last_launch.cmp(&a.last_launch));
-        instances
-            .into_iter()
-            .take(limit)
-            .map(|inst| inst.id.clone())
-            .collect()
-    }
-
-    /// The instance to emphasize in the UI: the valid selection, otherwise
-    /// the most recently launched instance, otherwise the first instance.
-    #[allow(dead_code)]
-    pub fn featured_instance_id(&self) -> Option<String> {
-        if let Some(selected) = self.selected.as_deref() {
-            if self.instances.get(selected).is_some() {
-                return Some(selected.to_owned());
-            }
-        }
-        self.recent_instance_ids(1).into_iter().next()
-    }
-
-    /// `(username, skin_url, is_msa)` for the explicitly active account.
-    #[allow(dead_code)]
-    pub fn active_account_summary(&self) -> Option<(String, Option<String>, bool)> {
-        let active = self.accounts.active.as_deref()?;
-        let account = self
-            .accounts
-            .accounts
-            .iter()
-            .find(|account| account.id == active)?;
-        Some((
-            account.player_name.clone(),
-            account.skin_url.clone(),
-            account.account_type == prism_core::auth::AccountType::Msa,
-        ))
+        self.selected.as_deref().and_then(|id| self.instances.get(id))
     }
 
     /// Status bar description of the selected instance, mirroring
@@ -455,20 +302,17 @@ impl Shared {
         match self.selected_instance() {
             Some(inst) => {
                 let played = format_play_time(self.locale, inst.total_time_played);
-                let mc = self
-                    .instance_mc_version(inst)
+                let mc = minecraft_version_of(inst)
                     .map(|v| self.locale.format("Minecraft {0}", &[v.as_str()]))
                     .unwrap_or_else(|| inst.name.clone());
-                match self.instance_run_state(&inst.id) {
+                match self.run_state(&inst.id) {
                     InstanceRunState::Preparing => self.locale.format("{0} • Preparing…", &[&mc]),
                     InstanceRunState::Running => self.locale.format("{0} • Running", &[&mc]),
-                    InstanceRunState::Crashed(e) => {
-                        self.locale.format("{0} • Crashed: {1}", &[&mc, &e])
-                    }
+                    InstanceRunState::Crashed(e) => self.locale.format("{0} • Crashed: {1}", &[&mc, &e]),
                     InstanceRunState::Finished => self.locale.format("{0} • Finished", &[&mc]),
-                    InstanceRunState::Idle if inst.total_time_played > 0 => self
-                        .locale
-                        .format("{0}, total played for {1}", &[&mc, &played]),
+                    InstanceRunState::Idle if inst.total_time_played > 0 => {
+                        self.locale.format("{0}, total played for {1}", &[&mc, &played])
+                    }
                     InstanceRunState::Idle => mc,
                 }
             }
@@ -479,29 +323,18 @@ impl Shared {
     pub fn run_state(&self, id: &str) -> InstanceRunState {
         self.running
             .get(id)
-            .map(|r| {
-                r.state
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or(InstanceRunState::Idle)
-            })
+            .map(|r| r.state.lock().map(|s| s.clone()).unwrap_or(InstanceRunState::Idle))
             .unwrap_or(InstanceRunState::Idle)
     }
 
     pub fn is_running(&self, id: &str) -> bool {
-        matches!(
-            self.run_state(id),
-            InstanceRunState::Preparing | InstanceRunState::Running
-        )
+        matches!(self.run_state(id), InstanceRunState::Preparing | InstanceRunState::Running)
     }
 
     pub fn any_running(&self) -> bool {
         self.running.values().any(|r| {
             matches!(
-                r.state
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or(InstanceRunState::Idle),
+                r.state.lock().map(|s| s.clone()).unwrap_or(InstanceRunState::Idle),
                 InstanceRunState::Preparing | InstanceRunState::Running
             )
         })
@@ -527,11 +360,7 @@ impl Shared {
         Self::start_launch_profiled(handle, id, None, None);
     }
 
-    pub fn start_launch_with(
-        handle: &SharedHandle,
-        id: &str,
-        quick_play: Option<prism_core::launch::QuickPlayTarget>,
-    ) {
+    pub fn start_launch_with(handle: &SharedHandle, id: &str, quick_play: Option<prism_core::launch::QuickPlayTarget>) {
         Self::start_launch_profiled(handle, id, quick_play, None);
     }
 
@@ -577,30 +406,19 @@ impl Shared {
                 let settings = prism_core::settings::Settings::load(&config);
                 let launcher = HorizonLauncher::from_settings(&settings);
                 let mut moved_home = None;
-                let result = launcher
-                    .play_with(&id, token, |command| {
-                        crate::instance_lock::spawn(command, &lock_file)
-                    })
-                    .map(|(child, current_home)| {
-                        if home != current_home {
-                            moved_home = Some(current_home);
-                        }
-                        child
-                    });
+                let result = launcher.play_with(&id, token, |command| crate::instance_lock::spawn(command, &lock_file)).map(|(child, current_home)| {
+                    if home != current_home {
+                        moved_home = Some(current_home);
+                    }
+                    child
+                });
                 if let Some(current_home) = moved_home {
                     let mut shared = lock(&h2);
                     if let Some(instance) = shared.instances.get_mut(&inst_id) {
-                        if let InstanceKind::Horizon {
-                            token: current_token,
-                            ..
-                        } = &instance.kind
-                        {
+                        if let InstanceKind::Horizon { token: current_token, .. } = &instance.kind {
                             if *current_token == token {
-                                if let Err(error) = instance.save_horizon_home(current_home.clone())
-                                {
-                                    log_lock(&running.log).push(format!(
-                                        "Could not save the moved Horizon game folder: {error}"
-                                    ));
+                                if let Err(error) = instance.save_horizon_home(current_home.clone()) {
+                                    log_lock(&running.log).push(format!("Could not save the moved Horizon game folder: {error}"));
                                 }
                                 shared.touch();
                             }
@@ -622,30 +440,19 @@ impl Shared {
                 let settings = prism_core::settings::Settings::load(&config);
                 let launcher = SunriseLauncher::from_settings(&settings);
                 let mut moved_home = None;
-                let result = launcher
-                    .play_with(&id, token, |command| {
-                        crate::instance_lock::spawn(command, &lock_file)
-                    })
-                    .map(|(child, current_home)| {
-                        if home != current_home {
-                            moved_home = Some(current_home);
-                        }
-                        child
-                    });
+                let result = launcher.play_with(&id, token, |command| crate::instance_lock::spawn(command, &lock_file)).map(|(child, current_home)| {
+                    if home != current_home {
+                        moved_home = Some(current_home);
+                    }
+                    child
+                });
                 if let Some(current_home) = moved_home {
                     let mut shared = lock(&h2);
                     if let Some(instance) = shared.instances.get_mut(&inst_id) {
-                        if let InstanceKind::Sunrise {
-                            token: current_token,
-                            ..
-                        } = &instance.kind
-                        {
+                        if let InstanceKind::Sunrise { token: current_token, .. } = &instance.kind {
                             if *current_token == token {
-                                if let Err(error) = instance.save_sunrise_home(current_home.clone())
-                                {
-                                    log_lock(&running.log).push(format!(
-                                        "Could not save the moved Sunrise game folder: {error}"
-                                    ));
+                                if let Err(error) = instance.save_sunrise_home(current_home.clone()) {
+                                    log_lock(&running.log).push(format!("Could not save the moved Sunrise game folder: {error}"));
                                 }
                                 shared.touch();
                             }
@@ -665,22 +472,12 @@ impl Shared {
             let tool_settings = prism_core::settings::Settings::load(&shared.paths.global_config());
             let accounts_path = shared.paths.accounts_file();
             let accounts = AccountList::load(&accounts_path);
-            let launcher = prism_core::launch::Launcher::new(
-                shared.paths.clone(),
-                shared.runtime.downloader.clone(),
-            );
-            prism_core::launch_options::resolve_for_instance(settings, &inst.root, &accounts).map(
-                |resolved| {
+            let launcher = prism_core::launch::Launcher::new(shared.paths.clone(), shared.runtime.downloader.clone());
+            prism_core::launch_options::resolve_for_instance(settings, &inst.root, &accounts)
+                .map(|resolved| {
                     let account_id = resolved.account.account_id().map(str::to_owned);
-                    (
-                        resolved.settings,
-                        tool_settings,
-                        accounts_path,
-                        account_id,
-                        launcher,
-                    )
-                },
-            )
+                    (resolved.settings, tool_settings, accounts_path, account_id, launcher)
+                })
         };
         let log = running.log.clone();
         let (mut settings, tool_settings, accounts_path, account_id, launcher) = match resolved {
@@ -710,13 +507,10 @@ impl Shared {
         let h2 = handle.clone();
         runtime.spawn(async move {
             let loader = prism_core::instance::loader_of(&inst);
-            let profile = match launcher
-                .prepare_instance(&mut settings, loader, |message| {
-                    log_lock(&log).push(message);
-                    wake(&h2);
-                })
-                .await
-            {
+            let profile = match launcher.prepare_instance(&mut settings, loader, |message| {
+                log_lock(&log).push(message);
+                wake(&h2);
+            }).await {
                 Ok(profile) => profile,
                 Err(error) => {
                     let message = error.to_string();
@@ -761,42 +555,26 @@ impl Shared {
                     log_lock(&log).push(message)
                 });
             }
-            monitor_launch(
-                h2,
-                running,
-                "Minecraft",
-                result,
-                lock_file,
-                Some(prepared),
-                Some(crash_baseline),
-            );
+            monitor_launch(h2, running, "Minecraft", result, lock_file, Some(prepared), Some(crash_baseline));
         });
         wake(handle);
     }
 
     pub fn kill_instance(&mut self, id: &str) {
-        if !self
-            .instances
-            .get(id)
-            .is_some_and(|inst| !inst.is_external())
-        {
+        if !self.instances.get(id).is_some_and(|inst| !inst.is_external()) {
             return;
         }
         if let Some(running) = self.running.get(id) {
             if let Ok(Some(pid)) = running.pid.lock().map(|p| *p) {
                 #[cfg(unix)]
                 {
-                    running
-                        .kill_requested
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    running.kill_requested.store(true, std::sync::atomic::Ordering::SeqCst);
                     match std::process::Command::new("kill")
                         .arg(pid.to_string())
                         .status()
                     {
                         Ok(status) if status.success() => {}
-                        _ => running
-                            .kill_requested
-                            .store(false, std::sync::atomic::Ordering::SeqCst),
+                        _ => running.kill_requested.store(false, std::sync::atomic::Ordering::SeqCst),
                     }
                 }
             }
@@ -857,24 +635,21 @@ fn monitor_launch(
     }
     std::thread::spawn(move || {
         let _lock = lock_file;
-        let scan_root = prepared
-            .as_ref()
-            .map(|prepared| prepared.working_dir.clone());
+        let scan_root = prepared.as_ref().map(|prepared| prepared.working_dir.clone());
         let status = child.wait();
         *pid_lock(&running.pid) = None;
         let mut crash_reports = Vec::new();
         if let (Some(baseline), Some(root)) = (crash_baseline, scan_root) {
             match baseline.new_reports(&root) {
                 Ok(reports) => crash_reports = reports,
-                Err(error) => {
-                    log_lock(&running.log).push(format!("Could not inspect crash reports: {error}"))
-                }
+                Err(error) => log_lock(&running.log).push(format!(
+                    "Could not inspect crash reports: {error}"
+                )),
             }
         }
         if let Some(prepared) = prepared {
             let log = running.log.clone();
-            if let Err(error) =
-                prepared.run_post_exit_with_output(Box::new(move |line| log_lock(&log).push(line)))
+            if let Err(error) = prepared.run_post_exit_with_output(Box::new(move |line| log_lock(&log).push(line)))
             {
                 let message = error.to_string();
                 log_lock(&running.log).push(format!("Post-exit command failed: {message}"));
@@ -883,9 +658,7 @@ fn monitor_launch(
                 return;
             }
         }
-        let killed = running
-            .kill_requested
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let killed = running.kill_requested.load(std::sync::atomic::Ordering::SeqCst);
         match status {
             Ok(code) if killed => {
                 log_lock(&running.log).push(format!("Game process stopped by user ({code})"));
@@ -947,68 +720,6 @@ pub fn format_play_time(locale: Locale, seconds: u64) -> String {
     }
 }
 
-/// Compact total-playtime label for instance metadata displays.
-#[allow(dead_code)]
-pub fn format_playtime(secs: u64) -> String {
-    if secs == 0 {
-        return "Not played yet".to_string();
-    }
-    if secs < 60 {
-        return "< 1m".to_string();
-    }
-    let hours = secs / 3600;
-    let minutes = (secs % 3600) / 60;
-    if hours == 0 {
-        format!("{minutes}m")
-    } else if minutes == 0 {
-        format!("{hours}h")
-    } else {
-        format!("{hours}h {minutes}m")
-    }
-}
-
-/// Relative last-played label for a Unix timestamp in seconds.
-#[allow(dead_code)]
-pub fn format_last_played(unix_secs: u64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    format_last_played_at(unix_secs, now)
-}
-
-#[allow(dead_code)]
-fn format_last_played_at(unix_secs: u64, now: u64) -> String {
-    if unix_secs == 0 {
-        return "Never played".to_string();
-    }
-    const MINUTE: u64 = 60;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    const WEEK: u64 = 7 * DAY;
-    const MONTH: u64 = 30 * DAY;
-    const YEAR: u64 = 365 * DAY;
-
-    let elapsed = now.saturating_sub(unix_secs);
-    if elapsed < MINUTE {
-        "Just now".to_string()
-    } else if elapsed < HOUR {
-        format!("{}m ago", elapsed / MINUTE)
-    } else if elapsed < DAY {
-        format!("{}h ago", elapsed / HOUR)
-    } else if elapsed < 2 * DAY {
-        "Yesterday".to_string()
-    } else if elapsed < WEEK {
-        format!("{}d ago", elapsed / DAY)
-    } else if elapsed < MONTH {
-        format!("{}w ago", elapsed / WEEK)
-    } else if elapsed < YEAR {
-        format!("{}mo ago", (elapsed / MONTH).max(1))
-    } else {
-        format!("{}y ago", (elapsed / YEAR).max(1))
-    }
-}
-
 pub fn log_lock(log: &Arc<Mutex<Vec<String>>>) -> std::sync::MutexGuard<'_, Vec<String>> {
     log.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -1023,9 +734,7 @@ fn mark_crashed(
             reason: reason.clone(),
             reports,
         }));
-    state_lock(&running.state, |state| {
-        *state = InstanceRunState::Crashed(reason)
-    });
+    state_lock(&running.state, |state| *state = InstanceRunState::Crashed(reason));
 }
 
 fn state_lock(state: &Arc<Mutex<InstanceRunState>>, f: impl FnOnce(&mut InstanceRunState)) {
@@ -1035,254 +744,4 @@ fn state_lock(state: &Arc<Mutex<InstanceRunState>>, f: impl FnOnce(&mut Instance
 
 fn pid_lock(pid: &Arc<Mutex<Option<u32>>>) -> std::sync::MutexGuard<'_, Option<u32>> {
     pid.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use prism_core::auth::{AccountType, MinecraftAccount};
-    use prism_core::{Instance, InstanceGroups};
-
-    fn instance(id: &str, last_launch: u64) -> Instance {
-        Instance {
-            id: id.to_string(),
-            kind: InstanceKind::Java,
-            root: PathBuf::from("test-instances").join(id),
-            name: id.to_string(),
-            icon_key: "default".to_string(),
-            notes: String::new(),
-            total_time_played: 0,
-            last_launch,
-            group: None,
-        }
-    }
-
-    fn shared_with_instances(instances: Vec<Instance>) -> Shared {
-        Shared {
-            paths: Paths {
-                root: PathBuf::new(),
-            },
-            locale: Locale::English,
-            language_override: None,
-            runtime: Arc::new(CoreRuntime::new()),
-            instances: InstanceList {
-                instances,
-                groups: InstanceGroups::default(),
-            },
-            accounts: AccountList::default(),
-            skins: None,
-            curseforge_configured: false,
-            selected: None,
-            running: BTreeMap::new(),
-            manifest: None,
-            manifest_loading: false,
-            news: Vec::new(),
-            toast: None,
-            update_check_started: false,
-            wakers: Vec::new(),
-            revision: 0,
-        }
-    }
-
-    fn unique_temp_dir(name: &str) -> PathBuf {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir().join(format!(
-            "prism-ui-state-{name}-{}-{stamp}",
-            std::process::id()
-        ))
-    }
-
-    fn write_pack(root: &Path, mc_version: &str, loader_uid: &str, loader_version: &str) {
-        let pack = serde_json::json!({
-            "components": [
-                { "uid": "net.minecraft", "version": mc_version },
-                { "uid": loader_uid, "version": loader_version }
-            ],
-            "formatVersion": 1
-        });
-        std::fs::write(
-            root.join("mmc-pack.json"),
-            serde_json::to_string_pretty(&pack).unwrap(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn formats_compact_playtime() {
-        assert_eq!(format_playtime(0), "Not played yet");
-        assert_eq!(format_playtime(1), "< 1m");
-        assert_eq!(format_playtime(59), "< 1m");
-        assert_eq!(format_playtime(60), "1m");
-        assert_eq!(format_playtime(3599), "59m");
-        assert_eq!(format_playtime(3600), "1h");
-        assert_eq!(format_playtime(3660), "1h 1m");
-        assert_eq!(format_playtime(7320), "2h 2m");
-    }
-
-    #[test]
-    fn formats_relative_last_played_labels() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        assert_eq!(format_last_played(0), "Never played");
-        assert_eq!(format_last_played(now), "Just now");
-        assert_eq!(format_last_played(now - 12 * 60 - 30), "12m ago");
-        assert_eq!(format_last_played(now - 3 * 3600 - 30), "3h ago");
-        assert_eq!(format_last_played(now - 24 * 3600 - 30 * 60), "Yesterday");
-        assert_eq!(format_last_played(now - 5 * 86_400 - 30 * 60), "5d ago");
-        assert_eq!(format_last_played(now - 21 * 86_400 - 3600), "3w ago");
-        assert_eq!(format_last_played(now - 60 * 86_400 - 3600), "2mo ago");
-    }
-
-    #[test]
-    fn recent_instances_sort_by_launch_and_fall_back_to_list_order() {
-        let shared = shared_with_instances(vec![
-            instance("alpha", 100),
-            instance("beta", 300),
-            instance("gamma", 0),
-            instance("delta", 200),
-        ]);
-        assert_eq!(
-            shared.recent_instance_ids(3),
-            vec!["beta".to_string(), "delta".to_string(), "alpha".to_string()]
-        );
-        assert_eq!(
-            shared.recent_instance_ids(10),
-            vec![
-                "beta".to_string(),
-                "delta".to_string(),
-                "alpha".to_string(),
-                "gamma".to_string()
-            ]
-        );
-
-        let unlaunched = shared_with_instances(vec![instance("first", 0), instance("second", 0)]);
-        assert_eq!(
-            unlaunched.recent_instance_ids(10),
-            vec!["first".to_string(), "second".to_string()]
-        );
-        assert!(unlaunched.recent_instance_ids(0).is_empty());
-    }
-
-    #[test]
-    fn featured_instance_prefers_valid_selection_then_recent_then_first() {
-        let mut shared = shared_with_instances(vec![
-            instance("alpha", 100),
-            instance("beta", 300),
-            instance("gamma", 0),
-        ]);
-        assert_eq!(shared.featured_instance_id().as_deref(), Some("beta"));
-
-        shared.selected = Some("alpha".to_string());
-        assert_eq!(shared.featured_instance_id().as_deref(), Some("alpha"));
-
-        shared.selected = Some("missing".to_string());
-        assert_eq!(shared.featured_instance_id().as_deref(), Some("beta"));
-
-        let unlaunched = shared_with_instances(vec![instance("first", 0), instance("second", 0)]);
-        assert_eq!(unlaunched.featured_instance_id().as_deref(), Some("first"));
-        assert_eq!(
-            shared_with_instances(Vec::new()).featured_instance_id(),
-            None
-        );
-    }
-
-    #[test]
-    fn instance_run_state_defaults_to_idle_and_reads_live_state() {
-        let mut shared = shared_with_instances(vec![instance("one", 0)]);
-        assert_eq!(shared.instance_run_state("one"), InstanceRunState::Idle);
-        let running = RunningInstance::new();
-        shared.running.insert("one".to_string(), running.clone());
-        assert_eq!(
-            shared.instance_run_state("one"),
-            InstanceRunState::Preparing
-        );
-        state_lock(&running.state, |state| *state = InstanceRunState::Running);
-        assert_eq!(shared.instance_run_state("one"), InstanceRunState::Running);
-    }
-
-    #[test]
-    fn active_account_summary_uses_the_selected_account() {
-        let msa = MinecraftAccount {
-            id: "msa-id".to_string(),
-            account_type: AccountType::Msa,
-            player_name: "Alex".to_string(),
-            profile_id: "profile-id".to_string(),
-            access_token: "token".to_string(),
-            refresh_token: None,
-            expires_at: 0,
-            skin_url: Some("https://example.invalid/skin.png".to_string()),
-        };
-        let mut shared = shared_with_instances(Vec::new());
-        assert_eq!(shared.active_account_summary(), None);
-        shared.accounts.accounts.push(msa);
-        shared.accounts.active = Some("msa-id".to_string());
-        assert_eq!(
-            shared.active_account_summary(),
-            Some((
-                "Alex".to_string(),
-                Some("https://example.invalid/skin.png".to_string()),
-                true
-            ))
-        );
-    }
-
-    #[test]
-    fn instance_metadata_is_cached_and_invalidated_on_reload() {
-        let data_root = unique_temp_dir("metadata");
-        let instance_root = data_root.join("instances").join("one");
-        let mut inst = instance("one", 0);
-        inst.root = instance_root.clone();
-        inst.save().unwrap();
-        write_pack(
-            &instance_root,
-            "1.20.1",
-            "net.fabricmc.fabric-loader",
-            "0.15.0",
-        );
-
-        let mut shared = shared_with_instances(Vec::new());
-        shared.paths = Paths {
-            root: data_root.clone(),
-        };
-        assert_eq!(shared.instance_mc_version(&inst).as_deref(), Some("1.20.1"));
-        assert_eq!(shared.instance_loader_label(&inst), Some("Fabric"));
-
-        write_pack(
-            &instance_root,
-            "1.20.2",
-            "org.quiltmc.quilt-loader",
-            "0.24.0",
-        );
-        assert_eq!(shared.instance_mc_version(&inst).as_deref(), Some("1.20.1"));
-        assert_eq!(shared.instance_loader_label(&inst), Some("Fabric"));
-
-        invalidate_instance_metadata_cache(&instance_root);
-        assert_eq!(shared.instance_mc_version(&inst).as_deref(), Some("1.20.2"));
-        assert_eq!(shared.instance_loader_label(&inst), Some("Quilt"));
-
-        write_pack(&instance_root, "1.20.3", "net.minecraftforge", "47.0.0");
-        shared.reload_instances();
-        let reloaded = shared.instances.get("one").unwrap();
-        assert_eq!(
-            shared.instance_mc_version(reloaded).as_deref(),
-            Some("1.20.3")
-        );
-        assert_eq!(shared.instance_loader_label(reloaded), Some("Forge"));
-
-        let mut external = reloaded.clone();
-        external.kind = InstanceKind::Horizon {
-            id: "horizon-id".to_string(),
-            home: instance_root.clone(),
-            token: None,
-        };
-        assert_eq!(shared.instance_mc_version(&external), None);
-        assert_eq!(shared.instance_loader_label(&external), None);
-
-        std::fs::remove_dir_all(data_root).unwrap();
-    }
 }
