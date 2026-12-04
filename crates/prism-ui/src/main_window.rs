@@ -659,7 +659,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 .key(format!("grid-{group}"))
                 .w_full()
                 .flex_wrap()
-                .gap(10.0)
+                .gap(12.0)
                 .transition(Transition::offset(0.0, 14.0).combined(Transition::scale(0.96)))
                 .transition_motion(Spring::new(0.32, 0.16), Spring::new(0.20, 0.0));
             for idx in indices {
@@ -866,12 +866,13 @@ fn instance_tile(
     };
 
     let mut tile = ui::tactile(
-        col()
+        row()
             .key(key)
-            .w(112.0)
-            .padding(8.0)
-            .gap(6.0)
-            .items_center()
+            .w(172.0)
+            .h(68.0)
+            .padding(7.0)
+            .gap(9.0)
+            .center_y()
             .radius(0.0)
             .fill(tile_bg)
             .border(
@@ -905,17 +906,25 @@ fn instance_tile(
         handle_tile_drag(s, &id_drag, drag);
     })
     .child(icon_el)
-    .child(
-        text(name.clone())
-            .key(format!("tile-name-{id}"))
-            .font(type_::LABEL)
-            .color(if selected { p.on_accent_container } else { p.text })
-            .max_w(96.0)
-            .truncate(),
-    );
-    if kind != "Java" {
-        tile = tile.child(ui::chip(format!("tile-kind-{id}"), kind, p.secondary_container, p.on_secondary_container));
-    }
+    .child({
+        let mut info = col()
+            .key(format!("tile-info-{id}"))
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(4.0)
+            .child(
+                text(name.clone())
+                    .key(format!("tile-name-{id}"))
+                    .font(type_::LABEL)
+                    .color(if selected { p.on_accent_container } else { p.text })
+                    .max_w(104.0)
+                    .truncate(),
+            );
+        if kind != "Java" {
+            info = info.child(ui::chip(format!("tile-kind-{id}"), kind, p.secondary_container, p.on_secondary_container));
+        }
+        info
+    });
     tile
 }
 
