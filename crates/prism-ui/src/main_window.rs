@@ -848,6 +848,10 @@ fn instance_tile(
         s.layout_rects.borrow_mut().insert(key.clone(), rect);
     }
     let tile_bg = if selected { p.surface_high.mix(p.accent_container, 0.28) } else { p.surface_high };
+    let dark = p.window.luminance() < 0.5;
+    let hue = name_hue(&name);
+    let stripe = rune::oklch(if dark { 0.58 } else { 0.48 }, 0.12, hue);
+    let width = 168.0 + ((name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 3) as f32 * 24.0);
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
@@ -868,7 +872,7 @@ fn instance_tile(
     let mut tile = ui::tactile(
         row()
             .key(key)
-            .w(172.0)
+            .w(width)
             .h(68.0)
             .padding(7.0)
             .gap(9.0)
@@ -905,6 +909,7 @@ fn instance_tile(
     .on_drag(move |s: &mut MainWin, drag: &mut rune::Drag, _tx: &mut Tx| {
         handle_tile_drag(s, &id_drag, drag);
     })
+    .child(el().key(format!("tile-stripe-{id}")).w(4.0).h_full().fill(stripe))
     .child(icon_el)
     .child({
         let mut info = col()
