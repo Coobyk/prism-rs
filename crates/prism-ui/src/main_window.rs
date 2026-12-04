@@ -369,117 +369,90 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
 fn scene_background(p: &Palette) -> El {
     let dark = p.window.luminance() < 0.5;
     let sky = if dark {
-        rune::oklch(0.205, 0.045, 285.0)
+        rune::oklch(0.205, 0.045, 245.0)
     } else {
-        rune::oklch(0.70, 0.09, 310.0)
+        rune::oklch(0.70, 0.09, 240.0)
     };
     let dusk = if dark {
-        rune::oklch(0.29, 0.055, 282.0)
+        rune::oklch(0.28, 0.045, 250.0)
     } else {
-        rune::oklch(0.62, 0.12, 330.0)
+        rune::oklch(0.62, 0.10, 260.0)
     };
     let horizon = if dark {
-        rune::oklch(0.34, 0.05, 235.0)
+        rune::oklch(0.31, 0.045, 205.0)
     } else {
-        rune::oklch(0.64, 0.12, 45.0)
+        rune::oklch(0.64, 0.10, 210.0)
     };
     let ground = if dark {
-        rune::oklch(0.19, 0.025, 150.0)
+        rune::oklch(0.18, 0.025, 145.0)
     } else {
         rune::oklch(0.55, 0.06, 145.0)
     };
-    let star = Color::WHITE.alpha(if dark { 0.34 } else { 0.18 });
-    col()
+    let dirt = rune::oklch(if dark { 0.31 } else { 0.48 }, 0.065, 65.0);
+    let grass = rune::oklch(if dark { 0.48 } else { 0.58 }, 0.115, 145.0);
+    let star = Color::WHITE.alpha(if dark { 0.42 } else { 0.18 });
+    let moon = rune::oklch(0.82, 0.025, 235.0);
+    let mut scene = col()
         .key("scene-background")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .w_full()
         .h_full()
         .fill(sky)
         .child(el().key("sky-high").w_full().grow(4.8).fill(sky))
+        .child(el().key("sky-dusk").w_full().grow(1.7).fill(dusk.alpha(0.72)))
+        .child(el().key("sky-horizon").w_full().grow(1.15).fill(horizon.alpha(0.56)))
+        .child(el().key("sky-ground").w_full().grow(1.15).fill(ground.alpha(0.94)))
         .child(
-            el().key("sky-dusk")
-                .w_full()
-                .grow(1.7)
-                .fill(dusk.alpha(0.72)),
+            el().key("square-moon")
+                .pin(None, Some(72.0), Some(126.0), None)
+                .size(34.0, 34.0)
+                .fill(moon.alpha(0.76)),
         )
         .child(
-            el().key("sky-horizon")
-                .w_full()
-                .grow(1.15)
-                .fill(horizon.alpha(0.58)),
+            el().key("square-moon-core")
+                .pin(None, Some(82.0), Some(136.0), None)
+                .size(14.0, 14.0)
+                .fill(Color::WHITE.alpha(0.72)),
         )
-        .child(
-            el().key("sky-ground")
-                .w_full()
-                .grow(1.15)
-                .fill(ground.alpha(0.92)),
-        )
-        .child(
-            el().key("sun")
-                .pin(None, None, Some(128.0), Some(128.0))
-                .size(42.0, 42.0)
-                .fill(rune::oklch(0.72, 0.05, 235.0).alpha(0.72)),
-        )
-        .child(
-            el().key("sun-core")
-                .pin(None, None, Some(140.0), Some(140.0))
-                .size(18.0, 18.0)
-                .fill(rune::oklch(0.86, 0.035, 235.0)),
-        )
-        .child(
-            el().key("cloud-a")
-                .pin(Some(86.0), Some(116.0), None, None)
-                .size(116.0, 12.0)
-                .fill(Color::WHITE.alpha(0.055)),
-        )
-        .child(
-            el().key("cloud-a2")
-                .pin(Some(142.0), Some(104.0), None, None)
-                .size(54.0, 12.0)
-                .fill(Color::WHITE.alpha(0.045)),
-        )
-        .child(
-            el().key("cloud-b")
-                .pin(None, Some(178.0), Some(220.0), None)
-                .size(148.0, 10.0)
-                .fill(Color::WHITE.alpha(0.045)),
-        )
-        .child(
-            el().key("star-a")
-                .pin(Some(92.0), Some(62.0), None, None)
-                .size(3.0, 3.0)
-                .fill(star),
-        )
-        .child(
-            el().key("star-b")
-                .pin(Some(228.0), Some(96.0), None, None)
-                .size(2.0, 2.0)
-                .fill(star),
-        )
-        .child(
-            el().key("star-c")
-                .pin(None, Some(70.0), Some(190.0), None)
-                .size(3.0, 3.0)
-                .fill(star),
-        )
-        .child(
-            el().key("star-d")
-                .pin(None, Some(136.0), Some(84.0), None)
-                .size(2.0, 2.0)
-                .fill(star),
-        )
-        .child(
-            el().key("ridge-a")
-                .pin(Some(0.0), None, None, Some(72.0))
-                .size(260.0, 54.0)
-                .fill(Color::BLACK.alpha(0.14)),
-        )
-        .child(
-            el().key("ridge-b")
-                .pin(None, None, Some(0.0), Some(60.0))
-                .size(340.0, 66.0)
-                .fill(Color::BLACK.alpha(0.12)),
-        )
+        .child(el().key("cloud-a").pin(Some(86.0), Some(116.0), None, None).size(72.0, 12.0).fill(Color::WHITE.alpha(0.07)))
+        .child(el().key("cloud-a2").pin(Some(142.0), Some(104.0), None, None).size(54.0, 12.0).fill(Color::WHITE.alpha(0.055)))
+        .child(el().key("cloud-b").pin(None, Some(164.0), Some(220.0), None).size(92.0, 10.0).fill(Color::WHITE.alpha(0.06)))
+        .child(el().key("cloud-b2").pin(None, Some(154.0), Some(188.0), None).size(42.0, 10.0).fill(Color::WHITE.alpha(0.05)))
+        .child(el().key("star-a").pin(Some(92.0), Some(62.0), None, None).size(3.0, 3.0).fill(star))
+        .child(el().key("star-b").pin(Some(228.0), Some(96.0), None, None).size(2.0, 2.0).fill(star))
+        .child(el().key("star-c").pin(None, Some(48.0), Some(214.0), None).size(3.0, 3.0).fill(star))
+        .child(el().key("star-d").pin(None, Some(132.0), Some(72.0), None).size(2.0, 2.0).fill(star));
+    for (i, (left, width, height)) in [
+        (0.0, 96.0, 50.0),
+        (88.0, 84.0, 68.0),
+        (166.0, 112.0, 42.0),
+        (270.0, 76.0, 58.0),
+        (338.0, 118.0, 48.0),
+        (448.0, 88.0, 72.0),
+        (528.0, 108.0, 54.0),
+        (628.0, 82.0, 64.0),
+        (702.0, 124.0, 44.0),
+        (818.0, 94.0, 58.0),
+        (904.0, 116.0, 50.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene = scene
+            .child(
+                el().key(format!("terrain-dirt-{i}"))
+                    .pin(Some(left), None, None, Some(0.0))
+                    .size(width, height)
+                    .fill(dirt.alpha(0.54)),
+            )
+            .child(
+                el().key(format!("terrain-grass-{i}"))
+                    .pin(Some(left), None, None, Some(height - 6.0))
+                    .size(width, 6.0)
+                    .fill(grass.alpha(0.72)),
+            );
+    }
+    scene
 }
 
 fn rail_instance_icon(
@@ -491,14 +464,14 @@ fn rail_instance_icon(
 ) -> El {
     match (&s.cache, &icon_path) {
         (Some(cache), Some(path)) => {
-            let image = cache.file(path, 32.0, 2.0);
-            el().size(32.0, 32.0)
+            let image = cache.file(path, 36.0, 2.0);
+            el().size(36.0, 36.0)
                 .radius(0.0)
                 .clip_soft(0.0)
                 .fill(p.panel)
                 .pixels(image.pixels())
         }
-        _ => letter_tile_sized(name, running, p, 32.0),
+        _ => letter_tile_sized(name, running, p, 36.0),
     }
 }
 
@@ -674,14 +647,14 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                     row()
                         .key(key)
                         .w_full()
-                        .h(50.0)
-                        .px(5.0)
+                        .h(54.0)
+                        .px(6.0)
                         .gap(8.0)
                         .center_y()
                         .fill(if is_selected {
                             p.surface_high.alpha(0.95)
                         } else {
-                            Color::TRANSPARENT
+                            p.surface_low.alpha(0.42)
                         })
                         .border(
                             1.0,
@@ -690,7 +663,7 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                             } else if is_selected {
                                 p.accent
                             } else {
-                                Color::TRANSPARENT
+                                p.outline_variant.alpha(0.22)
                             },
                         )
                         .hover_fill(p.hover)
@@ -720,7 +693,7 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 .child(
                     el().key(format!("rail-strip-{id}"))
                         .w(3.0)
-                        .h(36.0)
+                        .h(40.0)
                         .fill(stripe),
                 )
                 .child(rail_instance_icon(s, icon, &name, running, p))
@@ -976,67 +949,96 @@ fn hero_action<S: 'static>(
     if enabled {
         b = ui::tactile(b.hover_fill(p.hover).press_fill(p.press).on_press(on_press));
     }
-    b
+    ui::hard_bevel(b)
+}
+
+fn mineral_seam(key: impl Into<String>, seed: u32, p: &Palette) -> El {
+    let key = key.into();
+    let stone = p.surface_highest;
+    let dirt = rune::oklch(0.39, 0.065, 65.0);
+    let moss = p.accent.mix(dirt, 0.22);
+    let mut seam = row().key(key.clone()).w_full().h(5.0);
+    for i in 0..18u32 {
+        let n = seed.wrapping_add(i.wrapping_mul(17));
+        let color = match n % 6 {
+            0 => moss,
+            1 | 4 => dirt,
+            _ => stone,
+        };
+        seam = seam.child(
+            el().key(format!("{key}-{i}"))
+                .grow((1 + n % 3) as f32)
+                .h_full()
+                .fill(color.alpha(0.72)),
+        );
+    }
+    seam
 }
 
 fn hero_scene(name: &str, p: &Palette) -> El {
     let hue = name_hue(name);
     let accent = rune::oklch(0.58, 0.12, hue);
     let dark = p.window.luminance() < 0.5;
-    let stone = if dark {
-        p.surface_highest
-    } else {
-        p.surface_low
-    };
+    let dirt = rune::oklch(if dark { 0.34 } else { 0.48 }, 0.07, 65.0);
+    let dirt_dark = rune::oklch(if dark { 0.27 } else { 0.40 }, 0.06, 65.0);
+    let grass = rune::oklch(if dark { 0.50 } else { 0.58 }, 0.12, 145.0);
     let mut scene = col()
         .key("hero-procedural-scene")
         .pin(None, Some(10.0), Some(14.0), Some(10.0))
         .w(330.0)
         .h(140.0)
-        .opacity(0.86);
+        .opacity(0.92);
     scene = scene
         .child(
-            el().key("hero-sun")
+            el().key("hero-moon")
                 .pin(None, Some(0.0), Some(20.0), None)
-                .size(54.0, 54.0)
-                .fill(accent.alpha(0.24))
-                .border(1.0, accent.alpha(0.38)),
+                .size(36.0, 36.0)
+                .fill(rune::oklch(0.80, 0.025, 235.0).alpha(0.48)),
         )
         .child(
-            el().key("hero-sun-core")
-                .pin(None, Some(16.0), Some(36.0), None)
-                .size(22.0, 22.0)
-                .fill(accent.alpha(0.48)),
+            el().key("hero-moon-core")
+                .pin(None, Some(10.0), Some(30.0), None)
+                .size(16.0, 16.0)
+                .fill(Color::WHITE.alpha(0.48)),
         )
-        .child(
-            el().key("hero-cloud-a")
-                .pin(None, Some(22.0), Some(112.0), None)
-                .size(96.0, 14.0)
-                .fill(p.text.alpha(0.10)),
-        )
-        .child(
-            el().key("hero-cloud-b")
-                .pin(None, Some(48.0), Some(168.0), None)
-                .size(58.0, 10.0)
-                .fill(p.text.alpha(0.075)),
-        );
-    for (i, (right, width, height, alpha)) in [
-        (0.0, 58.0, 54.0, 0.38),
-        (52.0, 42.0, 78.0, 0.33),
-        (88.0, 72.0, 38.0, 0.37),
-        (154.0, 48.0, 66.0, 0.30),
-        (196.0, 82.0, 46.0, 0.34),
+        .child(el().key("hero-cloud-a").pin(None, Some(22.0), Some(104.0), None).size(76.0, 12.0).fill(p.text.alpha(0.09)))
+        .child(el().key("hero-cloud-a2").pin(None, Some(22.0), Some(170.0), None).size(32.0, 12.0).fill(p.text.alpha(0.075)))
+        .child(el().key("hero-cloud-b").pin(None, Some(48.0), Some(176.0), None).size(54.0, 10.0).fill(p.text.alpha(0.065)));
+    for (i, (left, width, height)) in [
+        (6.0, 34.0, 42.0),
+        (40.0, 34.0, 64.0),
+        (74.0, 34.0, 52.0),
+        (108.0, 34.0, 78.0),
+        (142.0, 34.0, 48.0),
+        (176.0, 34.0, 68.0),
+        (210.0, 34.0, 40.0),
+        (244.0, 34.0, 58.0),
+        (278.0, 34.0, 46.0),
     ]
     .into_iter()
     .enumerate()
     {
-        scene = scene.child(
-            el().key(format!("hero-terrain-{i}"))
-                .pin(None, None, Some(right), Some(0.0))
-                .size(width, height)
-                .fill(stone.mix(accent, 0.16).alpha(alpha))
-                .border_sides([0.0, 1.0, 0.0, 0.0], accent.alpha(alpha + 0.08)),
-        );
+        scene = scene
+            .child(
+                el().key(format!("hero-dirt-{i}"))
+                    .pin(Some(left), None, None, Some(0.0))
+                    .size(width, height)
+                    .fill(if i % 2 == 0 { dirt.alpha(0.70) } else { dirt_dark.alpha(0.72) }),
+            )
+            .child(
+                el().key(format!("hero-grass-{i}"))
+                    .pin(Some(left), None, None, Some(height - 6.0))
+                    .size(width, 6.0)
+                    .fill(grass.alpha(0.88)),
+            );
+        if i % 3 == 1 {
+            scene = scene.child(
+                el().key(format!("hero-flower-{i}"))
+                    .pin(Some(left + width / 2.0 - 3.0), None, None, Some(height + 2.0))
+                    .size(6.0, 6.0)
+                    .fill(accent.alpha(0.86)),
+            );
+        }
     }
     scene
 }
@@ -1110,6 +1112,7 @@ fn hero_panel(s: &MainWin, p: &Palette, launch_options: El, export_options: El) 
             .border(1.0, p.outline_variant.alpha(0.90))
             .shadow(4.0, 0.0, Color::BLACK.alpha(0.48))
             .motion(Spring::snappy(0.32, 0.06))
+            .child(mineral_seam("hero-seam", name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)), p).pin(Some(0.0), Some(0.0), Some(0.0), None))
             .child(hero_scene(&name, p))
             .child(
                 row()
@@ -1227,7 +1230,7 @@ fn hero_panel(s: &MainWin, p: &Palette, launch_options: El, export_options: El) 
                     .gap(8.0)
                     .child(
                         ui::tactile(
-                            row()
+                            ui::hard_bevel(row()
                                 .key("launch")
                                 .role("button")
                                 .label(if running { locale.text("Kill") } else { locale.text("Launch") })
@@ -1259,7 +1262,7 @@ fn hero_panel(s: &MainWin, p: &Palette, launch_options: El, export_options: El) 
                                     p.danger.mix(Color::BLACK, 0.10)
                                 } else {
                                     p.accent.mix(Color::BLACK, 0.10)
-                                }),
+                                })),
                         )
                         .on_press(move |s: &mut MainWin| {
                             if running {
@@ -1485,19 +1488,20 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
     for (id, name, kind) in instance_summaries {
         let hue = name_hue(&name);
         let color = rune::oklch(0.58, 0.12, hue);
-        let width = 96.0
-            + ((name
-                .bytes()
-                .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))
-                % 3) as f32
-                * 18.0);
+        let seed = name
+            .bytes()
+            .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+        let width = 96.0 + ((seed % 3) as f32 * 18.0);
+        let height = 52.0 + ((seed % 2) as f32 * 8.0);
+        let lift = ((seed / 7) % 2) as f32 * 4.0;
         let id_press = id.clone();
         mosaic = mosaic.child(
             ui::tactile(
                 col()
                     .key(format!("constellation-{id}"))
                     .w(width)
-                    .h(56.0)
+                    .h(height)
+                    .mt(lift)
                     .padding(5.0)
                     .gap(3.0)
                     .fill(p.surface_high.alpha(0.58))
@@ -2374,16 +2378,42 @@ fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
 
 fn letter_tile_sized(name: &str, running: bool, p: &Palette, size: f32) -> El {
     let hue = name_hue(name);
+    let seed = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     let dark = p.window.luminance() < 0.5;
     let hi = rune::oklch(if dark { 0.55 } else { 0.74 }, 0.13, hue);
     let lo = rune::oklch(if dark { 0.34 } else { 0.52 }, 0.15, (hue + 42.0) % 360.0);
     let fg = if dark { rune::oklch(0.96, 0.01, hue) } else { Color::WHITE };
-    let tile = el()
+    let px = (size * 0.115).max(3.0);
+    let edge = (size * 0.09).max(3.0);
+    let mut tile = el()
         .size(size, size)
         .radius(0.0)
         .fill(hi)
         .border((size * 0.055).max(2.0), lo.mix(Color::BLACK, 0.18))
-        .center();
+        .center()
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                .h(edge)
+                .fill(Color::WHITE.alpha(0.14))
+                .a11y_hidden(),
+        )
+        .child(
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(edge)
+                .fill(Color::BLACK.alpha(0.18))
+                .a11y_hidden(),
+        );
+    for i in 0..4u32 {
+        let n = seed.wrapping_add(i.wrapping_mul(13));
+        let x = size * (0.16 + ((n % 3) as f32 * 0.24));
+        let y = size * (0.18 + (((n / 5) % 3) as f32 * 0.22));
+        tile = tile.child(
+            el().pin(Some(x), Some(y), None, None)
+                .size(px, px)
+                .fill(if i % 2 == 0 { lo.alpha(0.42) } else { Color::WHITE.alpha(0.16) })
+                .a11y_hidden(),
+        );
+    }
     if running {
         tile.child(rune::icon(&crate::icons::PLAY, 28.0).color(fg))
     } else {

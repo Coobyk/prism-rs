@@ -201,6 +201,35 @@ pub fn system_dark(paths: &prism_core::Paths, cx_dark: bool) -> bool {
 
 // -- common widgets ---------------------------------------------------------
 
+/// Minecraft-like rectangular bevel: a bright top/left edge and dark
+/// bottom/right edge. These are decorative overlays and do not affect layout.
+pub fn hard_bevel(e: El) -> El {
+    e.child(
+        el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(2.0)
+            .fill(Color::WHITE.alpha(0.12))
+            .a11y_hidden(),
+    )
+    .child(
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w(2.0)
+            .fill(Color::WHITE.alpha(0.055))
+            .a11y_hidden(),
+    )
+    .child(
+        el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .h(2.0)
+            .fill(Color::BLACK.alpha(0.22))
+            .a11y_hidden(),
+    )
+    .child(
+        el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .w(2.0)
+            .fill(Color::BLACK.alpha(0.12))
+            .a11y_hidden(),
+    )
+}
+
 /// A text button in the launcher chrome style. `enabled` greys it out and
 /// drops the handler.
 pub fn button<S: 'static>(
@@ -253,7 +282,10 @@ pub fn primary_button<S: 'static>(
         .px(16.0)
         .center()
         .radius(0.0)
+        .border(1.0, Color::BLACK.alpha(0.35))
+        .shadow(2.0, 0.0, Color::BLACK.alpha(0.30))
         .child(content);
+    b = hard_bevel(b);
     if enabled {
         b = tactile(
             b.fill(p.accent)
@@ -363,10 +395,13 @@ pub fn icon_button<S: 'static>(
         .center()
         .gap(7.0)
         .radius(0.0)
+        .border(1.0, p.outline_variant.alpha(0.65))
+        .shadow(1.0, 0.0, Color::BLACK.alpha(0.22))
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
+    b = hard_bevel(b);
     if enabled {
-        b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
+        b = tactile(b.fill(p.surface_high.alpha(0.42)).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
     }
     b
 }
