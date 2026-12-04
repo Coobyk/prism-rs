@@ -401,10 +401,12 @@ fn text_row(
                         .key(format!("input-{key}"))
                         .single_line()
                         .w_full()
-                        .h(28.0)
-                        .px(6.0)
-                        .border(1.0, p.border)
-                        .radius(6.0)
+                        .h(34.0)
+                        .px(10.0)
+                        .fill(p.surface_high)
+                        .border(1.0, p.outline_variant)
+                        .radius(13.0)
+                        .continuous_corners()
                         .placeholder(placeholder.to_owned(), p.muted_text)
                         .on_edit(on_edit),
                 ),

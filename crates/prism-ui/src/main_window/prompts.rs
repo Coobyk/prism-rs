@@ -193,10 +193,12 @@ fn main_input(d: &Prompt, p: &Palette, placeholder: &'static str) -> El {
         .placeholder(placeholder, p.muted_text)
         .single_line()
         .w_full()
-        .h(30.0)
-        .px(6.0)
-        .border(1.0, p.border)
-        .radius(6.0)
+        .h(38.0)
+        .px(12.0)
+        .fill(p.surface_high)
+        .border(1.0, p.outline_variant)
+        .radius(14.0)
+        .continuous_corners()
         .on_edit(|s: &mut MainWin| match s.prompt.as_mut() {
             Some(p) => &mut p.field,
             _ => unreachable!(),
@@ -210,10 +212,12 @@ fn group_input(d: &Prompt, p: &Palette) -> El {
         .placeholder("Group (empty = none)", p.muted_text)
         .single_line()
         .w_full()
-        .h(30.0)
-        .px(6.0)
-        .border(1.0, p.border)
-        .radius(6.0)
+        .h(38.0)
+        .px(12.0)
+        .fill(p.surface_high)
+        .border(1.0, p.outline_variant)
+        .radius(14.0)
+        .continuous_corners()
         .on_edit(|s: &mut MainWin| match s.prompt.as_mut().and_then(|p| p.group.as_mut()) {
             Some(g) => g,
             _ => unreachable!(),
@@ -232,10 +236,12 @@ fn export_field_input(d: &Prompt, p: &Palette, index: usize, label: &'static str
                 .placeholder(label, p.muted_text)
                 .single_line()
                 .w_full()
-                .h(30.0)
-                .px(6.0)
-                .border(1.0, p.border)
-                .radius(6.0)
+                .h(38.0)
+                .px(12.0)
+                .fill(p.surface_high)
+                .border(1.0, p.outline_variant)
+                .radius(14.0)
+                .continuous_corners()
                 .on_edit(move |s: &mut MainWin| match s.prompt.as_mut() {
                     Some(p) => &mut p.export_fields[index],
                     _ => unreachable!(),
@@ -350,7 +356,7 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
             .gap(8.0)
             .justify_end()
             .child(ui::button("prompt-cancel", locale.text("Cancel"), p, true, close))
-            .child(ui::button("prompt-ok", ok_label, p, true, confirm)),
+            .child(ui::primary_button("prompt-ok", None, ok_label, p, true, confirm)),
     )
 }
 
