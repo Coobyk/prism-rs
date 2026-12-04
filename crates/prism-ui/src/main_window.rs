@@ -702,7 +702,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .child(
             el()
                 .key("ambient-primary")
-                .absolute(500.0, 10.0)
+                .pin(None, Some(10.0), Some(10.0), None)
                 .size(300.0, 190.0)
                 .radius(95.0)
                 .radial_gradient([0.5, 0.5], [150.0, 95.0], [(0.0, p.accent.alpha(0.11)), (1.0, p.accent.alpha(0.0))]),
@@ -710,7 +710,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .child(
             el()
                 .key("ambient-secondary")
-                .absolute(60.0, 350.0)
+                .pin(Some(40.0), None, None, Some(30.0))
                 .size(260.0, 170.0)
                 .radius(85.0)
                 .radial_gradient([0.5, 0.5], [130.0, 85.0], [(0.0, p.secondary.alpha(0.09)), (1.0, p.secondary.alpha(0.0))]),
