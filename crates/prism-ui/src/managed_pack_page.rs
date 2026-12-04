@@ -297,7 +297,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .h(28.0)
                 .px(8.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected_row {
                     p.selection
                 } else {
@@ -455,7 +455,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                                 .padding(12.0)
                                 .fill(p.base)
                                 .border(1.0, p.border)
-                                .radius(3.0)
+                                .radius(0.0)
                                 .scroll(ScrollSpec::default())
                                 .child(changelog::render_changelog(changelog, p)),
                         ),
@@ -520,7 +520,7 @@ fn primary_button(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled {
             Color::WHITE
         } else {

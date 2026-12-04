@@ -232,7 +232,7 @@ pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
                 .h(32.0)
                 .px(10.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .press_fill(p.press)
@@ -345,7 +345,7 @@ fn header_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                 .label("Choose instance icon")
                 .size(80.0, 80.0)
                 .center()
-                .radius(3.0)
+                .radius(0.0)
                 .fill(p.base)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
@@ -410,7 +410,7 @@ fn name_field(d: &CreateInstance, p: &Palette) -> El {
         .h(30.0)
         .px(6.0)
         .border(1.0, p.border)
-        .radius(2.0)
+        .radius(0.0)
         .placeholder("Instance name", p.muted_text)
         .on_edit(rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
             Some(Dialog::CreateInstance(d)) => &mut d.name,
@@ -464,7 +464,7 @@ fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                 .px(8.0)
                 .gap(8.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
@@ -517,7 +517,7 @@ fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                 .min_h(0.0)
                 .w_full()
                 .border(1.0, p.border)
-                .radius(2.0),
+                .radius(0.0),
         )
         .child(dialogs::field(
             &d.version_filter,
@@ -733,7 +733,7 @@ fn loader_section(d: &CreateInstance, p: &Palette) -> El {
                             .h(23.0)
                             .px(8.0)
                             .center_y()
-                            .radius(2.0)
+                            .radius(0.0)
                             .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                             .hover_fill(p.hover)
                             .on_press(move |s: &mut MainWin| {
@@ -750,7 +750,7 @@ fn loader_section(d: &CreateInstance, p: &Palette) -> El {
                         .h(92.0)
                         .w_full()
                         .border(1.0, p.border)
-                        .radius(2.0),
+                        .radius(0.0),
                 );
             }
             Some(Ok(_)) => {
@@ -849,7 +849,7 @@ fn import_browse_button(p: &Palette) -> El {
         .h(30.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -892,7 +892,7 @@ fn icon_visual(
             let image = cache.load_scaled(bytes, size, 2.0);
             return el()
                 .size(size, size)
-                .radius(3.0)
+                .radius(0.0)
                 .clip_soft(0.0)
                 .pixels(image.pixels());
         }
@@ -903,7 +903,7 @@ fn icon_visual(
 fn letter_tile(initial: String, size: f32, p: &Palette) -> El {
     el()
         .size(size, size)
-        .radius(3.0)
+        .radius(0.0)
         .fill(p.success_bg)
         .center()
         .child(text(initial).font(type_::TITLE).color(p.success))

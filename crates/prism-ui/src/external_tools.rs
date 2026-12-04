@@ -164,7 +164,7 @@ pub fn view(s: &ExternalToolsWin, cx: &mut Cx<ExternalToolsWin>) -> El {
             .h(30.0)
             .px(6.0)
             .border(1.0, p.border)
-            .radius(2.0)
+            .radius(0.0)
             .on_edit(move |s: &mut ExternalToolsWin| &mut s.fields[index]);
 
         let mut row_buttons = row()
@@ -212,7 +212,7 @@ pub fn view(s: &ExternalToolsWin, cx: &mut Cx<ExternalToolsWin>) -> El {
                 .gap(7.0)
                 .fill(p.panel)
                 .border(1.0, p.border)
-                .radius(3.0)
+                .radius(0.0)
                 .child(text(tool.name()).font(type_::SECTION).color(p.text))
                 .child(input)
                 .child(row_buttons),
@@ -297,7 +297,7 @@ fn action_button(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -332,7 +332,7 @@ fn action_button_tx(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

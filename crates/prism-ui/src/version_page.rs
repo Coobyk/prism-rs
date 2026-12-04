@@ -726,7 +726,7 @@ fn button<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b.fill(p.panel)
@@ -756,7 +756,7 @@ fn button_tx<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b.fill(p.panel)
@@ -826,7 +826,7 @@ fn component_row(
         .gap(8.0)
         .px(12.0)
         .py(8.0)
-        .radius(2.0)
+        .radius(0.0)
         .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
         .on_press(move |s: &mut InstanceWin| {
@@ -847,7 +847,7 @@ fn archive_row(key: String, index: usize, name: &str, selected: bool, p: &Palett
         .gap(8.0)
         .px(12.0)
         .py(8.0)
-        .radius(2.0)
+        .radius(0.0)
         .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
         .on_press(move |s: &mut InstanceWin| {
@@ -1244,7 +1244,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .h(26.0)
                         .px(6.0)
                         .border(1.0, p.border)
-                        .radius(2.0)
+                        .radius(0.0)
                         .placeholder("Filter components", p.muted_text)
                         .on_edit(|s: &mut InstanceWin| &mut s.version.filter),
                 ),
@@ -1289,7 +1289,7 @@ fn version_dialog(_s: &InstanceWin, dialog: &Dialog, p: &Palette) -> El {
                 .h(30.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(2.0)
+                .radius(0.0)
                 .on_edit(|s: &mut InstanceWin| match s.version.dialog.as_mut() {
                     Some(dialog) => &mut dialog.input,
                     None => unreachable!(),

@@ -581,7 +581,7 @@ fn button<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b.fill(p.panel)
@@ -599,7 +599,7 @@ fn override_toggle(group: usize, enabled: bool, p: &Palette) -> El {
     let accent = p.accent;
     let mut box_el = el()
         .size(16.0, 16.0)
-        .radius(2.0)
+        .radius(0.0)
         .border(1.0, if enabled { accent } else { p.border })
         .fill(if enabled { accent } else { rune::Color::TRANSPARENT })
         .center();
@@ -633,7 +633,7 @@ fn field_input(
         .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(2.0)
+        .radius(0.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
         .placeholder(LABELS[index], p.muted_text)
@@ -651,7 +651,7 @@ fn env_input(edit: &TextEdit, index: usize, key_side: bool, enabled: bool, p: &P
         .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(2.0)
+        .radius(0.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
         .placeholder(if key_side { "VARIABLE_NAME" } else { "Value" }, p.muted_text)
@@ -675,7 +675,7 @@ fn checkbox_row(
     let label = label.into();
     let mut mark = el()
         .size(16.0, 16.0)
-        .radius(2.0)
+        .radius(0.0)
         .border(1.0, if checked { p.accent } else { p.border })
         .center();
     if checked {
@@ -692,7 +692,7 @@ fn checkbox_row(
         .h(24.0)
         .gap(8.0)
         .center_y()
-        .radius(2.0)
+        .radius(0.0)
         .child(mark)
         .child(
             text(label)
@@ -719,11 +719,11 @@ fn radio_row(
     let label = label.into();
     let mut control = el()
         .size(16.0, 16.0)
-        .radius(3.0)
+        .radius(0.0)
         .border(1.0, if checked { p.accent } else { p.border })
         .center();
     if checked {
-        control = control.child(el().size(7.0, 7.0).radius(2.0).fill(p.accent));
+        control = control.child(el().size(7.0, 7.0).radius(0.0).fill(p.accent));
     }
     let mut row_el = row()
         .key(key.into())
@@ -735,7 +735,7 @@ fn radio_row(
         .py(2.0)
         .gap(8.0)
         .center_y()
-        .radius(2.0)
+        .radius(0.0)
         .child(control)
         .child(
             text(label)
@@ -770,7 +770,7 @@ fn single_input(
         .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(2.0)
+        .radius(0.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
         .placeholder(placeholder, p.muted_text)
@@ -783,7 +783,7 @@ fn section_card(key: &str, title: &str, p: &Palette) -> El {
         .gap(8.0)
         .padding(12.0)
         .fill(p.panel)
-        .radius(3.0)
+        .radius(0.0)
         .border(1.0, p.hover)
         .child(text(title.to_owned()).font(type_::SECTION).color(p.text))
 }
@@ -867,7 +867,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .gap(8.0)
             .padding(12.0)
             .fill(p.panel)
-            .radius(3.0)
+            .radius(0.0)
             .border(1.0, p.hover);
         section = section.child(
             row()

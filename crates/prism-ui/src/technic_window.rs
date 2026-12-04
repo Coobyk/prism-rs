@@ -284,7 +284,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                         .h(30.0)
                         .px(8.0)
                         .border(1.0, p.border)
-                        .radius(2.0)
+                        .radius(0.0)
                         .placeholder("Search Technic packs", p.muted_text)
                         .on_edit(|s: &mut TechnicWin| &mut s.search),
                 )
@@ -310,7 +310,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
         .padding(4.0)
         .gap(2.0)
         .fill(p.panel)
-        .radius(3.0)
+        .radius(0.0)
         .scroll(ScrollSpec::default());
     for (i, listing) in s.results.iter().enumerate().take(s.visible) {
         let slug = listing.slug.clone();
@@ -323,7 +323,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                 .w_full()
                 .px(10.0)
                 .py(7.0)
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut TechnicWin| {
@@ -347,7 +347,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                 .w_full()
                 .h(26.0)
                 .center()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(p.panel)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
@@ -395,7 +395,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                     .min_h(0.0)
                     .padding(10.0)
                     .fill(p.base)
-                    .radius(3.0)
+                    .radius(0.0)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(plain(&pack.description))
@@ -487,7 +487,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                     .h(28.0)
                     .px(10.0)
                     .center()
-                    .radius(2.0)
+                    .radius(0.0)
                     .fill(p.panel)
                     .border(1.0, p.border)
                     .hover_fill(p.hover)
@@ -513,7 +513,7 @@ fn chip(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -544,7 +544,7 @@ fn primary_button(
         .h(28.0)
         .px(12.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

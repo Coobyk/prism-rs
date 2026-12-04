@@ -142,7 +142,7 @@ pub fn view(d: &IconPicker, s: &MainWin, p: &Palette) -> El {
                 .padding(6.0)
                 .gap(4.0)
                 .items_center()
-                .radius(3.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { p.hover })
                 .role("button")
                 .label(key.clone())
@@ -241,7 +241,7 @@ fn add_icon_button(p: &Palette) -> El {
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -280,7 +280,7 @@ fn icon_tile(key: &str, path: Option<&std::path::Path>, initial: &str, s: &MainW
             let image = cache.load_scaled(bytes, size, 2.0);
             return rune::el()
                 .size(size, size)
-                .radius(3.0)
+                .radius(0.0)
                 .clip_soft(0.0)
                 .pixels(image.pixels());
         }
@@ -296,7 +296,7 @@ fn icon_tile(key: &str, path: Option<&std::path::Path>, initial: &str, s: &MainW
     };
     rune::el()
         .size(size, size)
-        .radius(3.0)
+        .radius(0.0)
         .fill(p.success_bg)
         .center()
         .child(text(letter).font(type_::TITLE).color(p.success))

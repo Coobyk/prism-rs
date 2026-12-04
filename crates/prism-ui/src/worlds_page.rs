@@ -496,7 +496,7 @@ fn section_tabs(s: &InstanceWin, p: &Palette, locale: crate::i18n::Locale) -> El
             .h(26.0)
             .px(10.0)
             .center()
-            .radius(2.0)
+            .radius(0.0)
             .fill(if active {
                 p.selection
             } else {
@@ -602,7 +602,7 @@ fn world_row(
         .py(8.0)
         .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
-        .radius(3.0)
+        .radius(0.0)
         .on_press(move |s: &mut InstanceWin| {
             s.worlds.selected = Some(select_folder.clone());
         })
@@ -646,7 +646,7 @@ fn world_dialog(_s: &InstanceWin, dialog: &WorldDialog, running: bool, p: &Palet
                 .h(30.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(2.0)
+                .radius(0.0)
                 .placeholder("World name", p.muted_text)
                 .on_edit(|s: &mut InstanceWin| {
                     match s.worlds.dialog.as_mut() {

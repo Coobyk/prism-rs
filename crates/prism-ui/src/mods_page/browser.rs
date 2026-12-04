@@ -710,7 +710,7 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -778,7 +778,7 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                     .h(30.0)
                     .px(6.0)
                     .border(1.0, p.border)
-                    .radius(2.0)
+                    .radius(0.0)
                     .placeholder("Search", p.muted_text)
                     .on_edit(move |s: &mut InstanceWin| match host.browser_mut(s) {
                         Some(b) => &mut b.query,
@@ -825,7 +825,7 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                 .gap(8.0)
                 .items_center()
                 .fill(p.panel)
-                .radius(3.0)
+                .radius(0.0)
                 .child(
                     col()
                         .key(format!("browser-project-text-{index}"))
@@ -960,7 +960,7 @@ fn row_button_pub<S: 'static>(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

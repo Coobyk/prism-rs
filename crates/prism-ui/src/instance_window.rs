@@ -244,7 +244,7 @@ fn button_tx<S: 'static>(
         .h(34.0)
         .px(12.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = ui::tactile(
@@ -292,7 +292,7 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
         .w(36.0)
         .h(36.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .fill(p.accent_container)
         .hover_fill(p.accent_container.mix(rune::Color::WHITE, 0.06))
         .press_fill(p.accent_container.mix(rune::Color::BLACK, 0.06))
@@ -405,7 +405,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                     .px(10.0)
                     .center_y()
                     .gap(9.0)
-                    .radius(5.0)
+                    .radius(0.0)
                     .fill(if selected { p.accent_container } else { rune::Color::TRANSPARENT })
                     .hover_fill(if selected { p.accent_container.mix(rune::Color::WHITE, 0.04) } else { p.hover })
                     .press_fill(if selected { p.accent_container.mix(rune::Color::BLACK, 0.04) } else { p.press }),

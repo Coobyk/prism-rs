@@ -294,7 +294,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .h(28.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(2.0)
+                .radius(0.0)
                 .on_edit(|s: &mut InstanceWin| &mut s.other_logs.viewer.query)
                 .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
         )
@@ -370,7 +370,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .h(26.0)
                 .px(8.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut InstanceWin| {

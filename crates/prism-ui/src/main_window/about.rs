@@ -152,7 +152,7 @@ pub fn content(s: &MainWin, p: &Palette) -> El {
                 .h(28.0)
                 .px(12.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {

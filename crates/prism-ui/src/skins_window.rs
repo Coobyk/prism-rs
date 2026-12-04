@@ -765,7 +765,7 @@ fn choice(
     on_press: impl Fn(&mut SkinsWin) + 'static,
 ) -> El {
     let dot = if checked {
-        el().size(8.0, 8.0).radius(2.0).fill(p.text)
+        el().size(8.0, 8.0).radius(0.0).fill(p.text)
     } else {
         el().size(0.0, 0.0)
     };
@@ -776,14 +776,14 @@ fn choice(
         .py(6.0)
         .px(10.0)
         .gap(8.0)
-        .radius(2.0)
+        .radius(0.0)
         .items_center()
         .border(1.0, if checked { p.accent } else { p.strong_border })
         .fill(if checked { p.selection } else { p.base })
         .child(
             el()
                 .size(16.0, 16.0)
-                .radius(3.0)
+                .radius(0.0)
                 .border(1.0, p.secondary_text)
                 .center()
                 .child(dot),
@@ -824,7 +824,7 @@ fn button_tx(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b
@@ -879,7 +879,7 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
             .py(6.0)
             .px(8.0)
             .gap(8.0)
-            .radius(2.0)
+            .radius(0.0)
             .fill(if active { p.selection } else { Color::TRANSPARENT })
             .hover_fill(p.hover);
         if interactive {
@@ -911,7 +911,7 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
         .padding(12.0)
         .gap(8.0)
         .fill(p.panel)
-        .radius(3.0)
+        .radius(0.0)
         .child(heading(&p, "Skin Library"))
         .child(list.shrink().min_h(0.0));
 
@@ -924,7 +924,7 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
         .padding(16.0)
         .gap(12.0)
         .fill(p.panel)
-        .radius(3.0)
+        .radius(0.0)
         .items_center()
         .scroll(ScrollSpec::default());
 

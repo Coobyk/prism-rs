@@ -144,7 +144,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     .min_h(0.0)
                     .w_full()
                     .fill(p.panel)
-                    .radius(3.0)
+                    .radius(0.0)
                     .border(1.0, p.hover)
                     .padding(10.0)
                     .child(

@@ -219,7 +219,7 @@ pub fn button<S: 'static>(
         .h(34.0)
         .px(14.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
     if enabled {
         b = tactile(b.fill(p.surface_high).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -252,7 +252,7 @@ pub fn primary_button<S: 'static>(
         .h(36.0)
         .px(16.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .child(content);
     if enabled {
         b = tactile(
@@ -284,7 +284,7 @@ pub fn sidebar_button<S: 'static>(
         .h(34.0)
         .px(12.0)
         .center_y()
-        .radius(4.0)
+        .radius(0.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }));
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -310,7 +310,7 @@ pub fn strip_button<S: 'static>(
         .h(32.0)
         .px(10.0)
         .center_y()
-        .radius(4.0)
+        .radius(0.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }).truncate());
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
@@ -335,7 +335,7 @@ pub fn strip_button_tx<S: 'static>(
         .h(32.0)
         .px(10.0)
         .center_y()
-        .radius(4.0)
+        .radius(0.0)
         .child(text(label).font(rune::tok::type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }).truncate());
     if enabled {
         b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press_tx(on_press));
@@ -362,7 +362,7 @@ pub fn icon_button<S: 'static>(
         .px(12.0)
         .center()
         .gap(7.0)
-        .radius(5.0)
+        .radius(0.0)
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
     if enabled {
@@ -391,7 +391,7 @@ pub fn icon_sidebar_button<S: 'static>(
         .px(11.0)
         .center_y()
         .gap(8.0)
-        .radius(5.0)
+        .radius(0.0)
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -420,7 +420,7 @@ pub fn icon_strip_button<S: 'static>(
         .px(10.0)
         .center_y()
         .gap(7.0)
-        .radius(4.0)
+        .radius(0.0)
         .child(rune::icon(icon, 14.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -449,7 +449,7 @@ pub fn icon_strip_button_tx<S: 'static>(
         .px(10.0)
         .center_y()
         .gap(7.0)
-        .radius(4.0)
+        .radius(0.0)
         .child(rune::icon(icon, 14.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg).truncate());
     if enabled {
@@ -466,7 +466,7 @@ pub fn chip(key: impl Into<String>, label: impl Into<String>, fill: Color, fg: C
         .h_fit()
         .px(8.0)
         .py(3.0)
-        .radius(4.0)
+        .radius(0.0)
         .fill(fill)
         .child(text(label.into()).font(rune::tok::type_::MONO_CAPTION).color(fg))
 }
@@ -537,7 +537,7 @@ pub fn modal_backdrop<S: 'static>(
         .max_h(700.0)
         .fill(p.panel)
         .border(1.0, p.outline_variant)
-        .radius(7.0)
+        .radius(0.0)
         .shadow(3.0, 14.0, p.shadow.alpha(0.28))
         .padding(20.0)
         .gap(10.0)

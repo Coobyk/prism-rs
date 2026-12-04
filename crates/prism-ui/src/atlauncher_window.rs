@@ -358,7 +358,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                                 .h(30.0)
                                 .px(8.0)
                                 .border(1.0, p.border)
-                                .radius(2.0)
+                                .radius(0.0)
                                 .on_edit(|s: &mut AtWin| &mut s.name),
                         ),
                 )
@@ -380,7 +380,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                                 .h(30.0)
                                 .px(8.0)
                                 .border(1.0, p.border)
-                                .radius(2.0)
+                                .radius(0.0)
                                 .on_edit(|s: &mut AtWin| &mut s.group),
                         ),
                 ),
@@ -402,7 +402,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .h(30.0)
                 .px(8.0)
                 .border(1.0, p.border)
-                .radius(2.0)
+                .radius(0.0)
                 .placeholder("Search ATLauncher packs…", p.muted_text)
                 .on_edit(|s: &mut AtWin| &mut s.query),
         )
@@ -435,7 +435,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .padding(4.0)
                 .gap(2.0)
                 .fill(p.panel)
-                .radius(3.0)
+                .radius(0.0)
                 .scroll(ScrollSpec::default())
                 .children(pack_rows(s, &p, &query)),
         );
@@ -450,7 +450,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
         .padding(12.0)
         .gap(8.0)
         .fill(p.base)
-        .radius(3.0)
+        .radius(0.0)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = &s.pack {
@@ -485,7 +485,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                     .max_h(160.0)
                     .padding(10.0)
                     .fill(p.panel)
-                    .radius(3.0)
+                    .radius(0.0)
                     .scroll(ScrollSpec::default())
                     // RUNE-PORT: the GPUI original rendered the description as
                     // HTML/markdown; Rune shows sanitized plain text.
@@ -621,7 +621,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .key("atl-installing")
                 .padding(10.0)
                 .border(1.0, p.border)
-                .radius(3.0)
+                .radius(0.0)
                 .child(
                     text("Installing… Downloading and verifying pack files. This may take a few minutes.")
                         .font(type_::BODY)
@@ -695,7 +695,7 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                     .h(28.0)
                     .px(10.0)
                     .center()
-                    .radius(2.0)
+                    .radius(0.0)
                     .fill(p.panel)
                     .border(1.0, p.border)
                     .hover_fill(p.hover)
@@ -740,7 +740,7 @@ fn pack_rows(s: &AtWin, p: &Palette, query: &str) -> Vec<El> {
                 .w_full()
                 .px(10.0)
                 .py(7.0)
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut AtWin| {
@@ -773,7 +773,7 @@ fn pack_rows(s: &AtWin, p: &Palette, query: &str) -> Vec<El> {
                 .w_full()
                 .h(26.0)
                 .center()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(p.panel)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
@@ -791,7 +791,7 @@ fn pack_rows(s: &AtWin, p: &Palette, query: &str) -> Vec<El> {
 fn checkbox_square(checked: bool, p: &Palette) -> El {
     let mut b = rune::el()
         .size(16.0, 16.0)
-        .radius(2.0)
+        .radius(0.0)
         .border(1.0, if checked { p.accent } else { p.muted_text });
     if checked {
         b = b.fill(p.accent);
@@ -844,7 +844,7 @@ fn chip(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -875,7 +875,7 @@ fn primary_button(
         .h(28.0)
         .px(12.0)
         .center()
-        .radius(2.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

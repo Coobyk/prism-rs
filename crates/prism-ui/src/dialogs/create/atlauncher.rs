@@ -228,7 +228,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .padding(4.0)
         .gap(2.0)
         .fill(p.base)
-        .radius(3.0)
+        .radius(0.0)
         .scroll(ScrollSpec::default());
     for (index, pack) in filtered.iter().take(PACKS_SHOWN).enumerate() {
         let Some(version) = pack.versions.first().map(|release| release.version.clone()) else {
@@ -246,7 +246,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 .h(30.0)
                 .px(8.0)
                 .center_y()
-                .radius(2.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
@@ -305,7 +305,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .padding(12.0)
         .gap(8.0)
         .fill(p.base)
-        .radius(3.0)
+        .radius(0.0)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = selected_pack {
@@ -318,7 +318,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                     .w_full()
                     .padding(8.0)
                     .fill(p.panel)
-                    .radius(2.0)
+                    .radius(0.0)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(plain(&pack.description))
@@ -382,7 +382,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                             .padding(4.0)
                             .gap(2.0)
                             .fill(p.panel)
-                            .radius(2.0)
+                            .radius(0.0)
                             .scroll(ScrollSpec::default());
                         for (index, entry) in optional_mods.iter().enumerate() {
                             let name = entry.name.clone();

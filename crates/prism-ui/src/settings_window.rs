@@ -405,7 +405,7 @@ fn text_row(
                         .px(10.0)
                         .fill(p.surface_high)
                         .border(1.0, p.outline_variant)
-                        .radius(4.0)
+                        .radius(0.0)
                         .placeholder(placeholder.to_owned(), p.muted_text)
                         .on_edit(on_edit),
                 ),
@@ -506,7 +506,7 @@ fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
         .px(12.0)
         .center()
         .gap(7.0)
-        .radius(5.0)
+        .radius(0.0)
         .child(rune::icon(icon, 14.0).color(fg))
         .child(text(label.to_owned()).font(type_::LABEL).color(fg));
     if selected {
@@ -539,7 +539,7 @@ fn tx_button(
         .h(32.0)
         .px(11.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }));
     if enabled {
         b = ui::tactile(
@@ -563,7 +563,7 @@ fn proxy_mode_button(mode: ProxyMode, label: &str, selected: bool, p: &Palette) 
         .h(32.0)
         .px(11.0)
         .center()
-        .radius(5.0)
+        .radius(0.0)
         .child(text(label.to_owned()).font(type_::LABEL).color(fg));
     if selected {
         b.fill(p.accent_container).border(1.0, p.accent.alpha(0.35))
@@ -1030,7 +1030,7 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
                 .child(
                     el()
                         .size(30.0, 30.0)
-                        .radius(3.0)
+                        .radius(0.0)
                         .fill(p.accent)
                         .border(2.0, p.on_accent.alpha(0.22))
                         .center()
@@ -1046,7 +1046,7 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .padding(14.0)
-                .radius(7.0)
+                .radius(0.0)
                 .fill(p.panel)
                 .border(1.0, p.outline_variant)
                 .child(
