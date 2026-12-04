@@ -45,7 +45,10 @@ pub enum SunriseError {
     #[error("Could not start {program:?}: {source}. Install Sunrise from {DOWNLOAD_URL} and add sunrise-launcher to PATH or set its path in Settings.")]
     Start { program: PathBuf, source: io::Error },
     #[error("Sunrise launcher exited with {status}: {message}")]
-    Failed { status: std::process::ExitStatus, message: String },
+    Failed {
+        status: std::process::ExitStatus,
+        message: String,
+    },
     #[error("Invalid response from Sunrise launcher: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Sunrise launcher did not return a valid Sunrise instance")]
@@ -68,7 +71,9 @@ impl SunriseLauncher {
             .get(LAUNCHER_PATH_SETTING)
             .filter(|path| !path.is_empty())
             .unwrap_or("sunrise-launcher");
-        Self { program: program.into() }
+        Self {
+            program: program.into(),
+        }
     }
 
     pub fn create(&self, name: &str) -> Result<SunriseInstance, SunriseError> {
@@ -89,7 +94,11 @@ impl SunriseLauncher {
         Ok(instances)
     }
 
-    pub fn play(&self, id: &str, token: Option<uuid::Uuid>) -> Result<(Child, PathBuf), SunriseError> {
+    pub fn play(
+        &self,
+        id: &str,
+        token: Option<uuid::Uuid>,
+    ) -> Result<(Child, PathBuf), SunriseError> {
         self.play_with(id, token, Command::spawn)
     }
 
@@ -99,7 +108,10 @@ impl SunriseLauncher {
         token: Option<uuid::Uuid>,
         spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
     ) -> Result<(Child, PathBuf), SunriseError> {
-        let instance = self.list()?.into_iter().find(|instance| instance.id == id)
+        let instance = self
+            .list()?
+            .into_iter()
+            .find(|instance| instance.id == id)
             .ok_or_else(|| SunriseError::MissingInstance(id.to_string()))?;
         let found = std::fs::read_to_string(instance.home.join(LINK_MARKER))
             .ok()
@@ -108,7 +120,8 @@ impl SunriseLauncher {
             return Err(SunriseError::UnverifiedLink(id.to_string()));
         }
         let mut command = Command::new(&self.program);
-        command.arg("play")
+        command
+            .arg("play")
             .arg(format!("--instance={id}"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -131,13 +144,19 @@ impl SunriseLauncher {
             } else {
                 stderr.trim().to_string()
             };
-            return Err(SunriseError::Failed { status: output.status, message });
+            return Err(SunriseError::Failed {
+                status: output.status,
+                message,
+            });
         }
         Ok(serde_json::from_slice(&output.stdout)?)
     }
 
     fn start_error(&self, source: io::Error) -> SunriseError {
-        SunriseError::Start { program: self.program.clone(), source }
+        SunriseError::Start {
+            program: self.program.clone(),
+            source,
+        }
     }
 }
 
@@ -158,8 +177,14 @@ mod tests {
             fs::create_dir(&home).unwrap();
             let instance = serde_json::json!({"id":"a-name","name":"A name with spaces","home":home,"kind":"own"});
             fs::write(dir.join("create.json"), instance.to_string()).unwrap();
-            fs::write(dir.join("list.json"), serde_json::json!([instance]).to_string()).unwrap();
-            fs::write(&script, r#"#!/bin/sh
+            fs::write(
+                dir.join("list.json"),
+                serde_json::json!([instance]).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                &script,
+                r#"#!/bin/sh
 case "$1:$2:$3:$#" in
   --json:instance:create:4)
     [ "$4" = 'A name with spaces' ] || {
@@ -176,7 +201,9 @@ case "$1:$2:$3:$#" in
     ;;
   *) echo 'unexpected Sunrise arguments' >&2; exit 2 ;;
 esac
-"#).unwrap();
+"#,
+            )
+            .unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
             Self(script, home)
         }
@@ -211,7 +238,10 @@ esac
         assert_eq!(home, instance.home);
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1));
-        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), "error: Sign in with a Microsoft account");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            "error: Sign in with a Microsoft account"
+        );
     }
 
     #[test]
@@ -221,7 +251,9 @@ esac
         let error = launcher.create("wrong argument").unwrap_err().to_string();
         assert!(error.contains("exit status: 2"));
         assert!(error.contains("Sunrise rejected the instance name"));
-        let error = launcher.play("missing", Some(uuid::Uuid::new_v4())).unwrap_err();
+        let error = launcher
+            .play("missing", Some(uuid::Uuid::new_v4()))
+            .unwrap_err();
         assert!(matches!(error, SunriseError::MissingInstance(_)));
 
         fs::remove_file(&fake.0).unwrap();
@@ -240,7 +272,10 @@ esac
         mark_link(&fake.1).unwrap();
 
         for token in [Some(token), None] {
-            assert!(matches!(launcher.play("a-name", token), Err(SunriseError::UnverifiedLink(_))));
+            assert!(matches!(
+                launcher.play("a-name", token),
+                Err(SunriseError::UnverifiedLink(_))
+            ));
         }
     }
 
@@ -251,9 +286,14 @@ esac
         let token = mark_link(&fake.1).unwrap();
         let moved = fake.1.with_file_name("moved home");
         fs::rename(&fake.1, &moved).unwrap();
-        fs::write(fake.1.with_file_name("list.json"), serde_json::json!([
-            {"id":"a-name","name":"A name with spaces","home":moved,"kind":"own"}
-        ]).to_string()).unwrap();
+        fs::write(
+            fake.1.with_file_name("list.json"),
+            serde_json::json!([
+                {"id":"a-name","name":"A name with spaces","home":moved,"kind":"own"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
 
         let (child, home) = launcher.play("a-name", Some(token)).unwrap();
         assert_eq!(home, moved);
@@ -267,10 +307,17 @@ esac
         let relative = Path::new("relative-game/instances/a-name");
         let instance = serde_json::json!({"id":"a-name","name":"A name with spaces","home":relative,"kind":"own"});
         fs::write(fake.1.with_file_name("create.json"), instance.to_string()).unwrap();
-        fs::write(fake.1.with_file_name("list.json"), serde_json::json!([instance]).to_string()).unwrap();
+        fs::write(
+            fake.1.with_file_name("list.json"),
+            serde_json::json!([instance]).to_string(),
+        )
+        .unwrap();
         let expected = std::env::current_dir().unwrap().join(relative);
 
-        assert_eq!(launcher.create("A name with spaces").unwrap().home, expected);
+        assert_eq!(
+            launcher.create("A name with spaces").unwrap().home,
+            expected
+        );
         assert_eq!(launcher.list().unwrap()[0].home, expected);
     }
 }

@@ -18,7 +18,7 @@ mod quick_play;
 use crate::main_window::MainWin;
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{row, text, text_input, El, TextEdit};
+use rune::{row, text, text_input, Color, El, TextEdit};
 
 pub use create::CreateInstance;
 pub use delete::DeleteInstance;
@@ -90,7 +90,12 @@ pub fn build(dialog: &Dialog, s: &MainWin, p: &Palette, layer: &mut Vec<El>) {
         let Some((content, width)) = create::view(d, s, p) else {
             return;
         };
-        layer.push(ui::modal_backdrop::<MainWin>(content, p, width, close_dialog));
+        layer.push(ui::modal_backdrop::<MainWin>(
+            content,
+            p,
+            width,
+            close_dialog,
+        ));
         if let Some(picker) = create::nested_icon_picker(d) {
             layer.push(
                 rune::col()
@@ -117,7 +122,12 @@ pub fn build(dialog: &Dialog, s: &MainWin, p: &Palette, layer: &mut Vec<El>) {
         Dialog::IconPicker(d) => (icon_picker::view(d, s, p), 560.0),
         Dialog::DeleteInstance(d) => (delete::view(d, s, p), 400.0),
     };
-    layer.push(ui::modal_backdrop::<MainWin>(content, p, width, close_dialog));
+    layer.push(ui::modal_backdrop::<MainWin>(
+        content,
+        p,
+        width,
+        close_dialog,
+    ));
 }
 
 pub(crate) fn dialog_title(title: &str, p: &Palette) -> El {
@@ -144,14 +154,15 @@ pub(crate) fn field(
         .h(30.0)
         .px(6.0)
         .border(1.0, p.border)
-        .radius(6.0)
+        .radius(8.0)
         .placeholder(placeholder, p.muted_text)
         .on_edit(on_edit)
 }
 
-/// The standard Cancel/OK button row; `ok_enabled` greys out OK.
-pub(crate) fn buttons(
+/// Cancel plus a spectral primary action for confirms that deserve the launcher accent.
+pub(crate) fn spectral_buttons(
     ok_label: &str,
+    ok_icon: Option<&'static rune::Icon>,
     ok_enabled: bool,
     on_ok: impl Fn(&mut MainWin) + 'static,
     p: &Palette,
@@ -162,7 +173,20 @@ pub(crate) fn buttons(
         .gap(8.0)
         .justify_end()
         .child(ui::button("dlg-cancel", "Cancel", p, true, close_dialog))
-        .child(ui::button("dlg-ok", ok_label.to_owned(), p, ok_enabled, on_ok))
+        .child(ui::spectral_button(
+            "dlg-ok", ok_icon, ok_label, p, ok_enabled, on_ok,
+        ))
+}
+
+/// A small rounded icon tile giving each dialog a friendly visual anchor.
+pub(crate) fn icon_chip(icon: &'static rune::Icon, tint: Color, p: &Palette) -> El {
+    rune::el()
+        .size(34.0, 34.0)
+        .radius(10.0)
+        .fill(tint.alpha(if p.dark { 0.2 } else { 0.14 }))
+        .border(1.0, tint.alpha(0.45))
+        .center()
+        .child(rune::icon(icon, 16.0).color(tint.mix(p.text, 0.15)))
 }
 
 /// A small caption label used above dialog fields.

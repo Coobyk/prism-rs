@@ -61,7 +61,11 @@ fn game_root(s: &InstanceWin) -> Option<std::path::PathBuf> {
 
 fn start_list(s: &mut InstanceWin) {
     let root = game_root(s);
-    let name = s.other_logs.selected.as_ref().map(|file| file.name().to_owned());
+    let name = s
+        .other_logs
+        .selected
+        .as_ref()
+        .map(|file| file.name().to_owned());
     s.other_logs.revision += 1;
     let revision = s.other_logs.revision;
     s.other_logs.files.clear();
@@ -112,9 +116,7 @@ fn start_delete(s: &mut InstanceWin) {
         let Some(instance) = shared
             .instances
             .get(&s.instance_id)
-            .filter(|instance| {
-                !instance.is_external() && instance.game_root() == file.game_root()
-            })
+            .filter(|instance| !instance.is_external() && instance.game_root() == file.game_root())
             .cloned()
         else {
             drop(shared);
@@ -184,7 +186,9 @@ fn start_upload(s: &mut InstanceWin) {
 
 fn step_match(s: &mut InstanceWin, previous: bool, tx: &mut Tx) {
     if let Some(line) = s.other_logs.viewer.step(previous) {
-        tx.scroll_into_view(format!("log-line-{line}"));
+        if let Some(row) = s.other_logs.viewer.row_of_line(line) {
+            tx.scroll_into_view(format!("log-line-{row}"));
+        }
     }
 }
 
@@ -254,9 +258,7 @@ pub fn poll(s: &mut InstanceWin) {
             s.other_logs.deleting = false;
             match result {
                 Ok(()) => start_list(s),
-                Err(error) => {
-                    s.other_logs.files_status = format!("Could not delete log: {error}")
-                }
+                Err(error) => s.other_logs.files_status = format!("Could not delete log: {error}"),
             }
         }
     }
@@ -277,67 +279,150 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     };
     let files_status = s.other_logs.files_status.clone();
 
-    let toolbar = row()
+    let level = viewer.level;
+    let toolbar = col()
         .key("olog-toolbar")
         .w_full()
-        .px(8.0)
-        .py(4.0)
-        .gap(8.0)
-        .center_y()
-        .flex_wrap()
+        .px(12.0)
+        .py(8.0)
+        .gap(6.0)
+        .fill(p.surface_elevated)
+        .border(1.0, p.border)
+        .radius(12.0)
         .child(
-            text_input(&viewer.query, type_::LABEL)
-                .key("olog-search")
-                .single_line()
-                .placeholder("Find in log…", p.muted_text)
-                .w(160.0)
-                .h(28.0)
-                .px(6.0)
-                .border(1.0, p.border)
-                .radius(6.0)
-                .on_edit(|s: &mut InstanceWin| &mut s.other_logs.viewer.query)
-                .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
-        )
-        .child(viewer::button_tx("prev-olog-match", "Previous", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
-            step_match(s, true, tx);
-        }))
-        .child(viewer::button_tx("next-olog-match", "Next", p, searchable, |s: &mut InstanceWin, tx: &mut Tx| {
-            step_match(s, false, tx);
-        }))
-        .child(
-            text(viewer.match_count_label())
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text),
-        )
-        .child(viewer::button_tx("copy-olog", "Copy All", p, !empty, |s: &mut InstanceWin, tx: &mut Tx| {
-            let viewer = &mut s.other_logs.viewer;
-            tx.copy(viewer.text());
-            viewer.status = "Log copied to clipboard.".into();
-        }))
-        .child(viewer::button_tx("upload-olog", "Upload", p, !empty && !viewer.uploading, |s: &mut InstanceWin, _tx: &mut Tx| {
-            let viewer = &s.other_logs.viewer;
-            if viewer.uploading || viewer.lines.is_empty() || s.other_logs.confirm.is_some() {
-                return;
-            }
-            s.other_logs.confirm = Some(Confirm::Upload);
-        }))
-        .child(ui::button("olog-wrap", if viewer.wrap { "Unwrap" } else { "Wrap" }, p, true, |s: &mut InstanceWin| {
-            s.other_logs.viewer.wrap = !s.other_logs.viewer.wrap;
-        }))
-        .child(ui::button("refresh-logs", "Refresh", p, true, |s: &mut InstanceWin| {
-            start_list(s);
-        }))
-        .child(ui::button(
-            "delete-log",
-            "Delete",
-            p,
-            s.other_logs.selected.is_some() && !s.other_logs.deleting && !running,
-            move |s: &mut InstanceWin| {
-                if s.other_logs.selected.is_some() && !s.other_logs.deleting && !running {
-                    s.other_logs.confirm = Some(Confirm::Delete);
-                }
-            },
-        ));
+            row()
+                .key("olog-toolbar-row")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(rune::icon(&crate::icons::FILE_TEXT, 14.0).color(p.muted_text))
+                .child(crate::logs_page::level_pill(
+                    viewer::LevelFilter::All,
+                    level,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.viewer.set_level(viewer::LevelFilter::All);
+                    },
+                ))
+                .child(crate::logs_page::level_pill(
+                    viewer::LevelFilter::Errors,
+                    level,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.viewer.set_level(viewer::LevelFilter::Errors);
+                    },
+                ))
+                .child(crate::logs_page::level_pill(
+                    viewer::LevelFilter::Warnings,
+                    level,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.viewer.set_level(viewer::LevelFilter::Warnings);
+                    },
+                ))
+                .child(crate::logs_page::level_pill(
+                    viewer::LevelFilter::Infos,
+                    level,
+                    p,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.viewer.set_level(viewer::LevelFilter::Infos);
+                    },
+                ))
+                .child(
+                    text_input(&viewer.query, type_::LABEL)
+                        .key("olog-search")
+                        .single_line()
+                        .placeholder("Find in log…", p.muted_text)
+                        .w(170.0)
+                        .h(28.0)
+                        .px(12.0)
+                        .fill(p.base)
+                        .border(1.0, p.border)
+                        .radius(999.0)
+                        .on_edit(|s: &mut InstanceWin| &mut s.other_logs.viewer.query)
+                        .on_submit(|s: &mut InstanceWin, tx: &mut Tx| step_match(s, false, tx)),
+                )
+                .child(viewer::button_tx(
+                    "prev-olog-match",
+                    "Previous",
+                    p,
+                    searchable,
+                    |s: &mut InstanceWin, tx: &mut Tx| {
+                        step_match(s, true, tx);
+                    },
+                ))
+                .child(viewer::button_tx(
+                    "next-olog-match",
+                    "Next",
+                    p,
+                    searchable,
+                    |s: &mut InstanceWin, tx: &mut Tx| {
+                        step_match(s, false, tx);
+                    },
+                ))
+                .child(
+                    text(viewer.match_count_label())
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                )
+                .child(viewer::button_tx(
+                    "copy-olog",
+                    "Copy All",
+                    p,
+                    !empty,
+                    |s: &mut InstanceWin, tx: &mut Tx| {
+                        let viewer = &mut s.other_logs.viewer;
+                        tx.copy(viewer.text());
+                        viewer.status = "Log copied to clipboard.".into();
+                    },
+                ))
+                .child(viewer::button_tx(
+                    "upload-olog",
+                    "Upload",
+                    p,
+                    !empty && !viewer.uploading,
+                    |s: &mut InstanceWin, _tx: &mut Tx| {
+                        let viewer = &s.other_logs.viewer;
+                        if viewer.uploading
+                            || viewer.lines.is_empty()
+                            || s.other_logs.confirm.is_some()
+                        {
+                            return;
+                        }
+                        s.other_logs.confirm = Some(Confirm::Upload);
+                    },
+                ))
+                .child(viewer::button(
+                    "olog-wrap",
+                    if viewer.wrap { "Unwrap" } else { "Wrap" },
+                    p,
+                    true,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.viewer.wrap = !s.other_logs.viewer.wrap;
+                    },
+                ))
+                .child(viewer::button(
+                    "refresh-logs",
+                    "Refresh",
+                    p,
+                    true,
+                    |s: &mut InstanceWin| {
+                        start_list(s);
+                    },
+                ))
+                .child(viewer::button(
+                    "delete-log",
+                    "Delete",
+                    p,
+                    s.other_logs.selected.is_some() && !s.other_logs.deleting && !running,
+                    move |s: &mut InstanceWin| {
+                        if s.other_logs.selected.is_some() && !s.other_logs.deleting && !running {
+                            s.other_logs.confirm = Some(Confirm::Delete);
+                        }
+                    },
+                )),
+        );
 
     // File list column.
     let mut file_list = col()
@@ -371,7 +456,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .px(8.0)
                 .center_y()
                 .radius(4.0)
-                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .fill(if selected {
+                    p.selection
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut InstanceWin| {
                     if s.other_logs.selected.as_ref() != Some(&file_clone) {
@@ -423,7 +512,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .child(text("Other Logs · logs/").font(type_::TITLE).color(p.text)),
         )
         .child(toolbar)
-        .child(crate::logs_page::status_and_url(viewer, other_viewer_mut, p));
+        .child(crate::logs_page::status_and_url(
+            viewer,
+            other_viewer_mut,
+            p,
+        ));
     if !files_status.is_empty() {
         page = page.child(
             text(files_status)
@@ -465,25 +558,39 @@ fn confirm_overlay(confirm: Confirm, s: &InstanceWin, p: &Palette) -> El {
         .key("olog-confirm")
         .gap(10.0)
         .child(text(title).font(type_::TITLE).color(p.text))
-        .child(text(message.to_owned()).font(type_::BODY).color(p.secondary_text))
+        .child(
+            text(message.to_owned())
+                .font(type_::BODY)
+                .color(p.secondary_text),
+        )
         .child(
             row()
                 .key("olog-confirm-buttons")
                 .w_full()
                 .gap(8.0)
                 .justify_end()
-                .child(ui::button("olog-confirm-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
-                    s.other_logs.confirm = None;
-                }))
-                .child(ui::button("olog-confirm-ok", action_label, p, true, move |s: &mut InstanceWin| {
-                    match confirm {
+                .child(ui::button(
+                    "olog-confirm-cancel",
+                    "Cancel",
+                    p,
+                    true,
+                    |s: &mut InstanceWin| {
+                        s.other_logs.confirm = None;
+                    },
+                ))
+                .child(ui::button(
+                    "olog-confirm-ok",
+                    action_label,
+                    p,
+                    true,
+                    move |s: &mut InstanceWin| match confirm {
                         Confirm::Upload => start_upload(s),
                         Confirm::Delete => {
                             s.other_logs.confirm = None;
                             start_delete(s);
                         }
-                    }
-                })),
+                    },
+                )),
         );
     ui::modal_backdrop::<InstanceWin>(content, p, 420.0, |s: &mut InstanceWin| {
         s.other_logs.confirm = None;

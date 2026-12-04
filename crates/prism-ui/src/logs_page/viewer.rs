@@ -21,6 +21,38 @@ use std::ops::Range;
 /// Result slot for a finished mclo.gs upload: `(content_revision, result)`.
 pub type UploadSlot = state::TaskSlot<(u64, Result<String, String>)>;
 
+/// Toolbar log-level filter. `All` shows every line; the others keep lines
+/// classified at that level plus unmarked context lines (stack traces,
+/// continuation output) so filtering never hides the interesting surroundings.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LevelFilter {
+    #[default]
+    All,
+    Errors,
+    Warnings,
+    Infos,
+}
+
+impl LevelFilter {
+    fn of_line(line: &str) -> Option<Self> {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("error") || lower.contains("fatal") {
+            Some(Self::Errors)
+        } else if lower.contains("warn") {
+            Some(Self::Warnings)
+        } else if lower.contains("info") || lower.contains("debug") {
+            Some(Self::Infos)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `line` survives `level`: unmarked lines are always visible.
+    fn accepts(level: Self, line: &str) -> bool {
+        level == Self::All || Self::of_line(line).is_none_or(|l| l == level)
+    }
+}
+
 #[derive(Clone)]
 pub struct LogMatch {
     pub line: usize,
@@ -47,6 +79,9 @@ pub struct Viewer {
     pub upload_slot: Option<UploadSlot>,
     /// Line wrapping toggle (off = single-line rows, horizontal scroll).
     pub wrap: bool,
+    /// Active level filter; `display` holds the visible line indices.
+    pub level: LevelFilter,
+    display: Vec<usize>,
 }
 
 impl Viewer {
@@ -60,6 +95,7 @@ impl Viewer {
             .map(str::to_owned)
             .collect();
         self.exact_text = text;
+        self.rebuild_display();
         self.rebuild_search();
     }
 
@@ -69,10 +105,19 @@ impl Viewer {
         if entries.is_empty() {
             return;
         }
+        self.content_revision += 1;
         let offset = self.lines.len();
         for entry in entries {
             self.lines.extend(entry.split('\n').map(str::to_owned));
         }
+        let level = self.level;
+        let mut added = Vec::new();
+        for index in offset..self.lines.len() {
+            if LevelFilter::accepts(level, &self.lines[index]) {
+                added.push(index);
+            }
+        }
+        self.display.extend(added);
         self.append_matches(offset);
         if self.active.is_none() && !self.matches.is_empty() {
             self.active = Some(0);
@@ -126,6 +171,39 @@ impl Viewer {
         self.rebuild_search();
     }
 
+    /// Switch the level filter and recompute rows, matches and active match.
+    pub fn set_level(&mut self, level: LevelFilter) {
+        if self.level == level {
+            return;
+        }
+        self.level = level;
+        self.rebuild_display();
+        self.rebuild_search();
+    }
+
+    /// Number of rows the document should lay out (post level filter).
+    pub fn visible_len(&self) -> usize {
+        self.display.len()
+    }
+
+    /// The source line index behind display row `row`.
+    pub fn row_line(&self, row: usize) -> Option<usize> {
+        self.display.get(row).copied()
+    }
+
+    /// The display row showing source line `line`, for scroll reveals.
+    pub fn row_of_line(&self, line: usize) -> Option<usize> {
+        self.display.binary_search(&line).ok()
+    }
+
+    fn rebuild_display(&mut self) {
+        let level = self.level;
+        let display: Vec<usize> = (0..self.lines.len())
+            .filter(|&index| LevelFilter::accepts(level, &self.lines[index]))
+            .collect();
+        self.display = display;
+    }
+
     fn rebuild_search(&mut self) {
         self.matches.clear();
         self.append_matches(0);
@@ -137,6 +215,9 @@ impl Viewer {
             return;
         }
         for (index, line) in self.lines.iter().enumerate().skip(start) {
+            if self.display.binary_search(&index).is_err() {
+                continue;
+            }
             for (start, matched) in line.to_ascii_lowercase().match_indices(&self.needle) {
                 self.matches.push(LogMatch {
                     line: index,
@@ -173,10 +254,15 @@ impl Viewer {
     }
 }
 
-/// Build one log line for `virtual_rows`. Matched lines render as highlighted
-/// segments when unwrapped; wrapped lines render plainly (see module docs).
+/// Build one log line for `virtual_rows`. `index` is a display row; the
+/// viewer's level filter maps it back to a source line. Matched lines render
+/// as highlighted segments when unwrapped; wrapped lines render plainly (see
+/// module docs).
 pub(crate) fn line_el(viewer: &Viewer, index: usize, p: &Palette) -> El {
-    let Some(line) = viewer.lines.get(index).cloned() else {
+    let Some(line_index) = viewer.row_line(index) else {
+        return el();
+    };
+    let Some(line) = viewer.lines.get(line_index).cloned() else {
         return el();
     };
     let style_el = |text_el: El| {
@@ -186,8 +272,8 @@ pub(crate) fn line_el(viewer: &Viewer, index: usize, p: &Palette) -> El {
         }
         e
     };
-    let start = viewer.matches.partition_point(|m| m.line < index);
-    let end = viewer.matches.partition_point(|m| m.line <= index);
+    let start = viewer.matches.partition_point(|m| m.line < line_index);
+    let end = viewer.matches.partition_point(|m| m.line <= line_index);
     if viewer.wrap || start == end {
         return style_el(text(line));
     }
@@ -219,6 +305,44 @@ pub(crate) fn line_el(viewer: &Viewer, index: usize, p: &Palette) -> El {
     segments
 }
 
+/// Pill-shaped toolbar button for actions that do not need the frame `Tx`.
+pub(crate) fn button<S: 'static>(
+    key: &'static str,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let mut b = rune::row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(999.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
+    if enabled {
+        b = b
+            .fill(p.surface_elevated)
+            .border(1.0, p.border)
+            .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.45))
+            .press_fill(p.press)
+            .press_border(p.accent)
+            .press_scale(0.96)
+            .on_press(on_press);
+    } else {
+        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+    }
+    b
+}
+
 /// `ui::button` variant whose handler also receives `Tx`, for clipboard writes
 /// (`tx.copy`) and link opens (`tx.open_url`).
 pub(crate) fn button_tx<S: 'static>(
@@ -234,9 +358,9 @@ pub(crate) fn button_tx<S: 'static>(
         .role("button")
         .label(label.clone())
         .h(28.0)
-        .px(10.0)
+        .px(12.0)
         .center()
-        .radius(6.0)
+        .radius(999.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -244,10 +368,13 @@ pub(crate) fn button_tx<S: 'static>(
         );
     if enabled {
         b = b
-            .fill(p.panel)
+            .fill(p.surface_elevated)
             .border(1.0, p.border)
             .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.45))
             .press_fill(p.press)
+            .press_border(p.accent)
+            .press_scale(0.96)
             .on_press_tx(on_press);
     } else {
         b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));

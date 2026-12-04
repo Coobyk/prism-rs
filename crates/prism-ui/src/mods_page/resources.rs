@@ -5,11 +5,11 @@
 //! `render_resources_page`.
 
 use crate::instance_window::InstanceWin;
-use crate::state::{self, SharedHandle, TaskSlot, slot_lock, task_slot};
+use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
 use crate::ui::{self, Palette};
 use prism_core::modplatform::{metadata_overrides, LocalResource, ResourceType};
 use rune::tok::type_;
-use rune::{El, ScrollSpec, Tx, col, row, text, text_input, TextEdit};
+use rune::{col, el, row, text, text_input, Color, El, ScrollSpec, TextEdit, Tx};
 use std::path::{Path, PathBuf};
 
 /// Read/write access to the instance-window state slice backing one
@@ -131,7 +131,10 @@ impl EditState {
     }
 
     fn folder(&self) -> PathBuf {
-        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+        self.path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
     }
 }
 
@@ -168,7 +171,11 @@ fn save_edit<H: ListHost>(s: &mut InstanceWin, host: H) {
 
 fn reset_edit<H: ListHost>(s: &mut InstanceWin, host: H) {
     let st = host.list_mut(s);
-    let Some((folder, file_name)) = st.edit.as_ref().map(|edit| (edit.folder(), edit.file_name.clone())) else {
+    let Some((folder, file_name)) = st
+        .edit
+        .as_ref()
+        .map(|edit| (edit.folder(), edit.file_name.clone()))
+    else {
         return;
     };
     match metadata_overrides::clear(&folder, &file_name) {
@@ -207,10 +214,7 @@ pub fn poll(st: &mut ListState, shared: &SharedHandle, instance_id: &str, rtype:
         st.resources = resources;
         state::lock(shared).touch();
     }
-    let installed = st
-        .install
-        .as_ref()
-        .and_then(|slot| slot_lock(slot).take());
+    let installed = st.install.as_ref().and_then(|slot| slot_lock(slot).take());
     if let Some(result) = installed {
         st.install = None;
         match result {
@@ -251,6 +255,7 @@ pub fn poll(st: &mut ListState, shared: &SharedHandle, instance_id: &str, rtype:
                 let mut resources = prism_core::resources::scan_folder(&folder, rtype);
                 if rtype == ResourceType::Mod {
                     metadata_overrides::apply(&mut resources, &folder);
+                    apply_provider_hints(&mut resources, &folder);
                 }
                 resources
             })
@@ -289,7 +294,12 @@ fn accepted_extensions(rtype: ResourceType) -> &'static [&'static str] {
 
 /// Copy dropped files into the page's resource folder off the UI thread,
 /// then let `poll` report the result and rescan.
-fn install_dropped<H: ListHost>(s: &mut InstanceWin, host: H, rtype: ResourceType, files: Vec<PathBuf>) {
+fn install_dropped<H: ListHost>(
+    s: &mut InstanceWin,
+    host: H,
+    rtype: ResourceType,
+    files: Vec<PathBuf>,
+) {
     let files: Vec<PathBuf> = files.into_iter().filter(|path| path.is_file()).collect();
     if files.is_empty() {
         return;
@@ -325,6 +335,87 @@ fn install_dropped<H: ListHost>(s: &mut InstanceWin, host: H, rtype: ResourceTyp
         *slot_lock(&slot) = Some(result.map_err(|error| error.to_string()));
         state::wake(&handle);
     });
+}
+
+/// Read the packwiz `.index` provider metadata just enough to tag rows that
+/// were installed from Modrinth or CurseForge. The scan already runs off the
+/// UI thread, so these small sidecar reads stay out of the frame path.
+fn apply_provider_hints(resources: &mut [LocalResource], folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder.join(".index")) else {
+        return;
+    };
+    let mut providers = std::collections::HashMap::<String, &'static str>::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.to_string_lossy().ends_with(".pw.toml") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let filename = text.lines().find_map(|line| {
+            let value = line.trim().strip_prefix("filename")?;
+            let value = value.trim_start().strip_prefix('=')?.trim();
+            value
+                .strip_prefix('"')?
+                .strip_suffix('"')
+                .map(str::to_owned)
+        });
+        let provider = if text.contains("update.modrinth") {
+            "modrinth"
+        } else if text.contains("update.curseforge") {
+            "curseforge"
+        } else {
+            continue;
+        };
+        if let Some(filename) = filename {
+            providers.insert(filename, provider);
+        }
+    }
+    if providers.is_empty() {
+        return;
+    }
+    for resource in resources {
+        let key = resource.file_name.trim_end_matches(".disabled");
+        let Some(provider) = providers.get(key) else {
+            continue;
+        };
+        if resource.homepage.is_none() {
+            resource.homepage = Some(match *provider {
+                "modrinth" => "https://modrinth.com".into(),
+                _ => "https://www.curseforge.com".into(),
+            });
+        }
+    }
+}
+
+fn provider_tag(resource: &LocalResource) -> &'static str {
+    let homepage = resource.homepage.as_deref().unwrap_or_default();
+    if homepage.contains("modrinth.com") {
+        "Modrinth"
+    } else if homepage.contains("curseforge.com") {
+        "CurseForge"
+    } else {
+        "Local"
+    }
+}
+
+fn provider_tint(tag: &str, p: &Palette) -> Color {
+    match tag {
+        "Modrinth" => ui::hex_color("#1bd96a").unwrap_or(p.success),
+        "CurseForge" => ui::hex_color("#f16436").unwrap_or(p.warning),
+        _ => p.muted_text,
+    }
+}
+
+fn resource_noun(rtype: ResourceType) -> &'static str {
+    match rtype {
+        ResourceType::Mod => "mods",
+        ResourceType::ResourcePack => "resource packs",
+        ResourceType::ShaderPack => "shader packs",
+        ResourceType::TexturePack => "texture packs",
+        _ => "resources",
+    }
 }
 
 /// Does `r` survive the filter box query? Matches file name, display title
@@ -373,9 +464,12 @@ pub fn view<H: ListHost>(
             .h_full()
             .center()
             .child(
-                text(format!("This page is not available for {} instances.", inst_kind))
-                    .font(type_::BODY)
-                    .color(p.muted_text),
+                text(format!(
+                    "This page is not available for {} instances.",
+                    inst_kind
+                ))
+                .font(type_::BODY)
+                .color(p.muted_text),
             );
     }
 
@@ -403,29 +497,60 @@ pub fn view<H: ListHost>(
     }
     if host.supports_metadata_edit() {
         let edit_resource = selected.cloned();
-        strip_top.push(ui::icon_strip_button("resource-edit", &crate::icons::PENCIL, "Edit", p, has_sel, move |s: &mut InstanceWin| {
-            if let Some(resource) = &edit_resource {
-                open_edit(host.list_mut(s), resource);
-                s.mods.export = None;
-            }
-        }));
+        strip_top.push(ui::icon_strip_button(
+            "resource-edit",
+            &crate::icons::PENCIL,
+            "Edit",
+            p,
+            has_sel,
+            move |s: &mut InstanceWin| {
+                if let Some(resource) = &edit_resource {
+                    open_edit(host.list_mut(s), resource);
+                    s.mods.export = None;
+                }
+            },
+        ));
     }
     {
         let path = sel_path.clone();
-        strip_top.push(ui::icon_strip_button("resource-remove", &crate::icons::TRASH, "Remove", p, has_sel, move |s: &mut InstanceWin| {
-            delete(host.list_mut(s), &path);
-            host.list_mut(s).selected = None;
-        }));
+        strip_top.push(ui::icon_strip_button(
+            "resource-remove",
+            &crate::icons::TRASH,
+            "Remove",
+            p,
+            has_sel,
+            move |s: &mut InstanceWin| {
+                delete(host.list_mut(s), &path);
+                host.list_mut(s).selected = None;
+            },
+        ));
     }
     for (key, icon, label, active) in [
-        ("resource-enable", &crate::icons::CHECK, "Enable", has_sel && !sel_on),
-        ("resource-disable", &crate::icons::X, "Disable", has_sel && sel_on),
+        (
+            "resource-enable",
+            &crate::icons::CHECK,
+            "Enable",
+            has_sel && !sel_on,
+        ),
+        (
+            "resource-disable",
+            &crate::icons::X,
+            "Disable",
+            has_sel && sel_on,
+        ),
     ] {
         let path = sel_path.clone();
         let name = sel_name.clone();
-        strip_top.push(ui::icon_strip_button(key, icon, label, p, active, move |s: &mut InstanceWin| {
-            toggle(host.list_mut(s), path.clone(), name.clone(), sel_on);
-        }));
+        strip_top.push(ui::icon_strip_button(
+            key,
+            icon,
+            label,
+            p,
+            active,
+            move |s: &mut InstanceWin| {
+                toggle(host.list_mut(s), path.clone(), name.clone(), sel_on);
+            },
+        ));
     }
     if !post_actions.is_empty() {
         strip_top.push(ui::strip_separator(p));
@@ -434,14 +559,21 @@ pub fn view<H: ListHost>(
         }
     }
     let strip_folder = folder.clone();
-    let strip_bottom: Vec<El> = vec![
-        ui::icon_strip_button_tx("open-folder", &crate::icons::FOLDER_OPEN, "View Folder", p, true, move |s: &mut InstanceWin, tx: &mut Tx| {
+    let strip_bottom: Vec<El> = vec![ui::icon_strip_button_tx(
+        "open-folder",
+        &crate::icons::FOLDER_OPEN,
+        "View Folder",
+        p,
+        true,
+        move |s: &mut InstanceWin, tx: &mut Tx| {
             if let Err(error) = tx.open_path(&strip_folder) {
-                host.list_mut(s).error =
-                    Some(format!("Could not open {}: {error}", strip_folder.display()));
+                host.list_mut(s).error = Some(format!(
+                    "Could not open {}: {error}",
+                    strip_folder.display()
+                ));
             }
-        }),
-    ];
+        },
+    )];
 
     let header = row()
         .key("resource-header")
@@ -456,12 +588,7 @@ pub fn view<H: ListHost>(
                 .key("resource-header-text")
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
-                    text(name)
-                        .font(type_::TITLE)
-                        .color(p.text)
-                        .truncate(),
-                )
+                .child(text(name).font(type_::TITLE).color(p.text).truncate())
                 .child(
                     text(folder.display().to_string())
                         .font(type_::LABEL)
@@ -499,44 +626,108 @@ pub fn view<H: ListHost>(
         );
     }
 
-    // Counts label at the top of the central content (upstream placement).
-    if st.loaded {
-        let noun = match rtype {
-            ResourceType::Mod => "mods",
-            ResourceType::ResourcePack => "resource packs",
-            ResourceType::ShaderPack => "shader packs",
-            ResourceType::TexturePack => "texture packs",
-            _ => "resources",
-        };
-        let total = st.resources.len();
-        let visible = st.resources.iter().filter(|r| matches_filter(r, &filter_query)).count();
-        let counts = if visible == total {
-            format!("{total} {noun}")
-        } else {
-            format!("{visible} of {total} {noun}")
-        };
-        central = central.child(
-            text(counts)
-                .key("resource-counts")
-                .font(type_::LABEL)
-                .color(p.secondary_text)
-                .px(12.0)
-                .pt(8.0),
-        );
-    }
+    let noun = resource_noun(rtype);
+    let total = st.resources.len();
+    let visible = st
+        .resources
+        .iter()
+        .filter(|r| matches_filter(r, &filter_query))
+        .count();
+    let counts = if !st.loaded {
+        format!("scanning {noun}…")
+    } else if visible == total {
+        format!("{total} {noun}")
+    } else {
+        format!("{visible} of {total} {noun}")
+    };
 
-    let mut list = col().key("resources-list").gap(4.0).w_full().padding(12.0);
+    central = central.child(
+        row()
+            .key("resources-filter-row")
+            .w_full()
+            .px(12.0)
+            .py(9.0)
+            .gap(10.0)
+            .items_center()
+            .fill(p.surface_glass)
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+            .child(
+                row()
+                    .key("resources-filter-pill")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h(34.0)
+                    .px(11.0)
+                    .center_y()
+                    .gap(8.0)
+                    .radius(999.0)
+                    .fill(p.base)
+                    .border(1.0, p.border)
+                    .hover_border(p.accent.alpha(0.45))
+                    .child(rune::icon(&crate::icons::SEARCH, 14.0).color(p.muted_text))
+                    .child(
+                        text_input(&st.filter, type_::BODY)
+                            .key("resources-filter")
+                            .single_line()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h(24.0)
+                            .placeholder("Search installed files", p.muted_text)
+                            .on_edit(move |s: &mut InstanceWin| &mut host.list_mut(s).filter),
+                    ),
+            )
+            .child(ui::icon_pill_badge(
+                &crate::icons::PACKAGE,
+                counts,
+                p.accent_secondary,
+                p,
+            )),
+    );
+
+    let mut list = col().key("resources-list").gap(7.0).w_full().padding(12.0);
     if !st.loaded {
         list = list.child(
-            text("Loading…")
-                .font(type_::BODY)
-                .color(p.muted_text),
+            ui::elevated_card("resources-loading-card", p)
+                .w_full()
+                .padding(18.0)
+                .center()
+                .child(ui::spectral_progress_pill(
+                    "Scanning installed files…",
+                    p.accent_secondary,
+                    p,
+                )),
         );
-    } else if st.resources.is_empty() {
+    } else if visible == 0 {
+        let (icon, title, hint) = if total == 0 {
+            (
+                &crate::icons::SPARKLES,
+                format!("No {noun} yet"),
+                "Drop files here or use the download actions to start building this instance.",
+            )
+        } else {
+            (
+                &crate::icons::SEARCH,
+                "Nothing matches this search".into(),
+                "Try a different name, version, loader, or file name.",
+            )
+        };
         list = list.child(
-            text(format!("No files in {}", folder.display()))
-                .font(type_::BODY)
-                .color(p.muted_text),
+            ui::elevated_card("resources-empty-card", p)
+                .w_full()
+                .padding(22.0)
+                .center()
+                .gap(8.0)
+                .child(
+                    el().key("resources-empty-icon")
+                        .size(48.0, 48.0)
+                        .center()
+                        .radius(16.0)
+                        .fill(p.accent.alpha(if p.dark { 0.18 } else { 0.12 }))
+                        .border(1.0, p.accent.alpha(0.35))
+                        .child(rune::icon(icon, 23.0).color(p.accent)),
+                )
+                .child(text(title).font(type_::SECTION).color(p.text))
+                .child(text(hint).font(type_::BODY).color(p.secondary_text).wrap()),
         );
     }
     for (index, r) in st.resources.iter().enumerate() {
@@ -554,53 +745,48 @@ pub fn view<H: ListHost>(
             .w_full(),
     );
 
-    // Filter box at the very bottom of the central content (upstream
-    // placement). Rows already show the per-file details upstream's bottom
-    // pane would repeat, so no separate details pane.
-    central = central.child(
-        row()
-            .key("resources-filter-row")
-            .w_full()
-            .px(12.0)
-            .py(6.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(
-                text_input(&st.filter, type_::BODY)
-                    .key("resources-filter")
-                    .single_line()
-                    .w_full()
-                    .h(26.0)
-                    .px(6.0)
-                    .border(1.0, p.border)
-                    .radius(6.0)
-                    .placeholder("Filter", p.muted_text)
-                    .on_edit(move |s: &mut InstanceWin| &mut host.list_mut(s).filter),
-            ),
-    );
-
     let drop_over = st.drop_over;
     let body = row()
         .key("resources-page")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .border(2.0, if drop_over { p.accent } else { rune::Color::TRANSPARENT })
+        .border(
+            2.0,
+            if drop_over {
+                p.accent
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
         .accepts_extensions(accepted_extensions(rtype))
         .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut rune::Tx| {
             host.list_mut(s).drop_over = over;
         })
-        .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
-            install_dropped(s, host, rtype, files.to_vec());
-        })
+        .on_drop_files(
+            move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut rune::Tx| {
+                install_dropped(s, host, rtype, files.to_vec());
+            },
+        )
         .child(central)
-        .child(ui::action_strip("resources-strip", p, strip_top, strip_bottom));
+        .child(ui::action_strip(
+            "resources-strip",
+            p,
+            strip_top,
+            strip_bottom,
+        ));
     if host.supports_metadata_edit() {
         if let Some(card) = edit_dialog(s, p, host) {
             return rune_kit::root(
                 body,
-                vec![ui::modal_backdrop::<InstanceWin>(card, p, 440.0, move |s: &mut InstanceWin| {
-                    host.list_mut(s).edit = None;
-                })],
+                vec![ui::modal_backdrop::<InstanceWin>(
+                    card,
+                    p,
+                    440.0,
+                    move |s: &mut InstanceWin| {
+                        host.list_mut(s).edit = None;
+                    },
+                )],
             );
         }
     }
@@ -667,25 +853,51 @@ fn edit_dialog<H: ListHost>(s: &InstanceWin, p: &Palette, host: H) -> Option<El>
         );
     }
 
-    Some(content.child(
-        row()
-            .key("resource-edit-actions")
-            .w_full()
-            .gap(8.0)
-            .justify_end()
-            .child(ui::button("resource-edit-reset", "Reset", p, true, move |s: &mut InstanceWin| {
-                reset_edit(s, host);
-            }))
-            .child(ui::button("resource-edit-cancel", "Cancel", p, true, move |s: &mut InstanceWin| {
-                host.list_mut(s).edit = None;
-            }))
-            .child(ui::button("resource-edit-save", "Save", p, true, move |s: &mut InstanceWin| {
-                save_edit(s, host);
-            })),
-    ))
+    Some(
+        content.child(
+            row()
+                .key("resource-edit-actions")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(ui::button(
+                    "resource-edit-reset",
+                    "Reset",
+                    p,
+                    true,
+                    move |s: &mut InstanceWin| {
+                        reset_edit(s, host);
+                    },
+                ))
+                .child(ui::button(
+                    "resource-edit-cancel",
+                    "Cancel",
+                    p,
+                    true,
+                    move |s: &mut InstanceWin| {
+                        host.list_mut(s).edit = None;
+                    },
+                ))
+                .child(ui::button(
+                    "resource-edit-save",
+                    "Save",
+                    p,
+                    true,
+                    move |s: &mut InstanceWin| {
+                        save_edit(s, host);
+                    },
+                )),
+        ),
+    )
 }
 
-fn resource_row<H: ListHost>(p: &Palette, host: H, index: usize, r: &LocalResource, selected: bool) -> El {
+fn resource_row<H: ListHost>(
+    p: &Palette,
+    host: H,
+    index: usize,
+    r: &LocalResource,
+    selected: bool,
+) -> El {
     let enabled = !r.file_name.ends_with(".disabled");
     let display_title = r.title.clone().unwrap_or_else(|| r.file_name.clone());
     let title = if enabled {
@@ -693,45 +905,143 @@ fn resource_row<H: ListHost>(p: &Palette, host: H, index: usize, r: &LocalResour
     } else {
         format!("{display_title} (disabled)")
     };
-    let mut subtitle = format!(
-        "{} {} {}",
-        r.file_name,
-        r.version.clone().unwrap_or_default(),
-        r.loader.clone().unwrap_or_default()
-    );
+    let provider = provider_tag(r);
+    let provider_tint = provider_tint(provider, p);
+    let mut facts = row()
+        .key(format!("resource-facts-{index}"))
+        .gap(5.0)
+        .items_center()
+        .child(ui::pill_badge(provider, provider_tint, p));
+    if let Some(loader) = r.loader.as_deref().filter(|loader| !loader.is_empty()) {
+        facts = facts.child(ui::pill_badge(loader, ui::accent_for_tag(loader, p), p));
+    }
+    if let Some(version) = r.version.as_deref().filter(|version| !version.is_empty()) {
+        facts = facts.child(ui::pill_badge(format!("v{version}"), p.accent_secondary, p));
+    }
+
+    let mut subtitle = r.file_name.clone();
     if let Some(homepage) = &r.homepage {
         subtitle.push_str(" · ");
         subtitle.push_str(homepage);
     }
 
     let select_path = r.path.clone();
+    let toggle_path = r.path.clone();
+    let toggle_name = r.file_name.clone();
+    let state_tint = if enabled { p.success } else { p.muted_text };
+    let row_fill = if selected {
+        p.selection
+    } else {
+        p.surface_elevated.alpha(if p.dark { 0.72 } else { 0.9 })
+    };
 
     row()
         .key(format!("resource-{index}"))
         .role("button")
         .label(title.clone())
         .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(8.0)
+        .px(11.0)
+        .py(9.0)
+        .gap(10.0)
         .items_center()
-        .fill(if selected { p.selection } else { p.panel })
+        .fill(row_fill)
+        .border(
+            1.0,
+            if selected {
+                p.accent.alpha(0.7)
+            } else {
+                p.border.alpha(0.72)
+            },
+        )
         .hover_fill(p.hover)
-        .radius(8.0)
+        .hover_border(p.accent.alpha(0.42))
+        .press_fill(p.press)
+        .press_scale(0.99)
+        .radius(10.0)
+        .shadow(
+            1.5,
+            if selected { 10.0 } else { 5.0 },
+            if selected {
+                p.accent.alpha(0.2)
+            } else {
+                Color::BLACK.alpha(if p.dark { 0.14 } else { 0.05 })
+            },
+        )
         .on_press(move |s: &mut InstanceWin| {
             host.list_mut(s).selected = Some(select_path.clone());
         })
+        .child(
+            el().key(format!("resource-icon-{index}"))
+                .size(36.0, 36.0)
+                .center()
+                .radius(11.0)
+                .fill(provider_tint.alpha(if p.dark { 0.18 } else { 0.12 }))
+                .border(1.0, provider_tint.alpha(0.36))
+                .child(rune::icon(&crate::icons::PACKAGE, 17.0).color(provider_tint)),
+        )
         .child(
             col()
                 .key(format!("resource-text-{index}"))
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(title).font(type_::BODY).color(p.text).truncate())
+                .gap(3.0)
+                .child(
+                    row()
+                        .key(format!("resource-title-row-{index}"))
+                        .gap(7.0)
+                        .items_center()
+                        .child(
+                            text(title)
+                                .font(type_::BODY)
+                                .color(if enabled { p.text } else { p.muted_text })
+                                .truncate(),
+                        )
+                        .child(facts),
+                )
                 .child(
                     text(subtitle)
                         .font(type_::MONO_CAPTION)
                         .color(p.muted_text)
                         .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .key(format!("resource-toggle-{index}"))
+                .role("button")
+                .label(if enabled { "Enabled" } else { "Disabled" })
+                .h(25.0)
+                .px(9.0)
+                .center()
+                .gap(5.0)
+                .radius(999.0)
+                .fill(state_tint.alpha(if enabled { 0.18 } else { 0.1 }))
+                .border(1.0, state_tint.alpha(if enabled { 0.5 } else { 0.28 }))
+                .hover_border(state_tint.alpha(0.75))
+                .press_scale(0.93)
+                .on_press(move |s: &mut InstanceWin| {
+                    toggle(
+                        host.list_mut(s),
+                        toggle_path.clone(),
+                        toggle_name.clone(),
+                        enabled,
+                    );
+                })
+                .child(
+                    rune::icon(
+                        if enabled {
+                            &crate::icons::CHECK
+                        } else {
+                            &crate::icons::X
+                        },
+                        11.0,
+                    )
+                    .color(state_tint),
+                )
+                .child(
+                    text(if enabled { "On" } else { "Off" })
+                        .font(type_::LABEL)
+                        .color(state_tint),
                 ),
         )
 }

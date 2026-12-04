@@ -37,13 +37,20 @@ fn first_link_href(xml: &str) -> Option<String> {
 
 fn all_entries(xml: &str) -> Vec<NewsEntry> {
     // Atom (<entry>) and RSS (<item>) both supported.
-    let tag = if xml.contains("<entry>") { "entry" } else { "item" };
+    let tag = if xml.contains("<entry>") {
+        "entry"
+    } else {
+        "item"
+    };
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(item_start) = rest.find(&open) {
-        let Some(item_end) = rest[item_start..].find(&close).map(|e| item_start + e + close.len()) else {
+        let Some(item_end) = rest[item_start..]
+            .find(&close)
+            .map(|e| item_start + e + close.len())
+        else {
             break;
         };
         let item = &rest[item_start..item_end];
@@ -74,7 +81,9 @@ fn all_entries(xml: &str) -> Vec<NewsEntry> {
 fn strip_cdata(text: &str) -> String {
     let mut out = text.to_string();
     while let Some(start) = out.find("<![CDATA[") {
-        let Some(rel_end) = out[start..].find("]]>") else { break };
+        let Some(rel_end) = out[start..].find("]]>") else {
+            break;
+        };
         let end = start + rel_end;
         let inner = out[start + 9..end].to_string();
         out = format!("{}{}{}", &out[..start], inner, &out[end + 3..]);

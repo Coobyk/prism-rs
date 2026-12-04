@@ -31,8 +31,13 @@ impl Default for CopyOptions {
 
 impl CopyOptions {
     fn keeps_pack_contents(&self) -> bool {
-        self.saves && self.game_options && self.resource_packs && self.shader_packs
-            && self.servers && self.mods && self.screenshots
+        self.saves
+            && self.game_options
+            && self.resource_packs
+            && self.shader_packs
+            && self.servers
+            && self.mods
+            && self.screenshots
     }
 }
 
@@ -129,7 +134,10 @@ fn copy_tree(source: &Path, dest: &Path, relative: &Path, options: &CopyOptions)
         if relative.as_os_str().is_empty() && Instance::is_launch_state_file(&name) {
             continue;
         }
-        if relative.as_os_str().is_empty() && name == crate::managed_pack::RECORD && !options.keeps_pack_contents() {
+        if relative.as_os_str().is_empty()
+            && name == crate::managed_pack::RECORD
+            && !options.keeps_pack_contents()
+        {
             continue;
         }
         let lower = name.to_string_lossy().to_ascii_lowercase();

@@ -13,7 +13,7 @@
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
+use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, ScrollSpec, Tx, Waker};
 
 /// The page header's display name: bold and enlarged over the body text.
 const PAGE_TITLE: rune::TextStyle = rune::TextStyle::new(15.0, 700.0);
@@ -126,7 +126,10 @@ impl InstanceWin {
             (
                 shared.revision,
                 shared.is_running(&s.instance_id),
-                shared.instances.get(&s.instance_id).map(|inst| inst.name.clone()),
+                shared
+                    .instances
+                    .get(&s.instance_id)
+                    .map(|inst| inst.name.clone()),
                 shared.locale,
             )
         };
@@ -157,7 +160,6 @@ impl InstanceWin {
         changed
     }
 }
-
 
 fn close_request(s: &mut InstanceWin, _tx: &mut Tx) -> rune::CloseResponse {
     if !state::lock(&s.shared).is_running(&s.instance_id) {
@@ -194,12 +196,19 @@ fn close_prompt_content(_s: &InstanceWin, p: &Palette) -> El {
                     s.close_prompt = false;
                     tx.close_window();
                 }))
-                .child(button_tx("instance-close-kill", "Kill and Close", p, true, |s: &mut InstanceWin, tx| {
-                    let id = s.instance_id.clone();
-                    state::lock(&s.shared).kill_instance(&id);
-                    s.close_prompt = false;
-                    tx.close_window();
-                })),
+                .child(danger_button_tx(
+                    "instance-close-kill",
+                    Some(&crate::icons::SQUARE),
+                    "Kill and Close",
+                    p,
+                    true,
+                    |s: &mut InstanceWin, tx| {
+                        let id = s.instance_id.clone();
+                        state::lock(&s.shared).kill_instance(&id);
+                        s.close_prompt = false;
+                        tx.close_window();
+                    },
+                )),
         )
 }
 
@@ -245,9 +254,14 @@ fn button_tx<S: 'static>(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
     if enabled {
-        b = b.fill(p.panel)
+        b = b
+            .fill(p.panel)
             .border(1.0, p.border)
             .hover_fill(p.hover)
             .press_fill(p.press)
@@ -276,26 +290,37 @@ fn refresh_launch_tools(s: &mut InstanceWin) {
         )
     };
     let ok = |tool: prism_core::tools::Tool| !horizon && tool.check(&tool.path(&settings)).is_ok();
-    s.launch_tools = Some((ok(prism_core::tools::Tool::JProfiler), ok(prism_core::tools::Tool::JVisualVM)));
+    s.launch_tools = Some((
+        ok(prism_core::tools::Tool::JProfiler),
+        ok(prism_core::tools::Tool::JVisualVM),
+    ));
 }
 
 /// The "▾" button next to Launch, opening a menu with the profiling tools.
 /// Returns the menu trigger element; the menu surface goes into `layer`.
-fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, running: bool, layer: &mut Vec<El>) -> El {
+fn launch_options_menu(
+    s: &InstanceWin,
+    p: &Palette,
+    kit: &rune_kit::Kit,
+    running: bool,
+    layer: &mut Vec<El>,
+) -> El {
     let locale = state::lock(&s.shared).locale;
 
     let trigger = row()
         .key("launch-options")
         .role("button")
         .label(locale.text("Launch options"))
-        .w(28.0)
-        .h(28.0)
+        .w(32.0)
+        .h(32.0)
         .center()
-        .radius(6.0)
-        .fill(p.panel)
-        .border(1.0, p.border)
+        .radius(10.0)
+        .fill(p.surface_glass)
+        .border(1.0, p.border.alpha(0.86))
         .hover_fill(p.hover)
+        .hover_border(p.accent.alpha(0.45))
         .press_fill(p.press)
+        .press_scale(0.96)
         .on_press(|s: &mut InstanceWin| {
             s.launch_options_open = !s.launch_options_open;
             if s.launch_options_open {
@@ -310,9 +335,12 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
         .placement(rune_kit::Placement::TopEnd)
         .on_close(|s: &mut InstanceWin| s.launch_options_open = false);
 
-    for (idx, tool) in [prism_core::tools::Tool::JProfiler, prism_core::tools::Tool::JVisualVM]
-        .iter()
-        .enumerate()
+    for (idx, tool) in [
+        prism_core::tools::Tool::JProfiler,
+        prism_core::tools::Tool::JVisualVM,
+    ]
+    .iter()
+    .enumerate()
     {
         let tool = *tool;
         let valid = s
@@ -322,20 +350,310 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
         let label = if valid {
             locale.format("Launch with {0}", &[tool.name()])
         } else {
-            locale.format("{0} — not set up; Settings → External Tools", &[tool.name()])
+            locale.format(
+                "{0} — not set up; Settings → External Tools",
+                &[tool.name()],
+            )
         };
         let enabled = valid && !running;
-        menu = menu.item(
-            rune_kit::MenuItem::new(label)
-                .disabled(!enabled)
-                .on_select(move |s: &mut InstanceWin| {
-                    s.launch_options_open = false;
-                    let id = s.instance_id.clone();
-                    Shared::start_launch_profiled(&s.shared, &id, None, Some(tool));
-                }),
-        );
+        menu = menu.item(rune_kit::MenuItem::new(label).disabled(!enabled).on_select(
+            move |s: &mut InstanceWin| {
+                s.launch_options_open = false;
+                let id = s.instance_id.clone();
+                Shared::start_launch_profiled(&s.shared, &id, None, Some(tool));
+            },
+        ));
     }
     menu.build(kit, layer)
+}
+
+fn danger_button_tx<S: 'static>(
+    key: impl Into<String>,
+    icon: Option<&'static rune::Icon>,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let button = ui::danger_button(key, icon, label, p, enabled, |_s: &mut S| {});
+    if enabled {
+        button.on_press_tx(on_press)
+    } else {
+        button
+    }
+}
+
+fn dock_button<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(32.0)
+        .px(11.0)
+        .center()
+        .gap(6.0)
+        .radius(10.0)
+        .fill(if enabled {
+            p.surface_glass
+        } else {
+            p.panel.alpha(0.45)
+        })
+        .border(
+            1.0,
+            if enabled {
+                p.border.alpha(0.86)
+            } else {
+                p.border.alpha(0.45)
+            },
+        )
+        .child(rune::icon(icon, 13.0).color(fg))
+        .child(text(label).font(type_::LABEL).color(fg).truncate());
+    if enabled {
+        button = button
+            .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.45))
+            .press_fill(p.press)
+            .press_scale(0.96)
+            .on_press(on_press);
+    }
+    button
+}
+
+fn dock_button_tx<S: 'static>(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: impl Into<String>,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .h(32.0)
+        .px(11.0)
+        .center()
+        .gap(6.0)
+        .radius(10.0)
+        .fill(if enabled {
+            p.surface_glass
+        } else {
+            p.panel.alpha(0.45)
+        })
+        .border(
+            1.0,
+            if enabled {
+                p.border.alpha(0.86)
+            } else {
+                p.border.alpha(0.45)
+            },
+        )
+        .child(rune::icon(icon, 13.0).color(fg))
+        .child(text(label).font(type_::LABEL).color(fg).truncate());
+    if enabled {
+        button = button
+            .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.45))
+            .press_fill(p.press)
+            .press_scale(0.96)
+            .on_press_tx(on_press);
+    }
+    button
+}
+
+fn page_icon(page: Page) -> &'static rune::Icon {
+    match page {
+        Page::Log => &crate::icons::TERMINAL,
+        Page::Version => &crate::icons::LAYERS,
+        Page::ManagedPack | Page::Mods => &crate::icons::PACKAGE,
+        Page::ResourcePacks | Page::TexturePacks => &crate::icons::IMAGE,
+        Page::ShaderPacks => &crate::icons::SPARKLES,
+        Page::Notes | Page::OtherLogs => &crate::icons::FILE_TEXT,
+        Page::Worlds | Page::Servers => &crate::icons::GLOBE,
+        Page::Screenshots => &crate::icons::CAMERA,
+        Page::Settings => &crate::icons::SLIDERS,
+    }
+}
+
+fn identity_art(
+    s: &InstanceWin,
+    icon_path: Option<&std::path::PathBuf>,
+    name: &str,
+    ecosystem: &str,
+    running: bool,
+    size: f32,
+    p: &Palette,
+) -> El {
+    match (&s.cache, icon_path) {
+        (Some(cache), Some(path)) => {
+            let image = cache.file(path, size, 2.0);
+            let mut tile = el()
+                .size(size, size)
+                .radius(size * 0.2)
+                .clip_rounded(size * 0.2)
+                .fill(p.panel)
+                .border(
+                    1.0,
+                    if running {
+                        p.success.alpha(0.85)
+                    } else {
+                        rune::Color::WHITE.alpha(0.2)
+                    },
+                )
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
+            tile = tile.shadow(
+                3.0,
+                if running { 18.0 } else { 13.0 },
+                if running {
+                    p.success.alpha(0.32)
+                } else {
+                    p.shadow_color.alpha(0.45)
+                },
+            );
+            tile
+        }
+        _ => ui::procedural_instance_art(name, ecosystem, running, size, p),
+    }
+}
+
+fn identity_card(
+    s: &InstanceWin,
+    p: &Palette,
+    inst: &prism_core::Instance,
+    icon_path: Option<&std::path::PathBuf>,
+    mc_version: Option<&str>,
+    ecosystem: &str,
+    running: bool,
+    tint: rune::Color,
+) -> El {
+    let art = identity_art(s, icon_path, &inst.name, ecosystem, running, 54.0, p);
+    let mc_label = mc_version.unwrap_or(if inst.is_external() {
+        inst.kind_label()
+    } else {
+        "Minecraft"
+    });
+    col()
+        .key("instance-identity-card")
+        .w_full()
+        .padding(10.0)
+        .gap(9.0)
+        .radius(13.0)
+        .fill(p.surface_glass)
+        .border(1.0, tint.alpha(0.34))
+        .child(
+            row()
+                .key("identity-heading")
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(art)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            text(inst.name.clone())
+                                .font(rune::TextStyle::new(15.0, 760.0))
+                                .color(p.text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(state::format_last_played(inst.last_launch))
+                                .font(type_::MONO_CAPTION)
+                                .color(p.secondary_text)
+                                .truncate(),
+                        ),
+                ),
+        )
+        .child(
+            row()
+                .key("identity-badges")
+                .w_full()
+                .flex_wrap()
+                .gap(5.0)
+                .child(ui::icon_pill_badge(
+                    &crate::icons::GAMEPAD,
+                    mc_label,
+                    p.badge_java,
+                    p,
+                ))
+                .child(ui::icon_pill_badge(
+                    &crate::icons::SPARKLES,
+                    ecosystem,
+                    tint,
+                    p,
+                ))
+                .child(ui::icon_pill_badge(
+                    &crate::icons::CLOCK,
+                    state::format_playtime(inst.total_time_played),
+                    p.accent_secondary,
+                    p,
+                )),
+        )
+}
+
+fn run_status_pill(run_state: &state::InstanceRunState, p: &Palette) -> Option<El> {
+    match run_state {
+        state::InstanceRunState::Preparing => {
+            Some(ui::spectral_progress_pill("Launching…", p.accent, p))
+        }
+        state::InstanceRunState::Running => {
+            Some(ui::spectral_progress_pill("Running", p.success, p))
+        }
+        state::InstanceRunState::Crashed(_) => Some(ui::icon_pill_badge(
+            &crate::icons::X,
+            "Crashed",
+            p.danger,
+            p,
+        )),
+        state::InstanceRunState::Idle | state::InstanceRunState::Finished => None,
+    }
+}
+
+fn page_header(
+    page: Page,
+    label: &'static str,
+    run_state: &state::InstanceRunState,
+    p: &Palette,
+    tint: rune::Color,
+) -> El {
+    let mut content = row()
+        .key("page-header")
+        .w_full()
+        .h(52.0)
+        .px(14.0)
+        .center_y()
+        .gap(10.0)
+        .child(
+            el().size(32.0, 32.0)
+                .radius(11.0)
+                .center()
+                .fill(tint.alpha(if p.dark { 0.18 } else { 0.13 }))
+                .border(1.0, tint.alpha(0.36))
+                .child(rune::icon(page_icon(page), 16.0).color(tint)),
+        )
+        .child(text(label).font(PAGE_TITLE).color(p.text).truncate())
+        .child(el().grow(1.0).h(1.0));
+    if let Some(status) = run_status_pill(run_state, p) {
+        content = content.child(status);
+    }
+    ui::elevated_card("page-header-card", p)
+        .w_full()
+        .border_gradient(1.0, tint.alpha(0.32), p.accent_tertiary.alpha(0.2))
+        .child(content)
 }
 
 pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
@@ -347,87 +665,108 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
     let kit = rune_kit::Kit::neutral(dark);
     let mut layer = Vec::new();
 
-    let shared = state::lock(&s.shared);
-    let locale = shared.locale;
-    let inst = shared.instances.get(&s.instance_id).cloned();
-    let running = shared.is_running(&s.instance_id);
-    drop(shared);
+    let (locale, inst, running, run_state, mc_version, loader, icon_path) = {
+        let shared = state::lock(&s.shared);
+        let inst = shared.instances.get(&s.instance_id).cloned();
+        (
+            shared.locale,
+            inst.clone(),
+            shared.is_running(&s.instance_id),
+            shared.instance_run_state(&s.instance_id),
+            inst.as_ref()
+                .and_then(|inst| shared.instance_mc_version(inst)),
+            inst.as_ref()
+                .and_then(|inst| shared.instance_loader_label(inst)),
+            inst.as_ref()
+                .and_then(|inst| shared.instance_icon_path(inst)),
+        )
+    };
 
     let Some(inst) = inst else {
         return col()
             .w_full()
             .h_full()
             .fill(p.window)
+            .child(ui::ambient_prism_backdrop("instance-ambient", &p, None))
             .center()
-            .child(text("Instance not found").font(type_::BODY).color(p.muted_text));
+            .child(
+                text("Instance not found")
+                    .font(type_::BODY)
+                    .color(p.muted_text),
+            );
     };
 
-    // Left page list, spanning the full window height (the bottom button row
-    // sits under the content column only, not under this sidebar).
-    let mut page_list = col()
-        .key("page-list")
-        .w(180.0)
-        .h_full()
-        .padding(8.0)
-        .gap(2.0)
-        .fill(p.panel)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.border);
+    let ecosystem = loader.unwrap_or(if inst.is_external() {
+        inst.kind_label()
+    } else {
+        "Vanilla"
+    });
+    let tint = if matches!(&run_state, state::InstanceRunState::Running) {
+        p.success
+    } else {
+        ui::accent_for_tag(ecosystem, &p)
+    };
+
+    let identity = identity_card(
+        s,
+        &p,
+        &inst,
+        icon_path.as_ref(),
+        mc_version.as_deref(),
+        ecosystem,
+        running,
+        tint,
+    );
+
+    let mut nav = col().key("instance-nav").w_full().gap(4.0);
     for (page, label) in PAGES {
         let page = *page;
         if page == Page::ManagedPack && !prism_core::managed_pack::ManagedPack::present(&inst) {
             continue;
         }
         let selected = s.page == page;
-        // Upstream's page rows are icon+text; icons per page below.
-        let icon = match page {
-            Page::Log => &crate::icons::TERMINAL,
-            Page::Version => &crate::icons::PACKAGE,
-            Page::ManagedPack => &crate::icons::HARD_DRIVE,
-            Page::Mods => &crate::icons::PUZZLE,
-            Page::ResourcePacks => &crate::icons::LAYERS,
-            Page::TexturePacks => &crate::icons::IMAGE,
-            Page::ShaderPacks => &crate::icons::SPARKLES,
-            Page::Notes => &crate::icons::NOTE,
-            Page::Worlds => &crate::icons::GLOBE,
-            Page::Servers => &crate::icons::SERVER,
-            Page::Screenshots => &crate::icons::CAMERA,
-            Page::Settings => &crate::icons::SETTINGS,
-            Page::OtherLogs => &crate::icons::FILE_TEXT,
-        };
-        page_list = page_list.child(
-            row()
-                .key(format!("page-{}", label.replace(' ', "-")))
-                .role("button")
-                .label(*label)
-                .w_full()
-                .h(32.0)
-                .px(8.0)
-                .center_y()
-                .gap(8.0)
-                .radius(6.0)
-                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.hover)
-                .on_press(move |s: &mut InstanceWin| s.page = page)
-                .child(rune::icon(icon, 18.0).color(p.text))
-                .child(text(locale.text(label)).font(type_::LABEL).color(p.text)),
+        nav = nav.child(
+            ui::nav_pill(
+                format!("page-{}", label.replace(' ', "-")),
+                page_icon(page),
+                locale.text(label),
+                selected,
+                &p,
+                move |s: &mut InstanceWin| s.page = page,
+            )
+            .w_full(),
         );
     }
 
-    // The header shows the current page's display name in bold enlarged text,
-    // above the content column only (it does not span the sidebar).
+    let page_list = ui::elevated_card("page-list", &p)
+        .w(226.0)
+        .h_full()
+        .padding(10.0)
+        .gap(10.0)
+        .border_gradient(1.0, tint.alpha(0.38), p.accent_tertiary.alpha(0.22))
+        .child(identity)
+        .child(
+            el().key("instance-nav-divider")
+                .w_full()
+                .h(1.0)
+                .fill(p.border.alpha(0.62)),
+        )
+        .child(
+            col()
+                .key("instance-nav-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(nav),
+        );
+
     let page_label = PAGES
         .iter()
         .find(|(page, _)| *page == s.page)
         .map(|(_, label)| *label)
         .unwrap_or("");
-    let header = row()
-        .key("page-header")
-        .w_full()
-        .h(40.0)
-        .px(12.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-        .child(text(locale.text(page_label)).font(PAGE_TITLE).color(p.text));
+    let header = page_header(s.page, locale.text(page_label), &run_state, &p, tint);
 
     let content = match s.page {
         Page::Log => crate::logs_page::view(s, &p),
@@ -445,95 +784,161 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         Page::ManagedPack => crate::managed_pack_page::view(s, &p),
     };
 
-    // Bottom button row: Help on the left, an expanding spacer, then Launch
-    // (with the launch-options dropdown), Restart (only while running), Kill
-    // (always visible, enabled only while running) and Close.
     let launch_id = s.instance_id.clone();
     let launch_options = launch_options_menu(s, &p, &kit, running, &mut layer);
-    let launch_row = row()
-        .key("launch-row")
-        .gap(0.0)
-        .child(
-            ui::icon_button("launch", &crate::icons::PLAY, locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
-                Shared::start_launch(&s.shared, &launch_id);
-            })
-            .min_w(80.0),
-        )
-        .child(launch_options);
+    let mut launch_row = row().key("launch-row").gap(8.0).center_y();
+    match &run_state {
+        state::InstanceRunState::Preparing => {
+            launch_row = launch_row.child(ui::spectral_progress_pill(
+                locale.text("Launching…"),
+                p.accent,
+                &p,
+            ));
+        }
+        state::InstanceRunState::Running => {
+            launch_row = launch_row.child(ui::spectral_progress_pill(
+                locale.text("Running"),
+                p.success,
+                &p,
+            ));
+        }
+        state::InstanceRunState::Idle
+        | state::InstanceRunState::Finished
+        | state::InstanceRunState::Crashed(_) => {
+            launch_row = launch_row.child(ui::spectral_button(
+                "launch",
+                Some(&crate::icons::PLAY),
+                locale.text("Launch"),
+                &p,
+                true,
+                move |s: &mut InstanceWin| {
+                    Shared::start_launch(&s.shared, &launch_id);
+                },
+            ));
+        }
+    }
+    launch_row = launch_row.child(launch_options);
 
-    let mut buttons = row()
+    let mut actions = row()
         .key("instance-buttons")
         .w_full()
-        .h(44.0)
-        .px(12.0)
-        .gap(8.0)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-        .child(ui::icon_button("help", &crate::icons::HELP, locale.text("Help"), &p, true, |_: &mut InstanceWin| {
-            open_url("https://prismlauncher.org/wiki/");
-        }))
+        .gap(8.0)
+        .child(dock_button(
+            "help",
+            &crate::icons::HELP,
+            locale.text("Help"),
+            &p,
+            true,
+            |_: &mut InstanceWin| {
+                open_url("https://prismlauncher.org/wiki/");
+            },
+        ))
         .child(el().grow(1.0).h(1.0))
         .child(launch_row);
 
     if running {
-        buttons = buttons.child(ui::icon_button("restart", &crate::icons::REFRESH, locale.text("Restart"), &p, true, |s: &mut InstanceWin| {
-            let id = s.instance_id.clone();
-            state::lock(&s.shared).kill_instance(&id);
-            // Kill is asynchronous: wait for the process to actually exit
-            // before relaunching (start_launch no-ops while the instance is
-            // still running, so a stuck process simply never restarts).
-            let handle = s.shared.clone();
-            std::thread::spawn(move || {
-                for _ in 0..120 {
-                    if !state::lock(&handle).is_running(&id) {
-                        break;
+        actions = actions.child(dock_button(
+            "restart",
+            &crate::icons::REFRESH,
+            locale.text("Restart"),
+            &p,
+            true,
+            |s: &mut InstanceWin| {
+                let id = s.instance_id.clone();
+                state::lock(&s.shared).kill_instance(&id);
+                let handle = s.shared.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..120 {
+                        if !state::lock(&handle).is_running(&id) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                }
-                Shared::start_launch(&handle, &id);
-            });
-        }));
+                    Shared::start_launch(&handle, &id);
+                });
+            },
+        ));
     }
     let kill_id = s.instance_id.clone();
-    buttons = buttons
-        .child(ui::icon_button("kill", &crate::icons::X, locale.text("Kill"), &p, running, move |s: &mut InstanceWin| {
-            state::lock(&s.shared).kill_instance(&kill_id);
-        }))
-        .child(button_tx("close", locale.text("Close"), &p, true, |s: &mut InstanceWin, tx: &mut Tx| {
-            if state::lock(&s.shared).is_running(&s.instance_id) {
-                s.close_prompt = true;
-            } else {
-                tx.close_window();
-            }
-        }));
+    actions = actions
+        .child(ui::danger_button(
+            "kill",
+            Some(&crate::icons::SQUARE),
+            locale.text("Kill"),
+            &p,
+            running,
+            move |s: &mut InstanceWin| {
+                state::lock(&s.shared).kill_instance(&kill_id);
+            },
+        ))
+        .child(dock_button_tx(
+            "close",
+            &crate::icons::X,
+            locale.text("Close"),
+            &p,
+            true,
+            |s: &mut InstanceWin, tx: &mut Tx| {
+                if state::lock(&s.shared).is_running(&s.instance_id) {
+                    s.close_prompt = true;
+                } else {
+                    tx.close_window();
+                }
+            },
+        ));
+
+    let dock = ui::elevated_card("instance-control-dock", &p)
+        .w_full()
+        .padding(8.0)
+        .border_gradient(1.0, tint.alpha(0.3), p.accent_tertiary.alpha(0.2))
+        .child(actions);
 
     if s.close_prompt {
         let content = close_prompt_content(s, &p);
-        layer.push(ui::modal_backdrop::<InstanceWin>(content, &p, 430.0, close_prompt_cancel));
+        layer.push(ui::modal_backdrop::<InstanceWin>(
+            content,
+            &p,
+            430.0,
+            close_prompt_cancel,
+        ));
     }
 
-    let body = row()
+    let main = col()
+        .key("instance-main")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(10.0)
+        .child(header)
+        .child(
+            col()
+                .key("page-content")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(content),
+        )
+        .child(dock);
+
+    let shell = row()
         .key("instance-window")
         .w_full()
         .h_full()
-        .fill(p.window)
+        .padding(12.0)
+        .gap(12.0)
         .child(page_list)
-        .child(
-            col()
-                .key("instance-main")
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .child(header)
-                .child(
-                    col()
-                        .key("page-content")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .child(content),
-                )
-                .child(buttons),
-        );
+        .child(main);
+
+    let body = col()
+        .key("instance-window-base")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .child(ui::ambient_prism_backdrop(
+            "instance-ambient",
+            &p,
+            Some(tint),
+        ))
+        .child(shell);
     rune_kit::root(body, layer)
 }

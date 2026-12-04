@@ -37,7 +37,8 @@ pub fn group_at(rects: &LayoutRects, point: (f32, f32)) -> Option<String> {
         .collect();
     // Smallest area wins if nested/overlapping keys ever appear.
     hits.sort_by(|a, b| (a.1[2] * a.1[3]).total_cmp(&(b.1[2] * b.1[3])));
-    hits.first().and_then(|(key, _)| key.strip_prefix("group-").map(str::to_owned))
+    hits.first()
+        .and_then(|(key, _)| key.strip_prefix("group-").map(str::to_owned))
 }
 
 pub fn tile_at(rects: &LayoutRects, point: (f32, f32)) -> Option<String> {
@@ -47,7 +48,8 @@ pub fn tile_at(rects: &LayoutRects, point: (f32, f32)) -> Option<String> {
         .filter(|(_, rect)| contains(**rect, point))
         .collect();
     hits.sort_by(|a, b| (a.1[2] * a.1[3]).total_cmp(&(b.1[2] * b.1[3])));
-    hits.first().and_then(|(key, _)| key.strip_prefix("tile-").map(str::to_owned))
+    hits.first()
+        .and_then(|(key, _)| key.strip_prefix("tile-").map(str::to_owned))
 }
 
 /// Move `id` into `target_group` (empty means ungrouped), inserting it before

@@ -41,7 +41,12 @@ pub struct CurseForgeMetadata {
     pub author: String,
 }
 
-fn collect(root: &Path, game: &Path, out: &mut Vec<PathBuf>, excluded: Option<&Path>) -> Result<(), ExportError> {
+fn collect(
+    root: &Path,
+    game: &Path,
+    out: &mut Vec<PathBuf>,
+    excluded: Option<&Path>,
+) -> Result<(), ExportError> {
     collect_directory(root, game, out, &mut BTreeSet::new(), excluded)?;
     out.sort();
     Ok(())
@@ -145,7 +150,12 @@ pub fn export_zip(instance: &Instance, output: &Path) -> Result<(), ExportError>
         return Err(ExportError::ExternalInstance);
     }
     let mut files = Vec::new();
-    collect(&instance.root, &instance.game_root(), &mut files, Some(&instance.root.join("libraries/.component-cache")))?;
+    collect(
+        &instance.root,
+        &instance.game_root(),
+        &mut files,
+        Some(&instance.root.join("libraries/.component-cache")),
+    )?;
     files.retain(|path| {
         path.parent() != Some(&instance.root)
             || !path.file_name().is_some_and(Instance::is_launch_state_file)
@@ -314,7 +324,9 @@ fn pack_dependencies(instance: &Instance) -> Result<BTreeMap<String, String>, Ex
 
 fn curseforge_fingerprint(bytes: &[u8]) -> u32 {
     const M: u32 = 0x5bd1e995;
-    let normalized: Vec<_> = bytes.iter().copied()
+    let normalized: Vec<_> = bytes
+        .iter()
+        .copied()
         .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
         .collect();
     let mut hash = 1 ^ normalized.len() as u32;
@@ -358,7 +370,8 @@ pub async fn export_curseforge(
             .into_iter()
             .map(|(fingerprint, file)| (fingerprint, (resource_types[&file.projectID], file)))
             .collect())
-    }).await
+    })
+    .await
 }
 
 async fn export_curseforge_with_lookup<F, Fut>(
@@ -369,24 +382,39 @@ async fn export_curseforge_with_lookup<F, Fut>(
 ) -> Result<(), ExportError>
 where
     F: FnOnce(Vec<u32>) -> Fut,
-    Fut: std::future::Future<Output = Result<BTreeMap<u32, (ResourceType, FlameManifestFile)>, ExportError>>,
+    Fut: std::future::Future<
+        Output = Result<BTreeMap<u32, (ResourceType, FlameManifestFile)>, ExportError>,
+    >,
 {
     if instance.is_external() {
         return Err(ExportError::ExternalInstance);
     }
     if metadata.name.trim().is_empty() || metadata.version.trim().is_empty() {
-        return Err(ExportError::Invalid("Pack name and version are required".into()));
+        return Err(ExportError::Invalid(
+            "Pack name and version are required".into(),
+        ));
     }
     let deps = pack_dependencies(instance)?;
     let minecraft = &deps["minecraft"];
-    let loaders = [("quilt-loader", "quilt"), ("fabric-loader", "fabric"), ("forge", "forge"), ("neoforge", "neoforge")]
-        .into_iter()
-        .find_map(|(component, kind)| deps.get(component).map(|version| {
-            let prefix = if kind == "neoforge" && minecraft == "1.20.1" { "1.20.1-" } else { "" };
+    let loaders = [
+        ("quilt-loader", "quilt"),
+        ("fabric-loader", "fabric"),
+        ("forge", "forge"),
+        ("neoforge", "neoforge"),
+    ]
+    .into_iter()
+    .find_map(|(component, kind)| {
+        deps.get(component).map(|version| {
+            let prefix = if kind == "neoforge" && minecraft == "1.20.1" {
+                "1.20.1-"
+            } else {
+                ""
+            };
             serde_json::json!({ "id": format!("{kind}-{prefix}{version}"), "primary": true })
-        }))
-        .into_iter()
-        .collect::<Vec<_>>();
+        })
+    })
+    .into_iter()
+    .collect::<Vec<_>>();
 
     let game = instance.game_root();
     let mut paths = Vec::new();
@@ -397,15 +425,19 @@ where
         let relative = path.strip_prefix(&game).unwrap();
         let parent = relative.parent().and_then(Path::to_str);
         let extension = path.extension().and_then(|ext| ext.to_str());
-        if matches!((parent, extension),
+        if matches!(
+            (parent, extension),
             (Some("mods"), Some("jar" | "zip" | "litemod"))
-            | (Some("resourcepacks" | "shaderpacks"), Some("zip")))
-        {
+                | (Some("resourcepacks" | "shaderpacks"), Some("zip"))
+        ) {
             let data = std::fs::read(path)?;
             hashes.insert(path, (curseforge_fingerprint(&data), Sha1::digest(&data)));
         }
     }
-    let fingerprints = hashes.values().map(|(fingerprint, _)| *fingerprint).collect::<BTreeSet<_>>();
+    let fingerprints = hashes
+        .values()
+        .map(|(fingerprint, _)| *fingerprint)
+        .collect::<BTreeSet<_>>();
     let matches = if fingerprints.is_empty() {
         BTreeMap::new()
     } else {
@@ -482,16 +514,26 @@ mod tests {
 
     #[test]
     fn curseforge_fingerprint_matches_murmur2_vector() {
-        assert_eq!(curseforge_fingerprint(b"CurseForge fixture mod"), 2_655_924_453);
-        assert_eq!(curseforge_fingerprint(b"\tCurseForge fixture\r\n mod "), 2_655_924_453);
+        assert_eq!(
+            curseforge_fingerprint(b"CurseForge fixture mod"),
+            2_655_924_453
+        );
+        assert_eq!(
+            curseforge_fingerprint(b"\tCurseForge fixture\r\n mod "),
+            2_655_924_453
+        );
     }
 
     #[tokio::test]
     async fn curseforge_export_references_unchanged_matches_and_bundles_overrides() {
         let fixture = Fixture::new();
-        crate::instance::set_loader(&fixture.1, &crate::loaders::Loader::NeoForge {
-            version: "47.1.106".into(),
-        }).unwrap();
+        crate::instance::set_loader(
+            &fixture.1,
+            &crate::loaders::Loader::NeoForge {
+                version: "47.1.106".into(),
+            },
+        )
+        .unwrap();
         let game = fixture.1.game_root();
         let matched = b"CurseForge fixture mod";
         let changed = b"changing mod";
@@ -513,28 +555,62 @@ mod tests {
         export_curseforge_with_lookup(
             &fixture.1,
             &output,
-            CurseForgeMetadata { name: "Testing".into(), version: "2.0".into(), author: "QA".into() },
+            CurseForgeMetadata {
+                name: "Testing".into(),
+                version: "2.0".into(),
+                author: "QA".into(),
+            },
             |fingerprints| async {
-                assert_eq!(fingerprints.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([
-                    matched_fingerprint, changed_fingerprint, curseforge_fingerprint(b"unmatched mod"),
-                ]));
+                assert_eq!(
+                    fingerprints.into_iter().collect::<BTreeSet<_>>(),
+                    BTreeSet::from([
+                        matched_fingerprint,
+                        changed_fingerprint,
+                        curseforge_fingerprint(b"unmatched mod"),
+                    ])
+                );
                 std::fs::write(game.join("mods/changed.jar"), b"new contents").unwrap();
                 Ok(BTreeMap::from([
-                    (matched_fingerprint, (ResourceType::Mod, FlameManifestFile { projectID: 101, fileID: 202, required: true })),
-                    (changed_fingerprint, (ResourceType::Mod, FlameManifestFile { projectID: 303, fileID: 404, required: true })),
+                    (
+                        matched_fingerprint,
+                        (
+                            ResourceType::Mod,
+                            FlameManifestFile {
+                                projectID: 101,
+                                fileID: 202,
+                                required: true,
+                            },
+                        ),
+                    ),
+                    (
+                        changed_fingerprint,
+                        (
+                            ResourceType::Mod,
+                            FlameManifestFile {
+                                projectID: 303,
+                                fileID: 404,
+                                required: true,
+                            },
+                        ),
+                    ),
                 ]))
             },
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let mut zip = zip::ZipArchive::new(File::open(output).unwrap()).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
-        assert_eq!(manifest, serde_json::json!({
-            "manifestType": "minecraftModpack", "manifestVersion": 1,
-            "minecraft": { "version": "1.20.1", "modLoaders": [{ "id": "neoforge-1.20.1-47.1.106", "primary": true }] },
-            "name": "Testing", "version": "2.0", "author": "QA",
-            "files": [{ "projectID": 101, "fileID": 202, "required": true }],
-            "overrides": "overrides",
-        }));
+        assert_eq!(
+            manifest,
+            serde_json::json!({
+                "manifestType": "minecraftModpack", "manifestVersion": 1,
+                "minecraft": { "version": "1.20.1", "modLoaders": [{ "id": "neoforge-1.20.1-47.1.106", "primary": true }] },
+                "name": "Testing", "version": "2.0", "author": "QA",
+                "files": [{ "projectID": 101, "fileID": 202, "required": true }],
+                "overrides": "overrides",
+            })
+        );
         use std::io::Read;
         for (relative, bytes) in [
             ("mods/unmatched.jar", b"unmatched mod".as_slice()),
@@ -543,7 +619,10 @@ mod tests {
             ("config/demo.cfg", b"some setting"),
         ] {
             let mut data = Vec::new();
-            zip.by_name(&format!("overrides/{relative}")).unwrap().read_to_end(&mut data).unwrap();
+            zip.by_name(&format!("overrides/{relative}"))
+                .unwrap()
+                .read_to_end(&mut data)
+                .unwrap();
             assert_eq!(data, bytes);
         }
         assert_eq!(zip.len(), 5);
@@ -557,7 +636,10 @@ mod tests {
         let wrong_folder = "mods/misplaced-resource.zip";
         let resource_pack = "resourcepacks/pack.zip";
         let shader_pack = "shaderpacks/shader.zip";
-        for path in legacy_paths.into_iter().chain([wrong_folder, resource_pack, shader_pack]) {
+        for path in legacy_paths
+            .into_iter()
+            .chain([wrong_folder, resource_pack, shader_pack])
+        {
             std::fs::create_dir_all(game.join(path).parent().unwrap()).unwrap();
             std::fs::write(game.join(path), path).unwrap();
         }
@@ -565,7 +647,11 @@ mod tests {
         export_curseforge_with_lookup(
             &fixture.1,
             &output,
-            CurseForgeMetadata { name: "Legacy".into(), version: "1.0".into(), author: String::new() },
+            CurseForgeMetadata {
+                name: "Legacy".into(),
+                version: "1.0".into(),
+                author: String::new(),
+            },
             |fingerprints| async move {
                 let mut matches = BTreeMap::new();
                 for (path, resource_type, project_id, file_id) in [
@@ -573,26 +659,42 @@ mod tests {
                     (resource_pack, ResourceType::ResourcePack, 101, 202),
                     (shader_pack, ResourceType::ShaderPack, 102, 303),
                 ] {
-                    matches.insert(curseforge_fingerprint(path.as_bytes()), (
-                        resource_type, FlameManifestFile { projectID: project_id, fileID: file_id, required: true },
-                    ));
+                    matches.insert(
+                        curseforge_fingerprint(path.as_bytes()),
+                        (
+                            resource_type,
+                            FlameManifestFile {
+                                projectID: project_id,
+                                fileID: file_id,
+                                required: true,
+                            },
+                        ),
+                    );
                 }
                 assert_eq!(fingerprints, matches.keys().copied().collect::<Vec<_>>());
                 Ok(matches)
             },
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
 
         let mut zip = zip::ZipArchive::new(File::open(output).unwrap()).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
-        assert_eq!(manifest["files"], serde_json::json!([
-            { "projectID": 101, "fileID": 202, "required": true },
-            { "projectID": 102, "fileID": 303, "required": true }
-        ]));
+        assert_eq!(
+            manifest["files"],
+            serde_json::json!([
+                { "projectID": 101, "fileID": 202, "required": true },
+                { "projectID": 102, "fileID": 303, "required": true }
+            ])
+        );
         use std::io::Read;
         for path in legacy_paths.into_iter().chain([wrong_folder]) {
             let mut data = String::new();
-            zip.by_name(&format!("overrides/{path}")).unwrap().read_to_string(&mut data).unwrap();
+            zip.by_name(&format!("overrides/{path}"))
+                .unwrap()
+                .read_to_string(&mut data)
+                .unwrap();
             assert_eq!(data, path);
         }
         assert_eq!(zip.len(), 4);
@@ -609,11 +711,15 @@ mod tests {
         let zip = f.0.root.join("horizon.zip");
         let mrpack = f.0.root.join("horizon.mrpack");
 
-        assert!(matches!(export_zip(&f.1, &zip), Err(ExportError::ExternalInstance)));
+        assert!(matches!(
+            export_zip(&f.1, &zip),
+            Err(ExportError::ExternalInstance)
+        ));
         assert!(matches!(
             export_mrpack_with_lookup(&f.1, &mrpack, metadata(), |_| async {
                 panic!("Horizon export should not resolve Modrinth files")
-            }).await,
+            })
+            .await,
             Err(ExportError::ExternalInstance)
         ));
         assert!(!zip.exists());
@@ -736,7 +842,9 @@ mod tests {
         }
         let output = f.0.root.join("test.zip");
         export_zip(&f.1, &output).unwrap();
-        let imported = crate::import::import_sync(&f.0, &output, None).unwrap().instance;
+        let imported = crate::import::import_sync(&f.0, &output, None)
+            .unwrap()
+            .instance;
         assert_eq!(imported.name, f.1.name);
         assert!(imported.game_root().join("config/test.txt").exists());
         assert!(!imported.game_root().join("logs").exists());
@@ -749,8 +857,14 @@ mod tests {
     #[test]
     fn prism_export_omits_only_the_instance_component_download_cache() {
         let f = Fixture::new();
-        for relative in ["libraries/.component-cache/org/example/client.jar", "libraries/customjar-1.jar",
-            "libraries/agent.jar", "jarmods/mod.jar", "patches/customjar.json", "minecraft/config/.component-cache/keep.txt"] {
+        for relative in [
+            "libraries/.component-cache/org/example/client.jar",
+            "libraries/customjar-1.jar",
+            "libraries/agent.jar",
+            "jarmods/mod.jar",
+            "patches/customjar.json",
+            "minecraft/config/.component-cache/keep.txt",
+        ] {
             let path = f.1.root.join(relative);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"data").unwrap();
@@ -758,9 +872,16 @@ mod tests {
         let output = f.0.root.join("components.zip");
         export_zip(&f.1, &output).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(output).unwrap()).unwrap();
-        assert!(!zip.file_names().any(|name| name.starts_with("libraries/.component-cache")));
-        for relative in ["libraries/customjar-1.jar", "libraries/agent.jar", "jarmods/mod.jar",
-            "patches/customjar.json", "minecraft/config/.component-cache/keep.txt"] {
+        assert!(!zip
+            .file_names()
+            .any(|name| name.starts_with("libraries/.component-cache")));
+        for relative in [
+            "libraries/customjar-1.jar",
+            "libraries/agent.jar",
+            "jarmods/mod.jar",
+            "patches/customjar.json",
+            "minecraft/config/.component-cache/keep.txt",
+        ] {
             assert!(zip.by_name(relative).is_ok(), "{relative}");
         }
     }
@@ -773,14 +894,18 @@ mod tests {
         export_zip(&f.1, &output).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(&output).unwrap()).unwrap();
         assert!(zip.by_name("minecraft/").unwrap().is_dir());
-        let imported = crate::import::import_sync(&f.0, &output, None).unwrap().instance;
+        let imported = crate::import::import_sync(&f.0, &output, None)
+            .unwrap()
+            .instance;
         assert_eq!(imported.game_root(), imported.root.join("minecraft"));
         assert!(imported.game_root().is_dir());
 
         std::fs::create_dir_all(f.1.game_root().join("config/empty")).unwrap();
         let output = f.0.root.join("nested.zip");
         export_zip(&f.1, &output).unwrap();
-        let imported = crate::import::import_sync(&f.0, &output, None).unwrap().instance;
+        let imported = crate::import::import_sync(&f.0, &output, None)
+            .unwrap()
+            .instance;
         assert!(imported.game_root().join("config/empty").is_dir());
     }
 

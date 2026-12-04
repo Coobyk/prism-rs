@@ -263,9 +263,16 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .h_full()
             .center()
             .child(
-                text(page.status.clone())
-                    .font(type_::BODY)
-                    .color(p.muted_text),
+                ui::elevated_card("managed-pack-unavailable-card", p)
+                    .padding(24.0)
+                    .center()
+                    .gap(8.0)
+                    .child(rune::icon(&crate::icons::PACKAGE, 30.0).color(p.muted_text))
+                    .child(
+                        text(page.status.clone())
+                            .font(type_::BODY)
+                            .color(p.secondary_text),
+                    ),
             );
     }
 
@@ -279,62 +286,76 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .zip(selected)
             .is_some_and(|(current, selected)| current.version_id != selected.id);
 
-    let mut versions = col().key("pack-release-list").gap(2.0).w_full();
+    let mut versions = col().key("pack-release-list").gap(5.0).w_full();
     for (index, version) in page.versions.iter().enumerate() {
         let installed = current.is_some_and(|pack| pack.version_id == version.id);
-        let label = if installed {
-            format!("{} (installed)", version.version_number)
-        } else {
-            version.version_number.clone()
-        };
         let selected_row = page.selected == Some(index);
+        let label = version.version_number.clone();
+        let mut row_content = row()
+            .key(format!("pack-release-content-{index}"))
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .child(
+                text(label)
+                    .font(type_::LABEL)
+                    .color(if installed { p.accent } else { p.text })
+                    .truncate(),
+            );
+        if installed {
+            row_content = row_content.child(ui::icon_pill_badge(
+                &crate::icons::CHECK,
+                "installed",
+                p.success,
+                p,
+            ));
+        }
         versions = versions.child(
             row()
                 .key(format!("pack-release-{index}"))
                 .role("button")
-                .label(label.clone())
+                .label(version.version_number.clone())
                 .w_full()
-                .h(28.0)
-                .px(8.0)
+                .h(34.0)
+                .px(9.0)
                 .center_y()
-                .radius(6.0)
+                .radius(10.0)
                 .fill(if selected_row {
                     p.selection
                 } else {
                     Color::TRANSPARENT
                 })
+                .border(
+                    1.0,
+                    if selected_row {
+                        p.accent.alpha(0.58)
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
                 .hover_fill(p.hover)
                 .press_fill(p.press)
+                .press_scale(0.98)
                 .on_press(move |s: &mut InstanceWin| {
                     if !s.managed_pack.busy {
                         s.managed_pack.selected = Some(index);
                     }
                 })
-                .child(
-                    text(label)
-                        .font(type_::LABEL)
-                        .color(if installed { p.accent } else { p.text })
-                        .truncate(),
-                ),
+                .child(row_content),
         );
     }
 
     let title = current
         .map(|pack| pack.name.clone())
         .unwrap_or_else(|| "Managed Pack".into());
-    let installed = current
-        .map(|pack| format!("Modrinth  •  Installed: {}", pack.version))
-        .unwrap_or_default();
-    let latest = page.versions.first().map(|version| {
-        if current.is_some_and(|pack| pack.version_id == version.id) {
-            format!("Latest upstream: {}  •  Up to date", version.version_number)
-        } else {
-            format!(
-                "Latest upstream: {}  •  Update available",
-                version.version_number
-            )
-        }
-    });
+    let installed_version = current
+        .map(|pack| pack.version.clone())
+        .unwrap_or_else(|| "unknown".into());
+    let latest = page.versions.first();
+    let up_to_date = current
+        .zip(latest)
+        .is_some_and(|(current, latest)| current.version_id == latest.id);
     let status = if running {
         "Close Minecraft before updating this pack.".to_owned()
     } else {
@@ -356,56 +377,126 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         .filter(|text| !text.is_empty())
         .unwrap_or("No changelog available.");
 
+    let mut summary_badges = row()
+        .key("managed-pack-summary-badges")
+        .gap(6.0)
+        .items_center()
+        .child(ui::icon_pill_badge(
+            &crate::icons::PACKAGE,
+            "Modrinth",
+            ui::hex_color("#1bd96a").unwrap_or(p.success),
+            p,
+        ))
+        .child(ui::pill_badge(
+            format!("installed {installed_version}"),
+            p.accent_secondary,
+            p,
+        ));
+    if let Some(latest) = latest {
+        summary_badges = summary_badges.child(ui::icon_pill_badge(
+            if up_to_date {
+                &crate::icons::CHECK
+            } else {
+                &crate::icons::SPARKLES
+            },
+            if up_to_date {
+                format!("up to date · {}", latest.version_number)
+            } else {
+                format!("update {} available", latest.version_number)
+            },
+            if up_to_date { p.success } else { p.warning },
+            p,
+        ));
+    }
+
     let mut content = col()
         .key("managed-pack-page")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .padding(16.0)
-        .gap(10.0)
-        .child(text(title).font(type_::TITLE).color(p.text).truncate())
-        .child(text(installed).font(type_::BODY).color(p.secondary_text));
-
-    if let Some(latest) = latest {
-        content = content.child(text(latest).font(type_::LABEL).color(p.muted_text));
-    }
-
-    content = content
+        .gap(12.0)
         .child(
-            row()
-                .key("managed-pack-actions")
-                .gap(8.0)
-                .child(ui::button(
-                    "refresh-managed-pack",
-                    "Refresh",
-                    p,
-                    !page.busy,
-                    refresh,
-                ))
-                .child(primary_button(
-                    "update-managed-pack",
-                    "Update Pack…",
-                    p,
-                    can_update,
-                    |s: &mut InstanceWin| {
-                        let page = &s.managed_pack;
-                        let Some(snapshot) = page.snapshot.clone() else {
-                            return;
-                        };
-                        let Some(version) = page
-                            .selected
-                            .and_then(|index| page.versions.get(index))
-                            .cloned()
-                        else {
-                            return;
-                        };
-                        if version.id != snapshot.pack.version_id {
-                            s.managed_pack.confirm = Some(ConfirmUpdate { snapshot, version });
-                        }
-                    },
-                )),
+            ui::elevated_card("managed-pack-summary", p)
+                .w_full()
+                .padding(16.0)
+                .gap(10.0)
+                .child(
+                    row()
+                        .key("managed-pack-title-row")
+                        .w_full()
+                        .gap(10.0)
+                        .items_center()
+                        .child(
+                            row()
+                                .key("managed-pack-icon")
+                                .size(46.0, 46.0)
+                                .center()
+                                .radius(14.0)
+                                .fill(p.accent.alpha(0.15))
+                                .border(1.0, p.accent.alpha(0.36))
+                                .child(rune::icon(&crate::icons::PACKAGE, 22.0).color(p.accent)),
+                        )
+                        .child(
+                            col()
+                                .key("managed-pack-title-text")
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(4.0)
+                                .child(text(title).font(type_::TITLE).color(p.text).truncate())
+                                .child(summary_badges),
+                        ),
+                )
+                .child(
+                    row()
+                        .key("managed-pack-actions")
+                        .gap(8.0)
+                        .items_center()
+                        .child(ui::button(
+                            "refresh-managed-pack",
+                            "Refresh",
+                            p,
+                            !page.busy,
+                            refresh,
+                        ))
+                        .child(ui::spectral_button(
+                            "update-managed-pack",
+                            Some(&crate::icons::DOWNLOAD),
+                            if page.busy {
+                                "Working…"
+                            } else {
+                                "Update Pack"
+                            },
+                            p,
+                            can_update,
+                            |s: &mut InstanceWin| {
+                                let page = &s.managed_pack;
+                                let Some(snapshot) = page.snapshot.clone() else {
+                                    return;
+                                };
+                                let Some(version) = page
+                                    .selected
+                                    .and_then(|index| page.versions.get(index))
+                                    .cloned()
+                                else {
+                                    return;
+                                };
+                                if version.id != snapshot.pack.version_id {
+                                    s.managed_pack.confirm =
+                                        Some(ConfirmUpdate { snapshot, version });
+                                }
+                            },
+                        ))
+                        .child(
+                            text(status)
+                                .font(type_::LABEL)
+                                .color(status_color)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        ),
+                ),
         )
-        .child(text(status).font(type_::LABEL).color(status_color))
         .child(
             row()
                 .key("managed-pack-details")
@@ -414,16 +505,21 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .min_h(0.0)
                 .gap(12.0)
                 .child(
-                    col()
-                        .key("managed-pack-versions")
-                        .w(190.0)
+                    ui::elevated_card("managed-pack-versions", p)
+                        .w(230.0)
                         .h_full()
                         .min_h(0.0)
-                        .gap(6.0)
+                        .padding(10.0)
+                        .gap(8.0)
                         .child(
-                            text("Pack versions")
-                                .font(type_::SECTION)
-                                .color(p.secondary_text),
+                            row()
+                                .key("managed-pack-versions-title")
+                                .gap(6.0)
+                                .items_center()
+                                .child(
+                                    rune::icon(&crate::icons::STAR, 14.0).color(p.accent_secondary),
+                                )
+                                .child(text("Pack versions").font(type_::SECTION).color(p.text)),
                         )
                         .child(
                             versions
@@ -434,17 +530,25 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         ),
                 )
                 .child(
-                    col()
-                        .key("managed-pack-changelog-column")
+                    ui::elevated_card("managed-pack-changelog-card", p)
                         .grow(1.0)
                         .min_w(0.0)
                         .h_full()
                         .min_h(0.0)
-                        .gap(6.0)
+                        .padding(12.0)
+                        .gap(8.0)
                         .child(
-                            text(changelog_title)
-                                .font(type_::SECTION)
-                                .color(p.secondary_text),
+                            row()
+                                .key("managed-pack-changelog-title-row")
+                                .gap(6.0)
+                                .items_center()
+                                .child(rune::icon(&crate::icons::SPARKLES, 14.0).color(p.accent))
+                                .child(
+                                    text(changelog_title)
+                                        .font(type_::SECTION)
+                                        .color(p.text)
+                                        .truncate(),
+                                ),
                         )
                         .child(
                             col()
@@ -452,10 +556,10 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                                 .grow(1.0)
                                 .min_h(0.0)
                                 .w_full()
-                                .padding(12.0)
-                                .fill(p.base)
-                                .border(1.0, p.border)
-                                .radius(8.0)
+                                .padding(10.0)
+                                .fill(p.base.alpha(if p.dark { 0.7 } else { 0.88 }))
+                                .border(1.0, p.border.alpha(0.72))
+                                .radius(10.0)
                                 .scroll(ScrollSpec::default())
                                 .child(changelog::render_changelog(changelog, p)),
                         ),
@@ -485,8 +589,9 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         true,
                         cancel_update,
                     ))
-                    .child(primary_button(
+                    .child(ui::spectral_button(
                         "confirm-pack-update",
+                        Some(&crate::icons::DOWNLOAD),
                         "Update Pack",
                         p,
                         true,
@@ -504,38 +609,4 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     }
 
     content
-}
-
-fn primary_button(
-    key: &'static str,
-    label: &'static str,
-    p: &Palette,
-    enabled: bool,
-    on_press: impl Fn(&mut InstanceWin) + 'static,
-) -> El {
-    let mut button = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .h(28.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled {
-            Color::WHITE
-        } else {
-            p.muted_text
-        }));
-    if enabled {
-        button = button
-            .fill(p.accent)
-            .hover_fill(p.accent.alpha(0.85))
-            .press_fill(p.accent.alpha(0.7))
-            .on_press(on_press);
-    } else {
-        button = button
-            .fill(p.panel.alpha(0.5))
-            .border(1.0, p.border.alpha(0.5));
-    }
-    button
 }

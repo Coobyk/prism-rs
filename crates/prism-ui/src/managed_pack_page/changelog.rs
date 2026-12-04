@@ -85,8 +85,9 @@ pub(super) fn render_changelog(source: &str, p: &Palette) -> El {
             LineKind::Body | LineKind::Bullet => type_::BODY,
         };
         let color = match kind {
-            LineKind::Heading(_) => p.text,
-            LineKind::Body | LineKind::Bullet => p.secondary_text,
+            LineKind::Heading(_) => p.accent_secondary,
+            LineKind::Body => p.secondary_text,
+            LineKind::Bullet => p.text,
         };
         let mut element = rich(inline.text, inline.spans)
             .key(format!("changelog-line-{line_index}"))

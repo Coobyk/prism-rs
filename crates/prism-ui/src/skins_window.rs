@@ -7,17 +7,16 @@
 
 mod previews;
 
+use crate::icons::{CHECK, IMAGE, PALETTE, PLUS, REFRESH, SPARKLES, TRASH, USER};
 use crate::state::{self, SharedHandle, TaskSlot};
 use crate::ui::{self, Palette};
 use prism_core::auth::AccountType;
-use prism_core::skins::{
-    MinecraftProfile, Skin, SkinClient, SkinError, SkinLibrary, SkinModel,
-};
+use prism_core::skins::{MinecraftProfile, Skin, SkinClient, SkinError, SkinLibrary, SkinModel};
 use prism_core::AccountList;
 use rune::tok::type_;
 use rune::{
-    col, el, row, text, text_input, AppSpec, Color, Cx, El, FileDialogOptions, Image,
-    ImageCache, Pixels, ScrollSpec, TextEdit, TextStyle, Tx, Waker,
+    col, el, row, text, text_input, AppSpec, Color, Cx, El, FileDialogOptions, Image, ImageCache,
+    Pixels, ScrollSpec, TextEdit, TextStyle, Tx, Waker,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -396,7 +395,11 @@ impl SkinsWin {
                         }
                     }
                 }
-                Ok::<_, String>(ProfileLoad { profile, download, capes })
+                Ok::<_, String>(ProfileLoad {
+                    profile,
+                    download,
+                    capes,
+                })
             }
             .await;
             *state::slot_lock(&slot) = Some(result);
@@ -433,9 +436,10 @@ impl SkinsWin {
                     }
                 }
                 let active = load.profile.skins.iter().find(|s| s.state == "ACTIVE");
-                let selected = self.skins().into_iter().find(|s| {
-                    active.is_some_and(|a| s.url.as_deref() == Some(a.url.as_str()))
-                });
+                let selected = self
+                    .skins()
+                    .into_iter()
+                    .find(|s| active.is_some_and(|a| s.url.as_deref() == Some(a.url.as_str())));
                 if let Some(skin) = selected {
                     let cape = load
                         .profile
@@ -459,9 +463,9 @@ impl SkinsWin {
     }
 
     fn import(&mut self, data: Download) {
-        if let Some(skin) = self.edit_library(|l| {
-            l.import_bytes(&data.name, &data.bytes, data.model, data.url)
-        }) {
+        if let Some(skin) =
+            self.edit_library(|l| l.import_bytes(&data.name, &data.bytes, data.model, data.url))
+        {
             self.select(skin.name);
         }
     }
@@ -570,10 +574,7 @@ impl SkinsWin {
         let change_cape = active_cape != skin.cape_id;
         let (path, id, file) = {
             let shared = state::lock(&self.shared);
-            let file = shared
-                .skins
-                .as_ref()
-                .and_then(|l| l.path(&skin.name).ok());
+            let file = shared.skins.as_ref().and_then(|l| l.path(&skin.name).ok());
             (shared.paths.accounts_file(), self.account_id.clone(), file)
         };
         let Some(file) = file else { return };
@@ -748,12 +749,73 @@ pub fn open_for(shared: &SharedHandle, account_id: &str) {
 
 fn heading(p: &Palette, text_value: &str) -> El {
     text(text_value)
-        .font(TextStyle::new(13.0, 600.0))
+        .font(TextStyle::new(13.0, 650.0))
         .color(p.text)
 }
 
-/// Radio-style row used for the model and cape pickers.
-#[allow(clippy::too_many_arguments)]
+/// Capsule toggle used by the Classic/Slim model picker.
+fn model_pill(
+    key: String,
+    label: &'static str,
+    checked: bool,
+    enabled: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut SkinsWin) + 'static,
+) -> El {
+    let fg = if checked {
+        p.on_accent
+    } else if enabled {
+        p.text
+    } else {
+        p.muted_text
+    };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(30.0)
+        .px(14.0)
+        .center()
+        .radius(999.0)
+        .child(text(label).font(type_::LABEL).color(fg));
+    if checked {
+        b = b
+            .fill(p.accent)
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [
+                    (0.0, p.accent_secondary),
+                    (0.55, p.accent),
+                    (1.0, p.accent_tertiary),
+                ],
+            )
+            .border_gradient(1.0, Color::WHITE.alpha(0.48), p.accent_tertiary.alpha(0.7))
+            .shadow(3.0, 14.0, p.accent.alpha(if p.dark { 0.28 } else { 0.15 }));
+    } else {
+        b = b
+            .fill(if enabled {
+                p.surface_glass
+            } else {
+                p.panel.alpha(0.45)
+            })
+            .border(
+                1.0,
+                if enabled {
+                    p.border
+                } else {
+                    p.border.alpha(0.45)
+                },
+            )
+            .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.48));
+    }
+    if enabled {
+        b = b.press_fill(p.press).press_scale(0.96).on_press(on_press);
+    }
+    b
+}
+
+/// Rounded cape row with a thumbnail, check mark and tactile press feedback.
 fn choice(
     key: String,
     label: String,
@@ -764,29 +826,35 @@ fn choice(
     p: &Palette,
     on_press: impl Fn(&mut SkinsWin) + 'static,
 ) -> El {
-    let dot = if checked {
-        el().size(8.0, 8.0).radius(4.0).fill(p.text)
-    } else {
-        el().size(0.0, 0.0)
-    };
     let mut b = row()
         .key(key)
         .role("radio")
         .label(label.clone())
-        .py(6.0)
+        .py(7.0)
         .px(10.0)
-        .gap(8.0)
-        .radius(6.0)
+        .gap(9.0)
+        .radius(10.0)
         .items_center()
-        .border(1.0, if checked { p.accent } else { p.strong_border })
-        .fill(if checked { p.selection } else { p.base })
+        .fill(if checked {
+            p.selection
+        } else {
+            p.surface_glass
+        })
         .child(
-            el()
-                .size(16.0, 16.0)
-                .radius(8.0)
-                .border(1.0, p.secondary_text)
+            el().size(18.0, 18.0)
+                .radius(999.0)
+                .fill(if checked {
+                    p.accent
+                } else {
+                    Color::TRANSPARENT
+                })
+                .border(1.0, if checked { p.accent } else { p.strong_border })
                 .center()
-                .child(dot),
+                .child(rune::icon(&CHECK, 11.0).color(if checked {
+                    p.on_accent
+                } else {
+                    Color::TRANSPARENT
+                })),
         )
         .children(thumb)
         .child(
@@ -797,13 +865,25 @@ fn choice(
                 .grow(1.0)
                 .min_w(0.0),
         );
+    if checked {
+        b = b
+            .border_gradient(1.0, p.accent.alpha(0.82), p.accent_tertiary.alpha(0.58))
+            .shadow(2.0, 10.0, p.accent.alpha(if p.dark { 0.18 } else { 0.09 }));
+    } else {
+        b = b.border(1.0, p.border);
+    }
     if grow {
         b = b.grow(1.0);
     } else {
         b = b.w_full();
     }
     if enabled {
-        b = b.hover_fill(p.hover).on_press(on_press);
+        b = b
+            .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.45))
+            .press_fill(p.press)
+            .press_scale(0.97)
+            .on_press(on_press);
     }
     b
 }
@@ -821,22 +901,224 @@ fn button_tx(
         .key(key)
         .role("button")
         .label(label.clone())
-        .h(28.0)
-        .px(10.0)
+        .h(30.0)
+        .px(11.0)
         .center()
-        .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .radius(10.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
     if enabled {
         b = b
-            .fill(p.panel)
+            .fill(p.surface_glass)
             .border(1.0, p.border)
             .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.5))
             .press_fill(p.press)
+            .press_scale(0.96)
             .on_press_tx(on_press);
     } else {
         b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
     }
     b
+}
+
+fn wardrobe_card(s: &SkinsWin, skin: &Skin, active: bool, interactive: bool, p: &Palette) -> El {
+    let name = skin.name.clone();
+    let preview = if let Some(image) = s.image(skin, true) {
+        el().size(52.0, 104.0)
+            .radius(9.0)
+            .clip_rounded(9.0)
+            .border(1.0, p.strong_border.alpha(0.7))
+            .fill(p.base)
+            .pixels(image.pixels())
+    } else {
+        el().size(52.0, 104.0)
+            .radius(9.0)
+            .clip_rounded(9.0)
+            .border(1.0, p.border)
+            .fill(p.base)
+            .center()
+            .child(rune::icon(&IMAGE, 22.0).color(p.muted_text))
+    };
+    let model = if skin.model == SkinModel::Slim {
+        "Slim"
+    } else {
+        "Classic"
+    };
+    let mut card = col()
+        .key(format!("wardrobe-card-{}", skin.name))
+        .role("button")
+        .label(skin.name.clone())
+        .w(102.0)
+        .padding(8.0)
+        .gap(7.0)
+        .items_center()
+        .radius(12.0)
+        .fill(if active {
+            p.surface_elevated
+        } else {
+            p.surface_glass
+        })
+        .press_scale(0.96)
+        .child(preview)
+        .child(
+            text(skin.name.clone())
+                .font(type_::LABEL)
+                .color(p.text)
+                .max_w(86.0)
+                .truncate(),
+        )
+        .child(ui::pill_badge(model, p.accent_secondary, p));
+    if active {
+        card = card
+            .border_gradient(1.5, p.accent, p.accent_tertiary)
+            .shadow(4.0, 18.0, p.accent.alpha(if p.dark { 0.3 } else { 0.16 }));
+    } else {
+        card = card
+            .border(1.0, p.border)
+            .hover_border(p.accent.alpha(0.55))
+            .hover_fill(p.hover.alpha(0.65))
+            .shadow(
+                2.0,
+                8.0,
+                p.shadow_color.alpha(if p.dark { 0.18 } else { 0.08 }),
+            );
+    }
+    if interactive {
+        card = card.on_press(move |s: &mut SkinsWin| {
+            if s.interactive() {
+                s.select(name.clone());
+            }
+        });
+    }
+    card
+}
+
+fn preview_stage(s: &SkinsWin, selected: Option<&Skin>, can_apply: bool, p: &Palette) -> El {
+    let mut stage = ui::elevated_card("skin-preview-stage", p)
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .items_center()
+        .radial_gradient(
+            [0.5, 0.06],
+            360.0,
+            [
+                (
+                    0.0,
+                    p.accent_secondary.alpha(if p.dark { 0.28 } else { 0.17 }),
+                ),
+                (0.55, p.accent.alpha(0.1)),
+                (1.0, Color::TRANSPARENT),
+            ],
+        )
+        .child(
+            row()
+                .key("preview-stage-heading")
+                .w_full()
+                .gap(9.0)
+                .center_y()
+                .child(
+                    el().size(30.0, 30.0)
+                        .radius(999.0)
+                        .fill(p.accent.alpha(0.16))
+                        .center()
+                        .child(rune::icon(&SPARKLES, 16.0).color(p.accent)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(heading(p, "Preview Stage"))
+                        .child(
+                            text("Front and back with the selected cape")
+                                .font(type_::LABEL)
+                                .color(p.secondary_text)
+                                .truncate(),
+                        ),
+                )
+                .children(selected.map(|skin| {
+                    ui::pill_badge(
+                        if skin.model == SkinModel::Slim {
+                            "Slim"
+                        } else {
+                            "Classic"
+                        },
+                        p.accent,
+                        p,
+                    )
+                })),
+        );
+
+    if let Some(skin) = selected {
+        if let Some(image) = s.image(skin, false) {
+            stage = stage.child(
+                col()
+                    .key("preview-stage-render")
+                    .gap(5.0)
+                    .items_center()
+                    .child(
+                        el().w(288.0)
+                            .h(256.0)
+                            .radius(14.0)
+                            .clip_rounded(14.0)
+                            .border_gradient(
+                                1.0,
+                                Color::WHITE.alpha(if p.dark { 0.2 } else { 0.42 }),
+                                p.strong_border.alpha(0.6),
+                            )
+                            .shadow(
+                                10.0,
+                                28.0,
+                                p.shadow_color.alpha(if p.dark { 0.34 } else { 0.16 }),
+                            )
+                            .pixels(image.pixels()),
+                    )
+                    .child(
+                        row()
+                            .w(288.0)
+                            .justify_between()
+                            .child(text("Front").font(type_::LABEL).color(p.secondary_text))
+                            .child(text("Back").font(type_::LABEL).color(p.secondary_text)),
+                    ),
+            );
+        } else {
+            stage = stage.child(
+                el().w_full().h(190.0).center().child(
+                    text("Preparing preview…")
+                        .font(type_::BODY)
+                        .color(p.secondary_text),
+                ),
+            );
+        }
+    } else {
+        stage = stage.child(
+            el().w_full().h(190.0).center().child(
+                col()
+                    .items_center()
+                    .gap(7.0)
+                    .child(rune::icon(&IMAGE, 30.0).color(p.accent_secondary))
+                    .child(
+                        text("Select a wardrobe card")
+                            .font(type_::SECTION)
+                            .color(p.text),
+                    )
+                    .child(
+                        text("Your skin and cape preview will appear here.")
+                            .font(type_::BODY)
+                            .color(p.secondary_text),
+                    ),
+            ),
+        );
+    }
+
+    if can_apply {
+        stage = stage.child(text("Ready to wear").font(type_::LABEL).color(p.success));
+    }
+    stage
 }
 
 pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
@@ -863,97 +1145,109 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
     let busy = s.busy || removed || !library_loaded;
     let selected = s.selected_skin();
     let interactive = s.interactive();
+    let has_selection = selected.is_some();
+    let can_apply = interactive && has_selection && s.profile.is_some();
 
-    // -- skin library list ------------------------------------------------------
-    let mut list = col()
-        .key("skin-list")
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(4.0)
-        .scroll(ScrollSpec::default());
-    for (i, skin) in skins.iter().enumerate() {
-        let active = s.selected.as_ref() == Some(&skin.name);
-        let mut row_el = row()
-            .key(format!("skin-{i}"))
-            .w_full()
-            .py(6.0)
-            .px(8.0)
-            .gap(8.0)
-            .radius(6.0)
-            .fill(if active { p.selection } else { Color::TRANSPARENT })
-            .hover_fill(p.hover);
-        if interactive {
-            let name = skin.name.clone();
-            row_el = row_el.on_press(move |s: &mut SkinsWin| {
-                if s.interactive() {
-                    s.select(name.clone());
-                }
-            });
-        }
-        if let Some(image) = s.image(skin, true) {
-            row_el = row_el.child(el().w(32.0).h(64.0).pixels(image.pixels()));
-        }
-        list = list.child(row_el.child(
-            text(skin.name.clone())
-                .font(type_::BODY)
-                .color(p.text)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+    // -- tactile wardrobe grid --------------------------------------------------
+    let mut grid = row()
+        .key("skin-wardrobe-grid")
+        .w_full()
+        .flex_wrap()
+        .gap(10.0);
+    for skin in &skins {
+        grid = grid.child(wardrobe_card(
+            s,
+            skin,
+            s.selected.as_ref() == Some(&skin.name),
+            interactive,
+            &p,
         ));
     }
+    let mut library_scroll = col()
+        .key("skin-library-scroll")
+        .scroll(ScrollSpec::default())
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full();
+    library_scroll = if skins.is_empty() {
+        library_scroll.child(
+            col()
+                .key("skin-library-empty")
+                .w_full()
+                .padding(18.0)
+                .gap(7.0)
+                .items_center()
+                .child(rune::icon(&IMAGE, 28.0).color(p.accent_secondary))
+                .child(text("Wardrobe empty").font(type_::SECTION).color(p.text))
+                .child(
+                    text("Import a PNG, URL or player skin below.")
+                        .font(type_::BODY)
+                        .color(p.secondary_text),
+                ),
+        )
+    } else {
+        library_scroll.child(grid)
+    };
 
-    let library_panel = col()
-        .key("skin-library")
-        .w(300.0)
+    let library_panel = ui::elevated_card("skin-library", &p)
+        .w(352.0)
         .h_full()
         .min_h(0.0)
         .padding(12.0)
-        .gap(8.0)
-        .fill(p.panel)
-        .radius(8.0)
-        .child(heading(&p, "Skin Library"))
-        .child(list.shrink().min_h(0.0));
+        .gap(10.0)
+        .child(
+            row()
+                .key("skin-library-heading")
+                .w_full()
+                .gap(9.0)
+                .center_y()
+                .child(
+                    el().size(30.0, 30.0)
+                        .radius(999.0)
+                        .fill(p.accent_secondary.alpha(0.15))
+                        .center()
+                        .child(rune::icon(&PALETTE, 16.0).color(p.accent_secondary)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(heading(&p, "Wardrobe"))
+                        .child(
+                            text("Choose a skin silhouette")
+                                .font(type_::LABEL)
+                                .color(p.secondary_text)
+                                .truncate(),
+                        ),
+                )
+                .child(ui::pill_badge(
+                    format!("{} skins", skins.len()),
+                    p.accent_secondary,
+                    &p,
+                )),
+        )
+        .child(library_scroll);
 
-    // -- detail pane ------------------------------------------------------------
+    // -- preview stage and outfit controls --------------------------------------
     let mut detail = col()
         .key("skin-details")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
-        .padding(16.0)
         .gap(12.0)
-        .fill(p.panel)
-        .radius(8.0)
-        .items_center()
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .child(preview_stage(s, selected.as_ref(), can_apply, &p));
 
     if let Some(skin) = &selected {
-        if let Some(image) = s.image(skin, false) {
-            detail = detail.child(
-                col()
-                    .gap(4.0)
-                    .child(el().w(288.0).h(256.0).pixels(image.pixels()))
-                    .child(
-                        row()
-                            .gap(32.0)
-                            .child(col().w(128.0).center().child(text("Front").color(p.secondary_text)))
-                            .child(col().w(128.0).center().child(text("Back").color(p.secondary_text))),
-                    ),
-            );
-        }
-        // Model picker.
         let skin_name = skin.name.clone();
-        let mut models = row().gap(8.0);
+        let mut models = row().key("skin-model-pills").gap(8.0);
         for (label, model) in [("Classic", SkinModel::Classic), ("Slim", SkinModel::Slim)] {
             let name = skin_name.clone();
-            models = models.child(choice(
+            models = models.child(model_pill(
                 format!("model-{label}"),
-                label.to_string(),
+                label,
                 skin.model == model,
                 interactive,
-                true,
-                None,
                 &p,
                 move |s: &mut SkinsWin| {
                     if s.ready() {
@@ -962,26 +1256,15 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
                 },
             ));
         }
-        detail = detail.child(
-            col()
-                .w_full()
-                .max_w(400.0)
-                .gap(8.0)
-                .child(heading(&p, "Model"))
-                .child(models),
-        );
-        // Cape picker.
-        let mut capes: Vec<(String, String, String)> = vec![(
-            String::new(),
-            "No Cape".to_string(),
-            String::new(),
-        )];
+
+        let mut capes: Vec<(String, String, String)> =
+            vec![(String::new(), "No Cape".to_string(), String::new())];
         if let Some(profile) = &s.profile {
             for cape in &profile.capes {
                 capes.push((cape.id.clone(), cape.alias.clone(), cape.url.clone()));
             }
         }
-        let mut cape_list = col().w_full().gap(4.0);
+        let mut cape_list = col().w_full().gap(5.0);
         for (i, (cape_id, alias, url)) in capes.into_iter().enumerate() {
             let name = skin.name.clone();
             let thumb = if cape_id.is_empty() {
@@ -1006,185 +1289,290 @@ pub fn view(s: &SkinsWin, cx: &mut Cx<SkinsWin>) -> El {
                 },
             ));
         }
+
         detail = detail.child(
-            col()
+            ui::elevated_card("skin-outfit-controls", &p)
                 .w_full()
-                .max_w(400.0)
-                .gap(8.0)
-                .pt(4.0)
-                .child(heading(&p, "Cape"))
-                .child(cape_list),
-        );
-    } else {
-        detail = detail.child(
-            text("Select or import a skin")
-                .font(type_::BODY)
-                .color(p.secondary_text),
+                .padding(14.0)
+                .gap(12.0)
+                .child(
+                    row()
+                        .key("skin-model-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .flex_wrap()
+                        .child(heading(&p, "Model"))
+                        .child(models)
+                        .child(el().grow(1.0))
+                        .child(ui::spectral_button(
+                            "skin-apply",
+                            Some(&CHECK),
+                            "Apply Skin",
+                            &p,
+                            can_apply,
+                            |s: &mut SkinsWin| s.apply(false),
+                        )),
+                )
+                .child(
+                    col()
+                        .key("skin-cape-section")
+                        .w_full()
+                        .gap(7.0)
+                        .child(heading(&p, "Cape"))
+                        .child(cape_list),
+                ),
         );
     }
 
-    // -- bottom controls ---------------------------------------------------------
+    // -- root chrome, status and import/library controls -------------------------
     let mut panel = col()
         .key("skins-panel")
         .w_full()
         .h_full()
-        .padding(16.0)
-        .gap(12.0)
         .fill(p.window)
+        .child(ui::ambient_prism_backdrop("skins-ambient", &p, None))
         .child(
-            text("Manage Skins")
-                .font(TextStyle::new(20.0, 600.0))
-                .color(p.text),
+            row()
+                .key("skins-header")
+                .w_full()
+                .px(16.0)
+                .pt(14.0)
+                .pb(10.0)
+                .gap(12.0)
+                .center_y()
+                .child(
+                    el().size(38.0, 38.0)
+                        .radius(13.0)
+                        .fill(p.accent.alpha(0.16))
+                        .border(1.0, p.accent.alpha(0.34))
+                        .center()
+                        .child(rune::icon(&PALETTE, 19.0).color(p.accent)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text("Skins Wardrobe")
+                                .font(TextStyle::new(20.0, 700.0))
+                                .color(p.text),
+                        )
+                        .child(
+                            text("Dress up your Microsoft player profile.")
+                                .font(type_::LABEL)
+                                .color(p.secondary_text)
+                                .truncate(),
+                        ),
+                )
+                .children(if busy {
+                    Some(ui::spectral_progress_pill(
+                        if removed { "Unavailable" } else { "Working" },
+                        if removed { p.danger } else { p.accent },
+                        &p,
+                    ))
+                } else {
+                    None
+                }),
         );
-    if busy {
-        panel = panel.child(
-            text("Loading / working…")
-                .font(type_::BODY)
-                .color(p.secondary_text),
-        );
-    }
+
     if removed {
         panel = panel.child(
             text("This Microsoft account has been removed. Close this window.")
+                .key("skin-removed")
                 .font(type_::BODY)
-                .color(p.danger),
+                .color(p.danger)
+                .px(16.0)
+                .pb(4.0),
         );
     }
     if let Some(error) = &s.error {
         panel = panel.child(
             text(error.clone())
+                .key("skin-error")
                 .font(type_::BODY)
-                .color(p.danger),
+                .color(p.danger)
+                .px(16.0)
+                .pb(4.0)
+                .wrap(),
         );
     }
     if let Some(notice) = &s.notice {
-        panel = panel.child(text(notice.clone()).font(type_::BODY).color(p.text));
+        panel = panel.child(
+            text(notice.clone())
+                .key("skin-notice")
+                .font(type_::BODY)
+                .color(p.success)
+                .px(16.0)
+                .pb(4.0),
+        );
     }
+
     panel = panel.child(
         row()
             .key("skin-body")
             .grow(1.0)
             .min_h(0.0)
-            .gap(16.0)
+            .w_full()
+            .px(16.0)
+            .gap(14.0)
             .child(library_panel)
             .child(detail),
     );
 
-    // Import row.
-    panel = panel.child(
-        col()
-            .key("skin-import")
-            .gap(6.0)
-            .child(
-                text("Import from URL or username")
-                    .font(type_::LABEL)
-                    .color(p.text),
-            )
-            .child(
-                row()
-                    .gap(8.0)
-                    .items_center()
-                    .child(
-                        text_input(&s.source, type_::BODY)
-                            .key("skin-source")
-                            .label("Skin URL or username")
-                            .single_line()
-                            .placeholder("Skin URL or Minecraft username", p.muted_text)
-                            .color(p.text)
-                            .on_edit(|s: &mut SkinsWin| &mut s.source)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(ui::button("skin-url", "URL", &p, interactive, |s: &mut SkinsWin| {
-                        s.import_remote(false)
-                    }))
-                    .child(ui::button("skin-user", "Username", &p, interactive, |s: &mut SkinsWin| {
-                        s.import_remote(true)
-                    })),
-            ),
-    );
-
-    // Selected-skin name row.
-    let has_selection = selected.is_some();
-    panel = panel.child(
-        col()
-            .key("skin-name")
-            .gap(6.0)
-            .child(
-                text("Selected skin name")
-                    .font(type_::LABEL)
-                    .color(p.text),
-            )
-            .child(
-                row()
-                    .gap(8.0)
-                    .items_center()
-                    .child(
-                        text_input(&s.name, type_::BODY)
-                            .key("skin-name-input")
-                            .label("Selected skin name")
-                            .single_line()
-                            .placeholder("Skin name", p.muted_text)
-                            .color(p.text)
-                            .on_edit(|s: &mut SkinsWin| &mut s.name)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(ui::button("skin-rename", "Rename", &p, interactive && has_selection, |s: &mut SkinsWin| {
-                        s.rename()
-                    }))
-                    .child(ui::button(
-                        "skin-delete",
-                        if s.confirm_delete { "Confirm Delete" } else { "Delete" },
-                        &p,
-                        interactive && has_selection,
-                        |s: &mut SkinsWin| s.delete(),
-                    )),
-            ),
-    );
-
-    if s.confirm_delete {
-        panel = panel.child(
+    let controls = ui::elevated_card("skin-controls", &p)
+        .w_full()
+        .mx(16.0)
+        .my(10.0)
+        .padding(11.0)
+        .gap(9.0)
+        .child(
             row()
+                .key("skin-import")
+                .w_full()
                 .gap(8.0)
                 .items_center()
                 .child(
-                    text("Permanently delete the selected skin?")
-                        .font(type_::BODY)
-                        .color(p.text),
+                    text_input(&s.source, type_::BODY)
+                        .key("skin-source")
+                        .label("Skin URL or username")
+                        .single_line()
+                        .placeholder("Skin URL or Minecraft username", p.muted_text)
+                        .color(p.text)
+                        .fill(p.surface_glass)
+                        .h(32.0)
+                        .px(9.0)
+                        .radius(10.0)
+                        .border(1.0, p.border)
+                        .on_edit(|s: &mut SkinsWin| &mut s.source)
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
-                .child(ui::button("skin-keep", "Keep Skin", &p, interactive, |s: &mut SkinsWin| {
-                    s.confirm_delete = false;
-                })),
-        );
-    }
+                .child(ui::icon_button(
+                    "skin-url",
+                    &PLUS,
+                    "URL",
+                    &p,
+                    interactive,
+                    |s: &mut SkinsWin| s.import_remote(false),
+                ))
+                .child(ui::icon_button(
+                    "skin-user",
+                    &USER,
+                    "Username",
+                    &p,
+                    interactive,
+                    |s: &mut SkinsWin| s.import_remote(true),
+                )),
+        )
+        .child(
+            row()
+                .key("skin-name")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text_input(&s.name, type_::BODY)
+                        .key("skin-name-input")
+                        .label("Selected skin name")
+                        .single_line()
+                        .placeholder("Selected skin name", p.muted_text)
+                        .color(p.text)
+                        .fill(p.surface_glass)
+                        .h(32.0)
+                        .px(9.0)
+                        .radius(10.0)
+                        .border(1.0, p.border)
+                        .on_edit(|s: &mut SkinsWin| &mut s.name)
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(ui::button(
+                    "skin-rename",
+                    "Rename",
+                    &p,
+                    interactive && has_selection,
+                    |s: &mut SkinsWin| s.rename(),
+                ))
+                .child(ui::danger_button(
+                    "skin-delete",
+                    Some(&TRASH),
+                    if s.confirm_delete {
+                        "Confirm"
+                    } else {
+                        "Delete"
+                    },
+                    &p,
+                    interactive && has_selection,
+                    |s: &mut SkinsWin| s.delete(),
+                )),
+        )
+        .children(if s.confirm_delete {
+            Some(
+                row()
+                    .key("skin-delete-confirm")
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        text("Permanently delete the selected skin?")
+                            .font(type_::LABEL)
+                            .color(p.text),
+                    )
+                    .child(ui::button(
+                        "skin-keep",
+                        "Keep Skin",
+                        &p,
+                        interactive,
+                        |s: &mut SkinsWin| {
+                            s.confirm_delete = false;
+                        },
+                    )),
+            )
+        } else {
+            None
+        });
+    panel = panel.child(controls);
 
-    // Footer buttons.
-    panel = panel.child(
+    panel.child(
         row()
             .key("skin-footer")
-            .pt(4.0)
+            .w_full()
+            .px(16.0)
+            .pb(14.0)
             .gap(8.0)
             .items_center()
-            .child(button_tx("skin-file", "Import File…", &p, interactive, |s, tx| {
-                s.import_file(tx)
-            }))
-            .child(ui::button("skin-folder", "Open Folder", &p, interactive, |s: &mut SkinsWin| {
-                s.open_folder()
-            }))
+            .child(button_tx(
+                "skin-file",
+                "Import File…",
+                &p,
+                interactive,
+                |s, tx| s.import_file(tx),
+            ))
+            .child(ui::button(
+                "skin-folder",
+                "Open Folder",
+                &p,
+                interactive,
+                |s: &mut SkinsWin| s.open_folder(),
+            ))
             .child(el().grow(1.0))
-            .child(ui::button("skin-reload", "Refresh Profile", &p, interactive, |s: &mut SkinsWin| {
-                s.load_profile()
-            }))
-            .child(ui::button("skin-apply", "Apply", &p, interactive && has_selection && s.profile.is_some(), |s: &mut SkinsWin| {
-                s.apply(false)
-            }))
-            .child(ui::button("skin-ok", "OK", &p, interactive && has_selection && s.profile.is_some(), |s: &mut SkinsWin| {
-                s.apply(true)
-            }))
+            .child(ui::icon_button(
+                "skin-reload",
+                &REFRESH,
+                "Refresh Profile",
+                &p,
+                interactive,
+                |s: &mut SkinsWin| s.load_profile(),
+            ))
+            .child(ui::button(
+                "skin-ok",
+                "Apply & Close",
+                &p,
+                can_apply,
+                |s: &mut SkinsWin| s.apply(true),
+            ))
             .child(button_tx("skin-cancel", "Cancel", &p, !s.busy, |_s, tx| {
                 tx.close_window()
             })),
-    );
-    panel
+    )
 }

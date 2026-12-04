@@ -10,7 +10,7 @@ use rune::{col, row, text, El, ScrollSpec};
 use std::sync::Arc;
 
 use super::browser::{complete_instance_install, icon_override, installing_toast};
-use super::widgets::{check_row, chip, empty_note, plain};
+use super::widgets::{self, check_row, chip, empty_note, plain};
 use super::{create_mut, suggest_name, CreateInstance};
 
 const PACKS_SHOWN: usize = 50;
@@ -214,7 +214,11 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         )
         .child(ui::button(
             "wizard-atl-refresh",
-            if loading_list { "Loading…" } else { "Refresh" },
+            if loading_list {
+                "Loading…"
+            } else {
+                "Refresh"
+            },
             p,
             !loading_list,
             load_list,
@@ -225,16 +229,23 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .w(250.0)
         .h_full()
         .min_h(0.0)
-        .padding(4.0)
-        .gap(2.0)
-        .fill(p.base)
-        .radius(8.0)
+        .padding(7.0)
+        .gap(6.0)
+        .fill(p.surface_glass)
+        .border(1.0, p.border.alpha(0.7))
+        .radius(14.0)
+        .shadow(
+            4.0,
+            16.0,
+            p.shadow_color.alpha(if p.dark { 0.18 } else { 0.07 }),
+        )
         .scroll(ScrollSpec::default());
     for (index, pack) in filtered.iter().take(PACKS_SHOWN).enumerate() {
         let Some(version) = pack.versions.first().map(|release| release.version.clone()) else {
             continue;
         };
         let pack_click = pack.clone();
+        let version_label = version.clone();
         let selected = d.platforms.atl_selected.as_deref() == Some(pack.name.as_str());
         let title = pack.name.clone();
         list = list.child(
@@ -243,32 +254,81 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 .role("button")
                 .label(title.clone())
                 .w_full()
-                .h(30.0)
                 .px(8.0)
+                .py(7.0)
+                .gap(8.0)
                 .center_y()
-                .radius(5.0)
-                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.hover)
+                .radius(13.0)
+                .fill(if selected {
+                    ui::accent_for_tag("fabric", p).alpha(if p.dark { 0.22 } else { 0.13 })
+                } else {
+                    p.surface_elevated.alpha(if p.dark { 0.78 } else { 0.92 })
+                })
+                .border(
+                    1.0,
+                    if selected {
+                        ui::accent_for_tag("fabric", p).alpha(0.76)
+                    } else {
+                        p.border.alpha(0.68)
+                    },
+                )
+                .hover_fill(ui::accent_for_tag("fabric", p).alpha(if p.dark { 0.15 } else { 0.08 }))
+                .hover_border(ui::accent_for_tag("fabric", p).alpha(0.48))
+                .press_scale(0.98)
+                .shadow(
+                    2.0,
+                    if selected { 12.0 } else { 6.0 },
+                    if selected {
+                        ui::accent_for_tag("fabric", p).alpha(if p.dark { 0.24 } else { 0.13 })
+                    } else {
+                        p.shadow_color.alpha(if p.dark { 0.15 } else { 0.06 })
+                    },
+                )
                 .on_press(move |s: &mut MainWin| {
                     select_pack(s, pack_click.clone(), version.clone());
                 })
+                .child(widgets::pack_icon(
+                    title
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_else(|| "A".into()),
+                    &title,
+                    ui::accent_for_tag("fabric", p),
+                    42.0,
+                    p,
+                ))
                 .child(
-                    text(title)
-                        .font(type_::LABEL)
-                        .color(p.text)
+                    col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .truncate(),
-                ),
+                        .gap(3.0)
+                        .child(text(title).font(type_::LABEL).color(p.text).truncate())
+                        .child(
+                            text(format!("{} versions", pack.versions.len()))
+                                .font(type_::MONO_CAPTION)
+                                .color(p.muted_text)
+                                .truncate(),
+                        ),
+                )
+                .child(ui::pill_badge(
+                    version_label,
+                    ui::accent_for_tag("fabric", p),
+                    p,
+                )),
         );
     }
     if filtered.len() > PACKS_SHOWN {
         list = list.child(
-            text(format!("Showing {} of {} packs", PACKS_SHOWN, filtered.len()))
-                .key("wizard-atl-more-note")
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text)
-                .padding(8.0),
+            text(format!(
+                "Showing {} of {} packs",
+                PACKS_SHOWN,
+                filtered.len()
+            ))
+            .key("wizard-atl-more-note")
+            .font(type_::MONO_CAPTION)
+            .color(p.muted_text)
+            .padding(8.0),
         );
     }
     if filtered.is_empty() && !loading_list {
@@ -292,9 +352,8 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
     });
     let manifest = current_manifest(d);
     let manifest_error = manifest_error(d);
-    let loading_manifest = d.platforms.atl_selected.is_some()
-        && manifest.is_none()
-        && manifest_error.is_none();
+    let loading_manifest =
+        d.platforms.atl_selected.is_some() && manifest.is_none() && manifest_error.is_none();
 
     let mut detail = col()
         .key("wizard-atl-detail")
@@ -302,53 +361,72 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .padding(12.0)
-        .gap(8.0)
-        .fill(p.base)
-        .radius(8.0)
+        .padding(14.0)
+        .gap(9.0)
+        .fill(p.surface_elevated)
+        .gradient(
+            p.surface_elevated
+                .mix(rune::Color::WHITE, if p.dark { 0.035 } else { 0.07 }),
+            p.surface_elevated,
+        )
+        .border(1.0, p.strong_border.alpha(0.72))
+        .radius(15.0)
+        .shadow(
+            6.0,
+            22.0,
+            p.shadow_color.alpha(if p.dark { 0.28 } else { 0.12 }),
+        )
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = selected_pack {
-        detail = detail
-            .child(text(pack.name.clone()).font(type_::TITLE).color(p.text).wrap())
-            .child(
-                col()
-                    .key("wizard-atl-description")
-                    .max_h(100.0)
-                    .w_full()
-                    .padding(8.0)
-                    .fill(p.panel)
-                    .radius(6.0)
-                    .scroll(ScrollSpec::default())
-                    .child(
-                        text(plain(&pack.description))
-                            .font(type_::BODY)
-                            .color(p.text)
-                            .wrap(),
-                    ),
-            )
-            .child(text("Version").font(type_::SECTION).color(p.secondary_text))
-            .child(
-                row()
-                    .key("wizard-atl-versions")
-                    .w_full()
-                    .gap(6.0)
-                    .flex_wrap()
-                    .children(pack.versions.iter().take(18).enumerate().map(|(index, release)| {
-                        let version = release.version.clone();
-                        let pack_click = pack.clone();
-                        chip(
-                            format!("wizard-atl-version-{index}"),
-                            version.clone(),
-                            d.platforms.atl_version.as_deref() == Some(version.as_str()),
-                            !loading_manifest,
-                            p,
-                            move |s: &mut MainWin| {
-                                select_pack(s, pack_click.clone(), version.clone());
+        detail =
+            detail
+                .child(
+                    text(pack.name.clone())
+                        .font(type_::TITLE)
+                        .color(p.text)
+                        .wrap(),
+                )
+                .child(
+                    col()
+                        .key("wizard-atl-description")
+                        .max_h(100.0)
+                        .w_full()
+                        .padding(8.0)
+                        .fill(p.panel)
+                        .radius(6.0)
+                        .scroll(ScrollSpec::default())
+                        .child(
+                            text(plain(&pack.description))
+                                .font(type_::BODY)
+                                .color(p.text)
+                                .wrap(),
+                        ),
+                )
+                .child(text("Version").font(type_::SECTION).color(p.secondary_text))
+                .child(
+                    row()
+                        .key("wizard-atl-versions")
+                        .w_full()
+                        .gap(6.0)
+                        .flex_wrap()
+                        .children(pack.versions.iter().take(18).enumerate().map(
+                            |(index, release)| {
+                                let version = release.version.clone();
+                                let pack_click = pack.clone();
+                                chip(
+                                    format!("wizard-atl-version-{index}"),
+                                    version.clone(),
+                                    d.platforms.atl_version.as_deref() == Some(version.as_str()),
+                                    !loading_manifest,
+                                    p,
+                                    move |s: &mut MainWin| {
+                                        select_pack(s, pack_click.clone(), version.clone());
+                                    },
+                                )
                             },
-                        )
-                    })),
-            );
+                        )),
+                );
         if let Some(manifest) = manifest {
             let optional_mods: Vec<_> = manifest
                 .mods
@@ -398,7 +476,8 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                         detail = detail.child(mods);
                     }
                     Err(error) => {
-                        detail = detail.child(text(error).font(type_::LABEL).color(p.danger).wrap());
+                        detail =
+                            detail.child(text(error).font(type_::LABEL).color(p.danger).wrap());
                     }
                 }
             }

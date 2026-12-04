@@ -448,7 +448,9 @@ fn validate_library(value: &Value) -> io::Result<()> {
     if !(3..=4).contains(&parts.len())
         || parts.iter().any(|part| version_id(part).is_err())
         || parts[0].split('.').any(str::is_empty)
-        || !meta::maven_path(name).components().all(|part| matches!(part, std::path::Component::Normal(_)))
+        || !meta::maven_path(name)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
     {
         return Err(invalid("Invalid library Maven name"));
     }
@@ -522,14 +524,20 @@ fn validate_library(value: &Value) -> io::Result<()> {
     }
     for key in ["url", "MMC-absoluteUrl"] {
         if let Some(url) = value.get(key) {
-            validate_download(&serde_json::json!({"url":url,"sha1":value["downloads"]["artifact"]["sha1"]}))?;
+            validate_download(
+                &serde_json::json!({"url":url,"sha1":value["downloads"]["artifact"]["sha1"]}),
+            )?;
         }
     }
     if let (Some(repo), Some(natives)) = (value.get("url"), value["natives"].as_object()) {
         for classifier in natives.values().filter_map(Value::as_str) {
             for arch in ["32", "64"] {
                 let classifier = classifier.replace("${arch}", arch);
-                if value["downloads"]["classifiers"].get(&classifier).and_then(Value::as_object).is_none() {
+                if value["downloads"]["classifiers"]
+                    .get(&classifier)
+                    .and_then(Value::as_object)
+                    .is_none()
+                {
                     validate_download(&serde_json::json!({"url":repo}))?;
                 }
             }
@@ -540,17 +548,21 @@ fn validate_library(value: &Value) -> io::Result<()> {
 
 fn validate_download(artifact: &Value) -> io::Result<()> {
     let sha1 = artifact.get("sha1").filter(|value| !value.is_null());
-    let hashed = sha1.and_then(Value::as_str).is_some_and(|hash| {
-        hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    });
+    let hashed = sha1
+        .and_then(Value::as_str)
+        .is_some_and(|hash| hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
     if sha1.is_some() && !hashed {
         return Err(invalid("Download sha1 must contain 40 hexadecimal digits"));
     }
     if let Some(url) = artifact.get("url") {
-        let url = url.as_str().and_then(|url| reqwest::Url::parse(url).ok())
+        let url = url
+            .as_str()
+            .and_then(|url| reqwest::Url::parse(url).ok())
             .ok_or_else(|| invalid("Invalid download URL"))?;
         if url.scheme() != "https" && !(url.scheme() == "http" && hashed) {
-            return Err(invalid("Component downloads require HTTPS or HTTP with a SHA-1 checksum"));
+            return Err(invalid(
+                "Component downloads require HTTPS or HTTP with a SHA-1 checksum",
+            ));
         }
     }
     Ok(())
@@ -657,8 +669,18 @@ mod tests {
 
     #[test]
     fn maven_coordinates_cannot_escape_the_library_root() {
-        for name in [".evil:lib:1", "..evil:lib:1", "a..b:lib:1", "a.:lib:1", "/evil:lib:1", "a:../lib:1", "a:lib:../1", "C:\\evil:lib:1"] {
-            let document = parse(json!({"uid":"test","formatVersion":1,"libraries":[{"name":name}]})).unwrap();
+        for name in [
+            ".evil:lib:1",
+            "..evil:lib:1",
+            "a..b:lib:1",
+            "a.:lib:1",
+            "/evil:lib:1",
+            "a:../lib:1",
+            "a:lib:../1",
+            "C:\\evil:lib:1",
+        ] {
+            let document =
+                parse(json!({"uid":"test","formatVersion":1,"libraries":[{"name":name}]})).unwrap();
             assert!(document.validate_launch().is_err(), "{name}");
         }
         for name in ["org.example:lib:1.0", "org.example:lib:1:natives-linux"] {
@@ -672,13 +694,22 @@ mod tests {
             for (url, sha1, allowed) in [
                 ("https://example.invalid/a.jar", Value::Null, true),
                 ("http://example.invalid/a.jar", Value::Null, false),
-                ("http://example.invalid/a.jar", json!("0123456789012345678901234567890123456789"), true),
+                (
+                    "http://example.invalid/a.jar",
+                    json!("0123456789012345678901234567890123456789"),
+                    true,
+                ),
                 ("http://example.invalid/a.jar", json!("bad"), false),
                 ("file:///a.jar", Value::Null, false),
             ] {
                 let mut document = json!({"uid":"test","formatVersion":1});
-                document[field] = json!([{"name":"a:b:1","downloads":{"artifact":{"url":url,"sha1":sha1}}}]);
-                assert_eq!(parse(document).unwrap().validate_launch().is_ok(), allowed, "{field}: {url}");
+                document[field] =
+                    json!([{"name":"a:b:1","downloads":{"artifact":{"url":url,"sha1":sha1}}}]);
+                assert_eq!(
+                    parse(document).unwrap().validate_launch().is_ok(),
+                    allowed,
+                    "{field}: {url}"
+                );
             }
         }
     }
@@ -701,10 +732,16 @@ mod tests {
         let linux = document["libraries"][0]["downloads"]["classifiers"]["natives-linux"].take();
         assert!(parse(document.clone()).unwrap().validate_launch().is_err());
         document["libraries"][0]["downloads"]["classifiers"]["natives-linux"] = linux;
-        document["libraries"][0]["downloads"]["classifiers"]["natives-windows"].as_object_mut().unwrap().remove("sha1");
+        document["libraries"][0]["downloads"]["classifiers"]["natives-windows"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sha1");
         assert!(parse(document.clone()).unwrap().validate_launch().is_err());
         document["libraries"][0]["url"] = json!("https://example.invalid/repo");
-        document["libraries"][0]["downloads"].as_object_mut().unwrap().remove("classifiers");
+        document["libraries"][0]["downloads"]
+            .as_object_mut()
+            .unwrap()
+            .remove("classifiers");
         parse(document).unwrap().validate_launch().unwrap();
     }
 
@@ -716,8 +753,14 @@ mod tests {
         for root in [Path::new("/instance-a"), Path::new("/instance-b")] {
             let mut profile = LaunchProfile::default();
             document.apply(&mut profile, root).unwrap();
-            for artifact in profile.libraries.iter().chain(profile.component_artifacts.iter()) {
-                assert!(artifact.path.starts_with(root.join("libraries/.component-cache")));
+            for artifact in profile
+                .libraries
+                .iter()
+                .chain(profile.component_artifacts.iter())
+            {
+                assert!(artifact
+                    .path
+                    .starts_with(root.join("libraries/.component-cache")));
                 assert!(artifact.url.is_some());
             }
         }

@@ -3,7 +3,10 @@
 
 use crate::launch::MSA_CLIENT_ID;
 use serde::{Deserialize, Serialize};
-use std::{io::{self, Write}, path::{Path, PathBuf}};
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -104,7 +107,8 @@ impl AccountList {
         let Some(account) = self.active_account().cloned() else {
             return Ok(None);
         };
-        self.session_for_identity_with(path, account, now, refresh).await
+        self.session_for_identity_with(path, account, now, refresh)
+            .await
     }
 
     async fn session_for_identity_with<F, Fut>(
@@ -211,7 +215,8 @@ impl AccountList {
             expires_at: 0,
             skin_url: None,
         };
-        self.accounts.retain(|a| !(a.account_type == AccountType::Offline && a.player_name == player_name));
+        self.accounts
+            .retain(|a| !(a.account_type == AccountType::Offline && a.player_name == player_name));
         self.accounts.push(account);
         let id = self.accounts.last().unwrap().id.clone();
         if self.active.is_none() {
@@ -237,14 +242,17 @@ impl AccountList {
 }
 
 fn account_dir(path: &Path) -> &Path {
-    path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."))
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 // ---------------------------------------------------------------------------
 // MSA device-code flow
 // ---------------------------------------------------------------------------
 
-const MSA_DEVICECODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+const MSA_DEVICECODE_URL: &str =
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 const MSA_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const XBL_AUTH_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
 const XSTS_AUTH_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
@@ -296,7 +304,9 @@ pub struct MsaClient {
 impl MsaClient {
     pub fn new() -> Self {
         MsaClient {
-            http: crate::net::configured_http_builder().build().expect("failed to build HTTP client"),
+            http: crate::net::configured_http_builder()
+                .build()
+                .expect("failed to build HTTP client"),
         }
     }
 
@@ -314,16 +324,24 @@ impl MsaClient {
             .await
             .map_err(|e| AuthError::Request(e.to_string()))?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| AuthError::Request(e.to_string()))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| AuthError::Request(e.to_string()))?;
         if !status.is_success() {
-            return Err(AuthError::Request(format!("devicecode endpoint: {status} {text}")));
+            return Err(AuthError::Request(format!(
+                "devicecode endpoint: {status} {text}"
+            )));
         }
         Ok(serde_json::from_str(&text)?)
     }
 
     /// Step 2: poll the token endpoint until the user completes sign-in.
     /// Returns (access_token, refresh_token, expires_in).
-    pub async fn poll_token(&self, start: &DeviceCodeStart) -> Result<(String, String, u64), AuthError> {
+    pub async fn poll_token(
+        &self,
+        start: &DeviceCodeStart,
+    ) -> Result<(String, String, u64), AuthError> {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(start.interval.max(1))).await;
             let resp = self
@@ -337,11 +355,19 @@ impl MsaClient {
                 .send()
                 .await
                 .map_err(|e| AuthError::Request(e.to_string()))?;
-            let json: serde_json::Value = resp.json().await.map_err(|e| AuthError::Request(e.to_string()))?;
+            let json: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| AuthError::Request(e.to_string()))?;
             match json["error"].as_str() {
                 None => {
-                    let access = json["access_token"].as_str().ok_or_else(|| AuthError::Request("no access_token".into()))?;
-                    let refresh = json["refresh_token"].as_str().unwrap_or_default().to_string();
+                    let access = json["access_token"]
+                        .as_str()
+                        .ok_or_else(|| AuthError::Request("no access_token".into()))?;
+                    let refresh = json["refresh_token"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
                     let expires = json["expires_in"].as_u64().unwrap_or(3600);
                     return Ok((access.to_string(), refresh, expires));
                 }
@@ -422,11 +448,13 @@ impl MsaClient {
             .http
             .post(MC_LOGIN_URL)
             .header("Content-Type", "application/json")
-            .body(serde_json::json!({
-                "xtoken": format!("XBL3.0 x={uhs};{xsts_token}"),
-                "platform": "PC_LAUNCHER"
-            })
-            .to_string())
+            .body(
+                serde_json::json!({
+                    "xtoken": format!("XBL3.0 x={uhs};{xsts_token}"),
+                    "platform": "PC_LAUNCHER"
+                })
+                .to_string(),
+            )
             .send()
             .await
             .map_err(|e| AuthError::Request(e.to_string()))?
@@ -453,10 +481,7 @@ impl MsaClient {
             .as_str()
             .ok_or_else(|| AuthError::Request(format!("no minecraft profile: {profile}")))?
             .to_string();
-        let player_name = profile["name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let player_name = profile["name"].as_str().unwrap_or_default().to_string();
         let skin_url = profile["skins"]
             .as_array()
             .and_then(|s| s.first())
@@ -491,12 +516,18 @@ impl MsaClient {
             .send()
             .await
             .map_err(|e| AuthError::Request(e.to_string()))?;
-        let json: serde_json::Value = resp.json().await.map_err(|e| AuthError::Request(e.to_string()))?;
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AuthError::Request(e.to_string()))?;
         let access = json["access_token"]
             .as_str()
             .ok_or_else(|| AuthError::Request(format!("refresh failed: {json}")))?
             .to_string();
-        let new_refresh = json["refresh_token"].as_str().unwrap_or(refresh_token).to_string();
+        let new_refresh = json["refresh_token"]
+            .as_str()
+            .unwrap_or(refresh_token)
+            .to_string();
         self.login_with_msa_token(&access, new_refresh).await
     }
 
@@ -512,7 +543,10 @@ impl MsaClient {
             .json()
             .await
             .map_err(|e| AuthError::Request(e.to_string()))?;
-        Ok(json["items"].as_array().map(|a| !a.is_empty()).unwrap_or(false))
+        Ok(json["items"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false))
     }
 }
 
@@ -541,12 +575,24 @@ mod tests {
         let player_id = accounts.add_offline("Player").id.clone();
         accounts.active = Some(accounts.add_offline("Other").id.clone());
         accounts.save(&path).unwrap();
-        let session = AccountList::session_for_account(&path, &player_id).await.unwrap().unwrap();
+        let session = AccountList::session_for_account(&path, &player_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(session.player_name, "Player");
-        assert_eq!(AccountList::load(&path).active_account().unwrap().player_name, "Other");
+        assert_eq!(
+            AccountList::load(&path)
+                .active_account()
+                .unwrap()
+                .player_name,
+            "Other"
+        );
         accounts.accounts.remove(0);
         accounts.save(&path).unwrap();
-        assert!(matches!(AccountList::session_for_account(&path, &player_id).await, Err(AuthError::AccountRemoved)));
+        assert!(matches!(
+            AccountList::session_for_account(&path, &player_id).await,
+            Err(AuthError::AccountRemoved)
+        ));
     }
 
     #[tokio::test]
@@ -585,7 +631,11 @@ mod tests {
         assert_eq!(session.access_token, "refreshed-access");
         let saved = AccountList::load(&path);
         assert_eq!(saved.active.as_deref(), Some(active_id.as_str()));
-        let target = saved.accounts.iter().find(|account| account.id == "msa-account-id").unwrap();
+        let target = saved
+            .accounts
+            .iter()
+            .find(|account| account.id == "msa-account-id")
+            .unwrap();
         assert_eq!(target.access_token, "refreshed-access");
         assert_eq!(target.refresh_token.as_deref(), Some("refreshed-refresh"));
     }
@@ -598,7 +648,8 @@ mod tests {
         std::fs::write(&path, malformed).unwrap();
         let (_, backup) = AccountList::edit(&path, |accounts| {
             accounts.add_offline("Player");
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(std::fs::read(backup.unwrap()).unwrap(), malformed);
         assert_eq!(AccountList::load(&path).accounts[0].player_name, "Player");
     }
@@ -615,12 +666,16 @@ mod tests {
         gui.save(&path).unwrap();
         AccountList::edit(&path, |accounts| {
             accounts.accounts[0].refresh_token = Some("refreshed".into());
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(gui.accounts[0].refresh_token.as_deref(), Some("old"));
         AccountList::edit(&path, |accounts| accounts.active = Some(offline_id.clone())).unwrap();
         let saved = AccountList::load(&path);
         assert_eq!(saved.active, Some(offline_id));
-        assert_eq!(saved.accounts[0].refresh_token.as_deref(), Some("refreshed"));
+        assert_eq!(
+            saved.accounts[0].refresh_token.as_deref(),
+            Some("refreshed")
+        );
     }
 
     #[tokio::test]
@@ -780,7 +835,10 @@ mod tests {
         list.add_offline("Notch");
         assert_eq!(list.accounts.len(), 1);
         assert_eq!(list.accounts[0].account_type, AccountType::Offline);
-        assert_eq!(list.accounts[0].profile_id, crate::launch::offline_uuid("Notch"));
+        assert_eq!(
+            list.accounts[0].profile_id,
+            crate::launch::offline_uuid("Notch")
+        );
         let json = serde_json::to_string(&list).unwrap();
         let parsed: AccountList = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.accounts[0].player_name, "Notch");

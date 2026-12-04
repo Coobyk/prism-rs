@@ -8,7 +8,7 @@
 use crate::instance_window::InstanceWin;
 use crate::mods_page::resources::Host;
 use crate::state::{self, slot_lock, task_slot, SharedHandle, TaskSlot};
-use crate::ui::Palette;
+use crate::ui::{self, Palette};
 use prism_core::instance::Instance;
 use prism_core::loaders::Loader;
 use prism_core::modplatform::flame::{FlameApi, FlameFile, FlameSearchHit, API_KEY_ENV};
@@ -16,7 +16,7 @@ use prism_core::modplatform::modrinth::{ModVersion, ModrinthApi, SearchResult};
 use prism_core::modplatform::{dependencies, ResourceType};
 use prism_core::Paths;
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, ScrollSpec, TextEdit};
+use rune::{col, el, row, text, text_input, Color, El, ScrollSpec, TextEdit};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -695,47 +695,40 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         )
     };
     let provider_label = match b.provider {
-        Provider::Modrinth(ResourceType::Mod) => "Browse Mods (Modrinth)",
-        Provider::Modrinth(ResourceType::ResourcePack) => "Browse Resource Packs",
-        Provider::Modrinth(ResourceType::ShaderPack) => "Browse Shader Packs",
-        Provider::Modrinth(_) => "Browse",
-        Provider::CurseForge => "Browse Mods (CurseForge)",
+        Provider::Modrinth(ResourceType::Mod) => "Modrinth mod browser",
+        Provider::Modrinth(ResourceType::ResourcePack) => "Modrinth resource packs",
+        Provider::Modrinth(ResourceType::ShaderPack) => "Modrinth shader packs",
+        Provider::Modrinth(_) => "Modrinth browser",
+        Provider::CurseForge => "CurseForge mod browser",
     };
     let subtitle = format!("{provider_label} · Minecraft {mc_version}");
 
-    let back = row()
-        .key("browser-back")
-        .role("button")
-        .label("Back to installed")
-        .h(28.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .fill(p.panel)
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .press_fill(p.press)
-        .on_press(move |s: &mut InstanceWin| match host {
-            Host::Mods => s.mods.browser = None,
-            Host::ResourcePacks => s.resource_packs.browser = None,
-            Host::ShaderPacks => s.shader_packs.browser = None,
-        })
-        .child(text("Back to installed").font(type_::LABEL).color(p.text));
-
-    let header = row()
+    let mut header = row()
         .key("browser-header")
         .w_full()
         .px(12.0)
-        .py(8.0)
-        .gap(8.0)
+        .py(10.0)
+        .gap(10.0)
         .items_center()
+        .fill(p.surface_glass)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-        .child(back)
+        .child(ui::button(
+            "browser-back",
+            "← Installed",
+            p,
+            true,
+            move |s: &mut InstanceWin| match host {
+                Host::Mods => s.mods.browser = None,
+                Host::ResourcePacks => s.resource_packs.browser = None,
+                Host::ShaderPacks => s.shader_packs.browser = None,
+            },
+        ))
         .child(
             col()
                 .key("browser-header-text")
                 .grow(1.0)
                 .min_w(0.0)
+                .gap(2.0)
                 .child(text(name).font(type_::TITLE).color(p.text).truncate())
                 .child(
                     text(subtitle)
@@ -744,6 +737,28 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                         .truncate(),
                 ),
         );
+
+    let modrinth_provider = Provider::Modrinth(b.provider.resource_type());
+    let mut tabs = row().key("browser-provider-tabs").gap(5.0).items_center();
+    tabs = tabs.child(ui::nav_pill(
+        "browser-provider-modrinth",
+        &crate::icons::PACKAGE,
+        "Modrinth",
+        matches!(b.provider, Provider::Modrinth(_)),
+        p,
+        move |s: &mut InstanceWin| select_provider(s, host, modrinth_provider),
+    ));
+    if matches!(host, Host::Mods) {
+        tabs = tabs.child(ui::nav_pill(
+            "browser-provider-curseforge",
+            &crate::icons::FLAME,
+            "CurseForge",
+            b.provider == Provider::CurseForge,
+            p,
+            move |s: &mut InstanceWin| select_provider(s, host, Provider::CurseForge),
+        ));
+    }
+    header = header.child(tabs);
 
     let mut page = col()
         .key("mod-browser")
@@ -754,10 +769,12 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
 
     if let Some(message) = b.provider.prerequisite(&loader, curseforge_configured) {
         return page.child(
-            text(message)
-                .font(type_::BODY)
-                .color(p.accent)
-                .padding(12.0),
+            ui::elevated_card("browser-prerequisite-card", p)
+                .padding(18.0)
+                .center()
+                .gap(8.0)
+                .child(rune::icon(&crate::icons::FLAME, 28.0).color(p.warning))
+                .child(text(message).font(type_::BODY).color(p.text).wrap()),
         );
     }
 
@@ -766,28 +783,45 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
             .key("browser-search-row")
             .w_full()
             .px(12.0)
-            .py(8.0)
-            .gap(8.0)
+            .py(10.0)
+            .gap(9.0)
             .items_center()
             .child(
-                text_input(&b.query, type_::BODY)
-                    .key("browser-query")
-                    .single_line()
+                row()
+                    .key("browser-search-pill")
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(30.0)
-                    .px(6.0)
+                    .h(36.0)
+                    .px(12.0)
+                    .center_y()
+                    .gap(8.0)
+                    .radius(999.0)
+                    .fill(p.base)
                     .border(1.0, p.border)
-                    .radius(6.0)
-                    .placeholder("Search", p.muted_text)
-                    .on_edit(move |s: &mut InstanceWin| match host.browser_mut(s) {
-                        Some(b) => &mut b.query,
-                        None => unreachable!("browser closed while editing"),
-                    }),
+                    .hover_border(p.accent.alpha(0.48))
+                    .child(rune::icon(&crate::icons::SEARCH, 15.0).color(p.muted_text))
+                    .child(
+                        text_input(&b.query, type_::BODY)
+                            .key("browser-query")
+                            .single_line()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h(25.0)
+                            .placeholder("Search mods, packs, authors…", p.muted_text)
+                            .on_edit(move |s: &mut InstanceWin| match host.browser_mut(s) {
+                                Some(b) => &mut b.query,
+                                None => unreachable!("browser closed while editing"),
+                            }),
+                    ),
             )
-            .child(row_button_pub(
+            .child(ui::spectral_button(
                 "browser-search",
-                "Search",
+                Some(&crate::icons::SEARCH),
+                if b.searching {
+                    "Searching…"
+                } else {
+                    "Search"
+                },
                 p,
                 !b.searching,
                 move |s: &mut InstanceWin| press_search(s, host, false),
@@ -798,103 +832,200 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
         if status.is_empty() {
             continue;
         }
+        let tint = if status.starts_with("Installed") {
+            p.success
+        } else if status.contains("failed") || status.contains("Could not") {
+            p.danger
+        } else {
+            p.accent
+        };
         page = page.child(
-            text(status.clone())
+            row()
                 .key(format!("browser-status-{}", status.len()))
-                .font(type_::LABEL)
-                .color(p.accent)
                 .px(12.0)
-                .pb(4.0)
-                .wrap(),
+                .pb(5.0)
+                .child(ui::pill_badge(status.clone(), tint, p)),
         );
     }
 
-    let mut list = col().key("browser-results").gap(4.0).w_full().padding(12.0);
+    let mut list = col()
+        .key("browser-results")
+        .gap(10.0)
+        .w_full()
+        .padding(12.0);
+    if b.results.is_empty() && !b.searching {
+        list = list.child(
+            ui::elevated_card("browser-empty-card", p)
+                .w_full()
+                .padding(22.0)
+                .center()
+                .gap(8.0)
+                .child(
+                    el().key("browser-empty-icon")
+                        .size(50.0, 50.0)
+                        .center()
+                        .radius(16.0)
+                        .fill(p.accent_secondary.alpha(0.14))
+                        .border(1.0, p.accent_secondary.alpha(0.34))
+                        .child(rune::icon(&crate::icons::SPARKLES, 24.0).color(p.accent_secondary)),
+                )
+                .child(
+                    text("Discover something delightful")
+                        .font(type_::SECTION)
+                        .color(p.text),
+                )
+                .child(
+                    text("Search above, open Versions on a result for a specific release, then Install.")
+                        .font(type_::BODY)
+                        .color(p.secondary_text)
+                        .wrap(),
+                ),
+        );
+    }
+
     for (index, project) in b.results.iter().enumerate() {
         let (id, title, description, downloads) = project.details();
         let key = project.key();
         let is_installing = b.installing.contains(&key);
         let expanded_here = b.expanded.as_ref().is_some_and(|e| e.project_key == key);
+        let tint = provider_tint(b.provider, p);
+        let category = project_category(project);
 
-        list = list.child(
-            row()
-                .key(format!("browser-project-{index}"))
-                .w_full()
-                .px(12.0)
-                .py(8.0)
-                .gap(8.0)
-                .items_center()
-                .fill(p.panel)
-                .radius(8.0)
-                .child(
-                    col()
-                        .key(format!("browser-project-text-{index}"))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(text(title).font(type_::BODY).color(p.text).truncate())
-                        .child(
-                            text(description)
-                                .font(type_::MONO_CAPTION)
-                                .color(p.muted_text)
-                                .truncate(),
-                        ),
-                )
-                .child(
-                    text(format!("{downloads} downloads"))
-                        .font(type_::MONO_CAPTION)
-                        .color(p.muted_text),
-                )
-                .child(row_button_pub(
-                    format!("install-{id}"),
-                    if is_installing {
-                        "Installing…"
-                    } else {
-                        "Install"
-                    },
-                    p,
-                    !running && !is_installing,
-                    move |s: &mut InstanceWin| press_install(s, host, index),
-                ))
-                .child(row_button_pub(
-                    format!("versions-{id}"),
-                    if expanded_here { "Hide" } else { "Versions" },
-                    p,
-                    true,
-                    move |s: &mut InstanceWin| press_versions(s, host, index),
-                )),
-        );
+        let mut facts = row()
+            .key(format!("browser-project-facts-{index}"))
+            .gap(5.0)
+            .items_center()
+            .child(ui::icon_pill_badge(
+                &crate::icons::DOWNLOAD,
+                compact_downloads(downloads),
+                tint,
+                p,
+            ));
+        if let Some(category) = category {
+            facts = facts.child(ui::pill_badge(category, ui::accent_for_tag(category, p), p));
+        }
+
+        let mut card = ui::elevated_card(format!("browser-project-{index}"), p)
+            .key(format!("browser-project-{index}"))
+            .w_full()
+            .padding(12.0)
+            .radius(12.0)
+            .gap(9.0)
+            .child(
+                row()
+                    .key(format!("browser-project-main-{index}"))
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        el().key(format!("browser-project-icon-{index}"))
+                            .size(42.0, 42.0)
+                            .center()
+                            .radius(12.0)
+                            .fill(tint.alpha(if p.dark { 0.18 } else { 0.12 }))
+                            .border(1.0, tint.alpha(0.38))
+                            .child(
+                                rune::icon(
+                                    if b.provider == Provider::CurseForge {
+                                        &crate::icons::FLAME
+                                    } else {
+                                        &crate::icons::PACKAGE
+                                    },
+                                    20.0,
+                                )
+                                .color(tint),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .key(format!("browser-project-text-{index}"))
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(4.0)
+                            .child(
+                                row()
+                                    .key(format!("browser-project-title-row-{index}"))
+                                    .gap(7.0)
+                                    .items_center()
+                                    .child(
+                                        text(title).font(type_::SECTION).color(p.text).truncate(),
+                                    )
+                                    .child(facts),
+                            )
+                            .child(
+                                text(description)
+                                    .font(type_::BODY)
+                                    .color(p.secondary_text)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .key(format!("browser-project-actions-{index}"))
+                            .gap(5.0)
+                            .child(ui::spectral_button(
+                                format!("install-{id}"),
+                                Some(&crate::icons::DOWNLOAD),
+                                if is_installing {
+                                    "Installing…"
+                                } else {
+                                    "Install"
+                                },
+                                p,
+                                !running && !is_installing,
+                                move |s: &mut InstanceWin| press_install(s, host, index),
+                            ))
+                            .child(row_button_pub(
+                                format!("versions-{id}"),
+                                if expanded_here {
+                                    "Hide versions"
+                                } else {
+                                    "Versions"
+                                },
+                                p,
+                                true,
+                                move |s: &mut InstanceWin| press_versions(s, host, index),
+                            )),
+                    ),
+            );
 
         if expanded_here {
+            let mut versions_panel = col()
+                .key(format!("browser-version-panel-{index}"))
+                .w_full()
+                .gap(4.0)
+                .padding(8.0)
+                .fill(p.base.alpha(if p.dark { 0.72 } else { 0.9 }))
+                .border(1.0, p.border.alpha(0.75))
+                .radius(10.0);
             if let Some(expanded) = &b.expanded {
                 if expanded.loading {
-                    list = list.child(
-                        text("Loading versions…")
-                            .font(type_::LABEL)
-                            .color(p.muted_text)
-                            .px(12.0)
-                            .py(4.0),
-                    );
+                    versions_panel = versions_panel.child(ui::spectral_progress_pill(
+                        "Loading compatible versions…",
+                        p.accent_secondary,
+                        p,
+                    ));
                 }
                 if !expanded.status.is_empty() {
-                    list = list.child(
+                    versions_panel = versions_panel.child(
                         text(expanded.status.clone())
                             .font(type_::LABEL)
-                            .color(p.accent)
-                            .px(12.0)
-                            .py(4.0),
+                            .color(p.warning)
+                            .padding(4.0),
                     );
                 }
                 for (option_index, option) in expanded.options.iter().enumerate() {
                     let option_installing = b.installing.contains(&option.key);
-                    list = list.child(
+                    versions_panel = versions_panel.child(
                         row()
                             .key(format!("browser-version-{index}-{option_index}"))
                             .w_full()
-                            .pl(24.0)
-                            .pr(12.0)
-                            .py(4.0)
+                            .px(8.0)
+                            .py(5.0)
                             .gap(8.0)
                             .items_center()
+                            .radius(8.0)
+                            .hover_fill(p.hover)
                             .child(
                                 text(option.label.clone())
                                     .font(type_::BODY)
@@ -919,19 +1050,24 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
                     );
                 }
             }
+            card = card.child(versions_panel);
         }
+        list = list.child(card);
     }
 
     if matches!(b.provider, Provider::Modrinth(_))
         && b.results.len() < b.total_hits as usize
         && !b.searching
     {
-        list = list.child(row_button_pub(
-            "browser-load-more",
-            "Load more",
-            p,
-            true,
-            move |s: &mut InstanceWin| press_search(s, host, true),
+        list = list.child(row().key("browser-load-more-row").w_full().center().child(
+            ui::spectral_button(
+                "browser-load-more",
+                Some(&crate::icons::ARROW_DOWN),
+                "Load more results",
+                p,
+                true,
+                move |s: &mut InstanceWin| press_search(s, host, true),
+            ),
         ));
     }
 
@@ -941,6 +1077,39 @@ pub fn view(s: &InstanceWin, p: &Palette, host: Host, b: &Browser) -> El {
             .min_h(0.0)
             .w_full(),
     )
+}
+
+fn select_provider(s: &mut InstanceWin, host: Host, provider: Provider) {
+    let next = Browser::new(provider);
+    match host {
+        Host::Mods => s.mods.browser = Some(next),
+        Host::ResourcePacks => s.resource_packs.browser = Some(next),
+        Host::ShaderPacks => s.shader_packs.browser = Some(next),
+    }
+}
+
+fn provider_tint(provider: Provider, p: &Palette) -> Color {
+    match provider {
+        Provider::Modrinth(_) => ui::hex_color("#1bd96a").unwrap_or(p.success),
+        Provider::CurseForge => ui::hex_color("#f16436").unwrap_or(p.warning),
+    }
+}
+
+fn project_category(project: &Project) -> Option<&str> {
+    match project {
+        Project::Modrinth(project) => project.categories.first().map(String::as_str),
+        Project::CurseForge(_) => Some("CurseForge"),
+    }
+}
+
+fn compact_downloads(downloads: u64) -> String {
+    if downloads >= 1_000_000 {
+        format!("{:.1}M downloads", downloads as f32 / 1_000_000.0)
+    } else if downloads >= 1_000 {
+        format!("{:.1}K downloads", downloads as f32 / 1_000.0)
+    } else {
+        format!("{downloads} downloads")
+    }
 }
 
 /// Same as `resources::row_button` but with a public key so browser rows can

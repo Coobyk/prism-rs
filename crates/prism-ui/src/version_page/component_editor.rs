@@ -174,10 +174,11 @@ fn field(edit: &TextEdit, key: &'static str, placeholder: &str, p: &Palette, dis
         .key(key)
         .single_line()
         .w_full()
-        .h(30.0)
-        .px(6.0)
+        .h(32.0)
+        .px(8.0)
+        .fill(p.base)
         .border(1.0, p.border)
-        .radius(6.0)
+        .radius(8.0)
         .placeholder(placeholder.to_owned(), p.muted_text)
         .read_only(disabled)
 }
@@ -204,6 +205,12 @@ fn editor_view(editor: &Editor, p: &Palette) -> El {
         .unwrap_or(&editor.status)
         .clone();
     let invalid_message = invalid.is_some() || message.starts_with("Could not");
+    let title = editor
+        .uid
+        .as_ref()
+        .map(|uid| format!("Edit component — {uid}"))
+        .unwrap_or_else(|| "Add empty component".into());
+    let accent = ui::accent_for_tag(editor.uid.as_deref().unwrap_or("custom component"), p);
 
     let mut content = col()
         .key("component-editor")
@@ -211,77 +218,197 @@ fn editor_view(editor: &Editor, p: &Palette) -> El {
         .h_full()
         .gap(12.0)
         .child(
-            text(
-                editor
-                    .uid
-                    .as_ref()
-                    .map(|uid| format!("Edit component — {uid}"))
-                    .unwrap_or_else(|| "Add empty component".into()),
+        row()
+            .key("component-editor-header")
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(
+                row()
+                    .w(36.0)
+                    .h(36.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(accent.alpha(if p.dark { 0.17 } else { 0.11 }))
+                    .border(1.0, accent.alpha(0.32))
+                    .child(rune::icon(&crate::icons::PACKAGE, 17.0).color(accent)),
             )
-            .font(type_::TITLE)
-            .color(p.text),
-        );
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .child(text(title).font(type_::TITLE).color(p.text).truncate())
+                    .child(
+                        text(if adding {
+                            "Create a blank custom patch in this instance."
+                        } else {
+                            "Edit the raw component JSON patch. Invalid JSON is rejected on save."
+                        })
+                        .font(type_::BODY)
+                        .color(p.secondary_text),
+                    ),
+            )
+            .child(ui::icon_pill_badge(
+                if adding {
+                    &crate::icons::PLUS
+                } else {
+                    &crate::icons::PENCIL
+                },
+                if adding { "new patch" } else { "custom patch" },
+                accent,
+                p,
+            )),
+    );
+
     if adding {
-        content = content
+        let form = ui::elevated_card("editor-identity-card", p)
+            .w_full()
+            .padding(12.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(7.0)
+                    .center_y()
+                    .child(rune::icon(&crate::icons::LAYERS, 14.0).color(accent))
+                    .child(
+                        text("Component identity")
+                            .font(type_::SECTION)
+                            .color(p.text),
+                    ),
+            )
             .child(text("Name").font(type_::LABEL).color(p.secondary_text))
-            .child(field(&editor.name, "editor-name", "Component name", p, editor.busy || !editor.ready).on_edit(|s: &mut InstanceWin| {
-                match s.version.editor.as_mut() {
+            .child(
+                field(
+                    &editor.name,
+                    "editor-name",
+                    "Component name",
+                    p,
+                    editor.busy || !editor.ready,
+                )
+                .on_edit(|s: &mut InstanceWin| match s.version.editor.as_mut() {
                     Some(e) => &mut e.name,
                     None => unreachable!(),
-                }
-            }))
+                }),
+            )
             .child(text("UID").font(type_::LABEL).color(p.secondary_text))
-            .child(field(&editor.identifier, "editor-uid", "Component UID (e.g. custom.example)", p, editor.busy || !editor.ready).on_edit(|s: &mut InstanceWin| {
-                match s.version.editor.as_mut() {
+            .child(
+                field(
+                    &editor.identifier,
+                    "editor-uid",
+                    "Component UID (e.g. custom.example)",
+                    p,
+                    editor.busy || !editor.ready,
+                )
+                .on_edit(|s: &mut InstanceWin| match s.version.editor.as_mut() {
                     Some(e) => &mut e.identifier,
                     None => unreachable!(),
-                }
-            }));
+                }),
+            );
+        content = content.child(form).child(
+            ui::elevated_card("editor-blueprint-hint", p)
+                .w_full()
+                .padding(12.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(rune::icon(&crate::icons::SPARKLES, 14.0).color(p.accent_secondary))
+                        .child(
+                            text("After adding it, select the empty component and use Edit to shape its JSON patch.")
+                                .font(type_::BODY)
+                                .color(p.secondary_text),
+                        ),
+                ),
+        );
     } else {
+        let editor_scroll = col()
+            .key("editor-json-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                text_input(&editor.text, type_::BODY.mono())
+                    .key("editor-text")
+                    .w_full()
+                    .read_only(editor.busy || !editor.ready)
+                    .on_edit(|s: &mut InstanceWin| match s.version.editor.as_mut() {
+                        Some(e) => &mut e.text,
+                        None => unreachable!(),
+                    }),
+            );
         content = content.child(
-            col()
-                .key("editor-json-scroll")
+            ui::elevated_card("editor-json-card", p)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(
-                    text_input(&editor.text, type_::BODY.mono())
-                        .key("editor-text")
-                        .w_full()
-                        .read_only(editor.busy || !editor.ready)
-                        .on_edit(|s: &mut InstanceWin| match s.version.editor.as_mut() {
-                            Some(e) => &mut e.text,
-                            None => unreachable!(),
-                        }),
-                ),
+                .padding(8.0)
+                .child(editor_scroll),
         );
     }
     if !message.is_empty() {
         content = content.child(
-            text(message)
-                .font(type_::LABEL)
-                .color(if invalid_message { p.danger } else { p.secondary_text }),
+            row()
+                .w_full()
+                .gap(7.0)
+                .center_y()
+                .child(
+                    rune::icon(
+                        if invalid_message {
+                            &crate::icons::WARNING
+                        } else {
+                            &crate::icons::CHECK
+                        },
+                        13.0,
+                    )
+                    .color(if invalid_message { p.danger } else { p.success }),
+                )
+                .child(text(message).font(type_::LABEL).color(if invalid_message {
+                    p.danger
+                } else {
+                    p.secondary_text
+                })),
         );
     }
     let name_empty = editor.name.text.trim().is_empty();
+    let can_save = editor.ready && !editor.busy && invalid.is_none() && !(adding && name_empty);
     let mut buttons = row().w_full().gap(8.0).justify_end();
     if adding {
-        buttons = buttons.child(button("component-cancel", "Cancel", p, !editor.busy, |s: &mut InstanceWin| {
-            request_close(s)
-        }));
+        buttons = buttons.child(button(
+            "component-cancel",
+            "Cancel",
+            p,
+            !editor.busy,
+            |s: &mut InstanceWin| request_close(s),
+        ));
     }
-    buttons = buttons.child(button(
+    buttons = buttons.child(ui::spectral_button(
         "component-save",
-        if adding { "Add" } else { "Save" },
+        Some(if adding {
+            &crate::icons::PLUS
+        } else {
+            &crate::icons::CHECK
+        }),
+        if adding {
+            "Add Component"
+        } else {
+            "Save Patch"
+        },
         p,
-        editor.ready && !editor.busy && invalid.is_none() && !(adding && name_empty),
+        can_save,
         |s: &mut InstanceWin| save(s),
     ));
     if !adding {
-        buttons = buttons.child(button("component-close", "Close", p, !editor.busy, |s: &mut InstanceWin| {
-            request_close(s)
-        }));
+        buttons = buttons.child(button(
+            "component-close",
+            "Close",
+            p,
+            !editor.busy,
+            |s: &mut InstanceWin| request_close(s),
+        ));
     }
     content.child(buttons)
 }
@@ -305,7 +432,11 @@ pub fn overlays(s: &InstanceWin, p: &Palette) -> Vec<El> {
         let confirm = col()
             .key("component-close-confirm")
             .gap(12.0)
-            .child(text("Discard unsaved changes?").font(type_::TITLE).color(p.text))
+            .child(
+                text("Discard unsaved changes?")
+                    .font(type_::TITLE)
+                    .color(p.text),
+            )
             .child(
                 text("Your changes have not been saved to the component patch.")
                     .font(type_::BODY)
@@ -316,16 +447,28 @@ pub fn overlays(s: &InstanceWin, p: &Palette) -> Vec<El> {
                     .w_full()
                     .gap(8.0)
                     .justify_end()
-                    .child(button("component-keep-editing", "Keep editing", p, true, |s: &mut InstanceWin| {
-                        keep_editing(s)
-                    }))
-                    .child(button("component-discard", "Discard", p, true, |s: &mut InstanceWin| {
-                        discard(s)
-                    })),
+                    .child(button(
+                        "component-keep-editing",
+                        "Keep editing",
+                        p,
+                        true,
+                        |s: &mut InstanceWin| keep_editing(s),
+                    ))
+                    .child(ui::danger_button(
+                        "component-discard",
+                        Some(&crate::icons::TRASH),
+                        "Discard",
+                        p,
+                        true,
+                        |s: &mut InstanceWin| discard(s),
+                    )),
             );
-        out.push(ui::modal_backdrop::<InstanceWin>(confirm, p, 410.0, |s: &mut InstanceWin| {
-            keep_editing(s)
-        }));
+        out.push(ui::modal_backdrop::<InstanceWin>(
+            confirm,
+            p,
+            410.0,
+            |s: &mut InstanceWin| keep_editing(s),
+        ));
     }
     out
 }

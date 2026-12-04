@@ -66,11 +66,17 @@ struct ResourceMetadata {
 }
 
 fn string(value: &Value) -> Option<String> {
-    value.as_str().filter(|s| !s.trim().is_empty()).map(String::from)
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
 }
 
 fn authors(value: &Value) -> Vec<String> {
-    value.as_array().into_iter().flatten()
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|author| string(author).or_else(|| string(&author["name"])))
         .collect()
 }
@@ -97,7 +103,11 @@ fn read_jar_metadata(path: &Path) -> Result<ResourceMetadata, String> {
         }
     }
 
-    for name in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml", "mods.toml"] {
+    for name in [
+        "META-INF/neoforge.mods.toml",
+        "META-INF/mods.toml",
+        "mods.toml",
+    ] {
         if let Ok(mut f) = archive.by_name(name) {
             let mut text = String::new();
             use std::io::Read;
@@ -108,8 +118,16 @@ fn read_jar_metadata(path: &Path) -> Result<ResourceMetadata, String> {
                 loader: Some("forge".into()),
                 description: toml_scalar(&text, "description"),
                 mod_id: toml_scalar(&text, "modId"),
-                authors: toml_scalar(&text, "authors").into_iter()
-                    .flat_map(|names| names.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>())
+                authors: toml_scalar(&text, "authors")
+                    .into_iter()
+                    .flat_map(|names| {
+                        names
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect::<Vec<_>>()
+                    })
                     .collect(),
                 homepage: toml_scalar(&text, "displayURL"),
             });
@@ -122,8 +140,11 @@ fn read_jar_metadata(path: &Path) -> Result<ResourceMetadata, String> {
         use std::io::Read;
         f.read_to_string(&mut text).map_err(|e| e.to_string())?;
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            let first = v.as_array().or_else(|| v["modList"].as_array())
-                .and_then(|list| list.first()).unwrap_or(&Value::Null);
+            let first = v
+                .as_array()
+                .or_else(|| v["modList"].as_array())
+                .and_then(|list| list.first())
+                .unwrap_or(&Value::Null);
             return Ok(ResourceMetadata {
                 title: string(&first["name"]),
                 version: string(&first["version"]),
@@ -148,10 +169,14 @@ fn read_jar_metadata(path: &Path) -> Result<ResourceMetadata, String> {
                 title: string(&metadata["name"]).or_else(|| string(&loader["id"])),
                 version: string(&loader["version"]),
                 loader: Some("quilt".into()),
-                description: string(&metadata["description"]).or_else(|| string(&v["metadata"]["description"])),
+                description: string(&metadata["description"])
+                    .or_else(|| string(&v["metadata"]["description"])),
                 mod_id: string(&loader["id"]),
-                authors: metadata["contributors"].as_object().into_iter()
-                    .flat_map(|contributors| contributors.keys().cloned()).collect(),
+                authors: metadata["contributors"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|contributors| contributors.keys().cloned())
+                    .collect(),
                 homepage: string(&metadata["contact"]["homepage"]),
             });
         }
@@ -166,7 +191,9 @@ fn toml_scalar(text: &str, key: &str) -> Option<String> {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix(&format!("{key}")) {
             let rest = rest.trim_start();
-            let Some(rest) = rest.strip_prefix('=') else { continue };
+            let Some(rest) = rest.strip_prefix('=') else {
+                continue;
+            };
             let rest = rest.trim();
             let quoted = rest
                 .strip_prefix('"')
@@ -196,7 +223,8 @@ pub fn install_files(folder: &Path, files: &[PathBuf]) -> io::Result<usize> {
             continue;
         }
         let dest = folder.join(name);
-        if let (Ok(from), Ok(into)) = (std::fs::canonicalize(source), std::fs::canonicalize(&dest)) {
+        if let (Ok(from), Ok(into)) = (std::fs::canonicalize(source), std::fs::canonicalize(&dest))
+        {
             if from == into {
                 continue;
             }
@@ -253,8 +281,14 @@ mod tests {
             assert!(error
                 .to_string()
                 .contains(target.file_name().unwrap().to_str().unwrap()));
-            assert_eq!(std::fs::read(&enabled).unwrap(), b"enabled-original-payload");
-            assert_eq!(std::fs::read(&disabled).unwrap(), b"disabled-distinct-payload");
+            assert_eq!(
+                std::fs::read(&enabled).unwrap(),
+                b"enabled-original-payload"
+            );
+            assert_eq!(
+                std::fs::read(&disabled).unwrap(),
+                b"disabled-distinct-payload"
+            );
         }
     }
 
@@ -275,7 +309,10 @@ mod tests {
     #[test]
     fn toml_scalars() {
         let text = "modLoader=\"javafml\"\n[[mods]]\nmodId=\"example\"\ndisplayName = \"Example Mod\"\nversion=\"1.2.3\"\n";
-        assert_eq!(toml_scalar(text, "displayName").as_deref(), Some("Example Mod"));
+        assert_eq!(
+            toml_scalar(text, "displayName").as_deref(),
+            Some("Example Mod")
+        );
         assert_eq!(toml_scalar(text, "version").as_deref(), Some("1.2.3"));
         assert_eq!(toml_scalar(text, "missing"), None);
     }

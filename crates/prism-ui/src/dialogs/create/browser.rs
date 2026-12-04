@@ -14,7 +14,12 @@ pub(super) type FtbCatalogResult = Result<Arc<Vec<ftb::Pack>>, String>;
 pub(super) type TechnicSearchResult = Result<Arc<Vec<technic::Listing>>, String>;
 pub(super) type TechnicDetails = (u64, String, Result<Arc<technic::Modpack>, String>);
 pub(super) type AtlListResult = Result<Arc<Vec<atlauncher::IndexedPack>>, String>;
-pub(super) type AtlManifest = (u64, String, String, Result<Arc<atlauncher::Manifest>, String>);
+pub(super) type AtlManifest = (
+    u64,
+    String,
+    String,
+    Result<Arc<atlauncher::Manifest>, String>,
+);
 
 /// Browser state for the three network-backed wizard pages. Results stay in
 /// their task slots instead of being drained into mirrored state: `state::wake`

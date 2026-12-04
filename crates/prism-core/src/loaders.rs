@@ -67,11 +67,7 @@ pub async fn loader_versions(
         Loader::Quilt { .. } => format!("{QUILT_META}/versions/loader/{mc_version}"),
         _ => return Ok(Vec::new()),
     };
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("loader meta: {}", resp.status()));
     }
@@ -95,11 +91,7 @@ pub async fn fetch_loader_profile(
         }
         _ => return Err("unsupported loader".to_string()),
     };
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("loader profile: {}", resp.status()));
     }
@@ -116,9 +108,19 @@ pub const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neofo
 const LEGACY_NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 
 /// List Forge versions for one Minecraft version, from the maven metadata.
-pub async fn forge_versions(client: &reqwest::Client, mc_version: &str) -> Result<Vec<String>, String> {
+pub async fn forge_versions(
+    client: &reqwest::Client,
+    mc_version: &str,
+) -> Result<Vec<String>, String> {
     let url = format!("{FORGE_MAVEN}/maven-metadata.xml");
-    let text = client.get(&url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let text = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
     let prefix = format!("{mc_version}-forge-");
     let mut out = Vec::new();
     for capture in text.split(&format!("<version>{prefix}")).skip(1) {
@@ -130,14 +132,24 @@ pub async fn forge_versions(client: &reqwest::Client, mc_version: &str) -> Resul
 }
 
 /// List NeoForge versions for one Minecraft version (e.g. 1.20.4 -> 20.4.x).
-pub async fn neoforge_versions(client: &reqwest::Client, mc_version: &str) -> Result<Vec<String>, String> {
+pub async fn neoforge_versions(
+    client: &reqwest::Client,
+    mc_version: &str,
+) -> Result<Vec<String>, String> {
     let mc_num: String = mc_version
         .split('.')
         .filter(|p| p.chars().all(|c| c.is_ascii_digit()))
         .collect::<Vec<_>>()
         .join(".");
     let url = format!("{NEOFORGE_MAVEN}/maven-metadata.xml");
-    let text = client.get(&url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let text = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for capture in text.split("<version>").skip(1) {
         if let Some(end) = capture.find("</version>") {
@@ -151,18 +163,26 @@ pub async fn neoforge_versions(client: &reqwest::Client, mc_version: &str) -> Re
 }
 
 fn forge_loader_version<'a>(version: &'a str, mc_version: &str) -> &'a str {
-    version.strip_prefix(&format!("{mc_version}-")).unwrap_or(version)
+    version
+        .strip_prefix(&format!("{mc_version}-"))
+        .unwrap_or(version)
 }
 
 fn forge_profile_id(mc_version: &str, version: &str) -> String {
-    format!("{mc_version}-forge-{}", forge_loader_version(version, mc_version))
+    format!(
+        "{mc_version}-forge-{}",
+        forge_loader_version(version, mc_version)
+    )
 }
 
 fn installer_url(loader: &Loader, mc_version: &str) -> Option<(String, String)> {
     match loader {
         Loader::Forge { version } => {
             let version = format!("{mc_version}-{}", forge_loader_version(version, mc_version));
-            Some((format!("{FORGE_MAVEN}/{version}/forge-{version}-installer.jar"), version))
+            Some((
+                format!("{FORGE_MAVEN}/{version}/forge-{version}-installer.jar"),
+                version,
+            ))
         }
         Loader::NeoForge { version } if mc_version == "1.20.1" => {
             let version = format!("{mc_version}-{}", forge_loader_version(version, mc_version));
@@ -242,8 +262,8 @@ pub fn read_forge_version_json(
     mc_dir: &std::path::Path,
     mc_version: &str,
 ) -> Result<VersionData, String> {
-    let (_, installer_version) = installer_url(loader, mc_version)
-        .ok_or_else(|| "not a forge loader".to_string())?;
+    let (_, installer_version) =
+        installer_url(loader, mc_version).ok_or_else(|| "not a forge loader".to_string())?;
     let dir_name = declared_profile_id(&forge_installer_path(mc_dir, &installer_version))
         .or_else(|| installer_profile_id(loader, mc_version))
         .ok_or_else(|| "not a forge loader".to_string())?;
@@ -253,7 +273,10 @@ pub fn read_forge_version_json(
         .join(dir_name)
         .join(format!("{dir_name}.json"));
     if !json_path.exists() {
-        return Err(format!("installer output not found: {}", json_path.display()));
+        return Err(format!(
+            "installer output not found: {}",
+            json_path.display()
+        ));
     }
     let text = std::fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -302,31 +325,60 @@ mod tests {
     fn reads_profile_ids_declared_by_legacy_and_modern_installers() {
         let game = tempfile::tempdir().unwrap();
         for (loader, mc, id, entry, metadata) in [
-            (Loader::Forge { version: "9.11.1.965".into() }, "1.6.4", "1.6.4-Forge9.11.1.965",
-             "install_profile.json", serde_json::json!({"versionInfo": {"id": "1.6.4-Forge9.11.1.965"}})),
-            (Loader::NeoForge { version: "26.1.2.109".into() }, "26.1.2", "neoforge-26.1.2.109",
-             "version.json", serde_json::json!({"id": "neoforge-26.1.2.109"})),
+            (
+                Loader::Forge {
+                    version: "9.11.1.965".into(),
+                },
+                "1.6.4",
+                "1.6.4-Forge9.11.1.965",
+                "install_profile.json",
+                serde_json::json!({"versionInfo": {"id": "1.6.4-Forge9.11.1.965"}}),
+            ),
+            (
+                Loader::NeoForge {
+                    version: "26.1.2.109".into(),
+                },
+                "26.1.2",
+                "neoforge-26.1.2.109",
+                "version.json",
+                serde_json::json!({"id": "neoforge-26.1.2.109"}),
+            ),
         ] {
             let (_, version) = installer_url(&loader, mc).unwrap();
             let file = std::fs::File::create(forge_installer_path(game.path(), &version)).unwrap();
             let mut archive = zip::ZipWriter::new(file);
-            archive.start_file(entry, zip::write::SimpleFileOptions::default()).unwrap();
+            archive
+                .start_file(entry, zip::write::SimpleFileOptions::default())
+                .unwrap();
             archive.write_all(metadata.to_string().as_bytes()).unwrap();
             archive.finish().unwrap();
             let output = game.path().join("versions").join(id);
             std::fs::create_dir_all(&output).unwrap();
-            std::fs::write(output.join(format!("{id}.json")),
-                serde_json::json!({"id": id, "mainClass": "fixture.Loader"}).to_string()).unwrap();
-            assert_eq!(read_forge_version_json(&loader, game.path(), mc).unwrap().id, id);
+            std::fs::write(
+                output.join(format!("{id}.json")),
+                serde_json::json!({"id": id, "mainClass": "fixture.Loader"}).to_string(),
+            )
+            .unwrap();
+            assert_eq!(
+                read_forge_version_json(&loader, game.path(), mc)
+                    .unwrap()
+                    .id,
+                id
+            );
         }
     }
 
     #[test]
     fn forge_installer_accepts_prism_and_maven_versions() {
         for version in ["47.2.0", "1.20.1-47.2.0"] {
-            let loader = Loader::Forge { version: version.into() };
+            let loader = Loader::Forge {
+                version: version.into(),
+            };
             let (url, artifact_version) = installer_url(&loader, "1.20.1").unwrap();
-            assert_eq!(url, format!("{FORGE_MAVEN}/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar"));
+            assert_eq!(
+                url,
+                format!("{FORGE_MAVEN}/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar")
+            );
             assert_eq!(artifact_version, "1.20.1-47.2.0");
             assert_eq!(forge_profile_id("1.20.1", version), "1.20.1-forge-47.2.0");
         }
@@ -334,7 +386,9 @@ mod tests {
 
     #[test]
     fn legacy_neoforge_uses_forge_artifact_and_profile_without_changing_component() {
-        let loader = Loader::NeoForge { version: "47.1.106".into() };
+        let loader = Loader::NeoForge {
+            version: "47.1.106".into(),
+        };
         let (url, artifact_version) = installer_url(&loader, "1.20.1").unwrap();
         assert_eq!(
             url,
@@ -347,7 +401,9 @@ mod tests {
         );
         assert_eq!(loader.uid(), "net.neoforged");
         assert_eq!(loader.version(), Some("47.1.106"));
-        let modern = Loader::NeoForge { version: "20.4.237".into() };
+        let modern = Loader::NeoForge {
+            version: "20.4.237".into(),
+        };
         assert_eq!(
             installer_url(&modern, "1.20.4").unwrap().0,
             format!("{NEOFORGE_MAVEN}/20.4.237/neoforge-20.4.237-installer.jar")

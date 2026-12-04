@@ -15,10 +15,12 @@ use crate::ui::{self, Palette};
 use prism_core::datapacks::{DataPack, World};
 use prism_core::instance::Instance;
 use prism_core::launch::LaunchSettings;
-use prism_core::modplatform::ResourceType;
 use prism_core::modplatform::modrinth::{ModrinthApi, SearchResult};
+use prism_core::modplatform::ResourceType;
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx};
+use rune::{
+    col, row, text, text_input, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx,
+};
 use std::io;
 use std::path::PathBuf;
 
@@ -194,7 +196,9 @@ fn run_edit(
         }
     })?;
     let _lock = lock;
-    edit(world).map(|_| String::new()).map_err(|e| e.to_string())
+    edit(world)
+        .map(|_| String::new())
+        .map_err(|e| e.to_string())
 }
 
 fn datapack_action(
@@ -432,12 +436,14 @@ pub fn poll(s: &mut InstanceWin) {
 
 fn small_button<S: 'static>(
     key: String,
+    icon: Option<&'static rune::Icon>,
     label: impl Into<String>,
     p: &Palette,
     enabled: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let label = label.into();
+    let fg = if enabled { p.text } else { p.muted_text };
     let mut b = row()
         .key(key)
         .role("button")
@@ -445,14 +451,27 @@ fn small_button<S: 'static>(
         .h(26.0)
         .px(8.0)
         .center()
-        .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .gap(5.0)
+        .radius(9.0);
+    if let Some(icon) = icon {
+        b = b.child(rune::icon(icon, 12.0).color(fg));
+    }
+    b = b.child(text(label).font(type_::LABEL).color(fg));
     if enabled {
         b = b
-            .fill(p.panel)
+            .fill(p.surface_elevated)
+            .gradient(ui::elevated_gradient(p).0, ui::elevated_gradient(p).1)
             .border(1.0, p.border)
             .hover_fill(p.hover)
+            .hover_border(p.accent.alpha(0.55))
             .press_fill(p.press)
+            .press_border(p.accent)
+            .press_scale(0.96)
+            .shadow(
+                1.0,
+                5.0,
+                p.shadow_color.alpha(if p.dark { 0.18 } else { 0.08 }),
+            )
             .on_press(on_press);
     } else {
         b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
@@ -468,7 +487,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     drop(shared);
 
     let mut root = col().key("datapacks-page").w_full().h_full().min_h(0.0);
-    let Some(inst) = inst.filter(|i| !i.is_external() && i.root.join("instance.cfg").is_file()) else {
+    let Some(inst) = inst.filter(|i| !i.is_external() && i.root.join("instance.cfg").is_file())
+    else {
         return root.child(
             text("This Java instance no longer exists.")
                 .font(type_::BODY)
@@ -482,9 +502,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let mut world_list = col().key("dp-world-list").gap(2.0);
     match &dp.worlds {
         None => {
-            world_list = world_list.child(
-                text("Loading…").font(type_::LABEL).color(p.muted_text),
-            );
+            world_list = world_list.child(text("Loading…").font(type_::LABEL).color(p.muted_text));
         }
         Some(Err(e)) => {
             world_list = world_list.child(text(e.clone()).font(type_::LABEL).color(p.danger));
@@ -492,7 +510,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         Some(Ok(worlds)) => {
             if worlds.is_empty() {
                 world_list = world_list.child(
-                    text("No saved worlds. Create a world in Minecraft first.")
+                    text("No worlds yet — finish one in Minecraft and it will show up here.")
                         .font(type_::LABEL)
                         .color(p.muted_text),
                 );
@@ -511,7 +529,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .px(8.0)
                         .center_y()
                         .radius(6.0)
-                        .fill(if active { p.selection } else { rune::Color::TRANSPARENT })
+                        .fill(if active {
+                            p.selection
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
                         .hover_fill(p.hover)
                         .on_press(move |s: &mut InstanceWin| select(s, selected_name.clone()))
                         .child(
@@ -524,6 +546,26 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             }
         }
     }
+    let world_badge = match &dp.worlds {
+        Some(Ok(worlds)) if !worlds.is_empty() => Some(format!("{} worlds", worlds.len())),
+        _ => None,
+    };
+    let mut worlds_header = row()
+        .key("dp-worlds-header")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(
+            text("Worlds")
+                .font(type_::TITLE)
+                .color(p.text)
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    if let Some(badge) = world_badge {
+        worlds_header =
+            worlds_header.child(ui::pill_badge(badge, ui::accent_for_tag("world", p), p));
+    }
     let worlds_panel = col()
         .key("dp-worlds-panel")
         .w(170.0)
@@ -532,7 +574,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         .gap(8.0)
         .padding(8.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
-        .child(text("Worlds").font(type_::TITLE).color(p.text))
+        .child(worlds_header)
         .child(
             world_list
                 .scroll(ScrollSpec::default())
@@ -567,12 +609,27 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .filter(|(w, _)| w.name() == world.name() && w.game_root() == game_root);
         let busy = dp.busy;
 
-        packs_panel = packs_panel.child(
-            text(format!("Data Packs in {world_name}"))
-                .font(type_::TITLE)
-                .color(p.text)
-                .truncate(),
-        );
+        let pack_badge = cached
+            .and_then(|(_, result)| result.as_ref().ok())
+            .map(|packs| format!("{} packs", packs.len()));
+        let mut packs_header = row()
+            .key("dp-packs-header")
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(
+                text(format!("Data Packs in {world_name}"))
+                    .font(type_::TITLE)
+                    .color(p.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            );
+        if let Some(badge) = pack_badge {
+            packs_header =
+                packs_header.child(ui::pill_badge(badge, ui::accent_for_tag("datapack", p), p));
+        }
+        packs_panel = packs_panel.child(packs_header);
 
         // Action toolbar.
         let refresh_world = world.clone();
@@ -582,9 +639,15 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         let folder_name = world_name.clone();
         let folder_world = world.clone();
         let folder_revision = dp.revision;
-        let mut toolbar = row().key("dp-toolbar").w_full().gap(8.0).flex_wrap().center_y()
+        let mut toolbar = row()
+            .key("dp-toolbar")
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .center_y()
             .child(small_button(
                 "dp-refresh".into(),
+                Some(&crate::icons::REFRESH),
                 "Refresh",
                 p,
                 !busy,
@@ -595,6 +658,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             ))
             .child(small_button(
                 "dp-open-folder".into(),
+                Some(&crate::icons::FOLDER_OPEN),
                 "Open Folder",
                 p,
                 !running && !busy,
@@ -611,49 +675,39 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         // "Add ZIP…" via the native dialog, plus a paste-path fallback.
         let dlg_name = add_name.clone();
         let dlg_world = add_world.clone();
-        let dlg_blocked = running || busy;
-        toolbar = toolbar.child(
-            row()
-                .key("dp-add-zip")
-                .role("button")
-                .label("Add ZIP…")
-                .h(26.0)
-                .px(8.0)
-                .center()
-                .radius(6.0)
-                .fill(p.panel)
-                .border(1.0, p.border)
-                .hover_fill(p.hover)
-                .press_fill(p.press)
-                .on_press_tx(move |_s: &mut InstanceWin, tx: &mut Tx| {
-                    if dlg_blocked {
-                        return;
-                    }
-                    let n = dlg_name.clone();
-                    let r = add_revision;
-                    let w = dlg_world.clone();
-                    let options = FileDialogOptions {
-                        title: "Add Data Pack ZIP".into(),
-                        ..Default::default()
-                    }
-                    .filter("Data pack", &["zip"]);
-                    tx.open_file(options, move |s: &mut InstanceWin, result: FileDialogResult, _tx: &mut Tx| {
-                        match result {
-                            Ok(Some(path)) => {
-                                let path2 = path.clone();
-                                datapack_action(s, &n, r, w, move |world| world.add_zip(&path2));
-                            }
-                            Ok(None) => {}
-                            Err(e) => {
-                                s.worlds.datapacks.status = format!(
-                                    "Could not open file dialog: {e}. Paste the ZIP path below instead."
-                                );
-                            }
+        toolbar = toolbar.child(ui::spectral_button_tx(
+            "dp-add-zip",
+            Some(&crate::icons::PLUS),
+            "Add ZIP…",
+            p,
+            !running && !busy,
+            move |_s: &mut InstanceWin, tx: &mut Tx| {
+                let n = dlg_name.clone();
+                let r = add_revision;
+                let w = dlg_world.clone();
+                let options = FileDialogOptions {
+                    title: "Add Data Pack ZIP".into(),
+                    ..Default::default()
+                }
+                .filter("Data pack", &["zip"]);
+                tx.open_file(
+                    options,
+                    move |s: &mut InstanceWin, result: FileDialogResult, _tx: &mut Tx| match result
+                    {
+                        Ok(Some(path)) => {
+                            let path2 = path.clone();
+                            datapack_action(s, &n, r, w, move |world| world.add_zip(&path2));
                         }
-                    });
-                })
-                .child(text("Add ZIP…").font(type_::LABEL).color(if running || busy { p.muted_text } else { p.text })),
-        );
+                        Ok(None) => {}
+                        Err(e) => {
+                            s.worlds.datapacks.status = format!(
+                                "Could not open file dialog: {e}. Paste the ZIP path below instead."
+                            );
+                        }
+                    },
+                );
+            },
+        ));
         packs_panel = packs_panel.child(toolbar);
 
         // Dropping datapack .zip files installs them into this world's
@@ -680,29 +734,31 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .on_drop_hover(move |s: &mut InstanceWin, over: bool, _tx: &mut Tx| {
                 s.worlds.datapacks.drop_over = over;
             })
-            .on_drop_files(move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut Tx| {
-                let paths: Vec<PathBuf> = files.to_vec();
-                if paths.is_empty() {
-                    return;
-                }
-                let n = drop_name.clone();
-                let w = drop_world.clone();
-                let r = drop_revision;
-                datapack_action(s, &n, r, w, move |world| {
-                    let mut first_error = None;
-                    for path in &paths {
-                        if let Err(error) = world.add_zip(path) {
-                            if first_error.is_none() {
-                                first_error = Some(error);
+            .on_drop_files(
+                move |s: &mut InstanceWin, files: &[PathBuf], _tx: &mut Tx| {
+                    let paths: Vec<PathBuf> = files.to_vec();
+                    if paths.is_empty() {
+                        return;
+                    }
+                    let n = drop_name.clone();
+                    let w = drop_world.clone();
+                    let r = drop_revision;
+                    datapack_action(s, &n, r, w, move |world| {
+                        let mut first_error = None;
+                        for path in &paths {
+                            if let Err(error) = world.add_zip(path) {
+                                if first_error.is_none() {
+                                    first_error = Some(error);
+                                }
                             }
                         }
-                    }
-                    match first_error {
-                        Some(error) => Err(error),
-                        None => Ok(()),
-                    }
-                });
-            });
+                        match first_error {
+                            Some(error) => Err(error),
+                            None => Ok(()),
+                        }
+                    });
+                },
+            );
 
         // Paste-path fallback row.
         packs_panel = packs_panel.child(
@@ -726,6 +782,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 )
                 .child(small_button(
                     "dp-install-zip".into(),
+                    Some(&crate::icons::PLUS),
                     "Install",
                     p,
                     !running && !busy,
@@ -752,9 +809,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             );
         }
         if !dp.status.is_empty() {
-            packs_panel = packs_panel.child(
-                text(dp.status.clone()).font(type_::LABEL).color(p.danger),
-            );
+            packs_panel =
+                packs_panel.child(text(dp.status.clone()).font(type_::LABEL).color(p.danger));
         }
 
         // Modrinth search.
@@ -764,6 +820,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
+                .child(rune::icon(&crate::icons::SEARCH, 14.0).color(p.muted_text))
                 .child(
                     text_input(&dp.query, type_::LABEL)
                         .key("dp-query")
@@ -779,7 +836,12 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 )
                 .child(small_button(
                     "dp-search-btn".into(),
-                    if dp.searching { "Searching…" } else { "Search" },
+                    Some(&crate::icons::SEARCH),
+                    if dp.searching {
+                        "Searching…"
+                    } else {
+                        "Search"
+                    },
                     p,
                     !dp.searching,
                     move |s: &mut InstanceWin| start_search(s),
@@ -787,7 +849,9 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         );
         if !dp.install_status.is_empty() {
             packs_panel = packs_panel.child(
-                text(dp.install_status.clone()).font(type_::LABEL).color(p.secondary_text),
+                text(dp.install_status.clone())
+                    .font(type_::LABEL)
+                    .color(p.secondary_text),
             );
         }
         match &dp.search_results {
@@ -809,7 +873,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                             .px(8.0)
                             .py(4.0)
                             .fill(p.panel)
-                            .radius(6.0)
+                            .border(1.0, p.border)
+                            .radius(8.0)
                             .child(
                                 col()
                                     .grow(1.0)
@@ -829,7 +894,12 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                             )
                             .child(small_button(
                                 format!("dp-install-{pid}"),
-                                if installing { "Installing…" } else { "Install" },
+                                Some(&crate::icons::DOWNLOAD),
+                                if installing {
+                                    "Installing…"
+                                } else {
+                                    "Install"
+                                },
                                 p,
                                 !running && !installing,
                                 move |s: &mut InstanceWin| {
@@ -860,7 +930,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         match cached {
             Some((_, Ok(packs))) if packs.is_empty() => {
                 packs_panel = packs_panel.child(
-                    text("No data packs installed in this world.")
+                    text("No data packs yet — search Modrinth above or drop a .zip file here.")
                         .font(type_::BODY)
                         .color(p.secondary_text),
                 );
@@ -891,7 +961,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .px(8.0)
                         .py(4.0)
                         .fill(p.panel)
-                        .radius(6.0)
+                        .border(1.0, p.border)
+                        .radius(8.0)
                         .child(
                             col()
                                 .grow(1.0)
@@ -903,9 +974,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                                         .truncate(),
                                 )
                                 .child(
-                                    text(subtitle)
-                                        .font(type_::MONO_CAPTION)
-                                        .color(p.muted_text),
+                                    text(subtitle).font(type_::MONO_CAPTION).color(p.muted_text),
                                 ),
                         );
                     if !disabled_in_world {
@@ -913,6 +982,11 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         let tw = snapshot_world.clone();
                         row_el = row_el.child(small_button(
                             format!("dp-toggle-{enabled}-{name}"),
+                            Some(if enabled {
+                                &crate::icons::X
+                            } else {
+                                &crate::icons::CHECK
+                            }),
                             if enabled { "Disable" } else { "Enable" },
                             p,
                             !running,
@@ -929,6 +1003,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     let rm_rev = dp.revision;
                     row_el = row_el.child(small_button(
                         format!("dp-remove-{name}"),
+                        Some(&crate::icons::TRASH),
                         "Remove",
                         p,
                         !running,
@@ -960,22 +1035,20 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 );
             }
             None => {
-                packs_panel = packs_panel.child(
-                    if dp.packs_load.is_some() {
-                        text("Loading data packs…")
-                            .font(type_::BODY)
-                            .color(p.muted_text)
-                    } else {
-                        text("Refresh to load this world's data packs.")
-                            .font(type_::BODY)
-                            .color(p.muted_text)
-                    },
-                );
+                packs_panel = packs_panel.child(if dp.packs_load.is_some() {
+                    text("Loading data packs…")
+                        .font(type_::BODY)
+                        .color(p.muted_text)
+                } else {
+                    text("Hit Refresh to load this world's data packs.")
+                        .font(type_::BODY)
+                        .color(p.muted_text)
+                });
             }
         }
     } else {
         packs_panel = packs_panel.child(
-            text("Select a world to manage its installed data packs.")
+            text("Pick a world on the left to manage its data packs.")
                 .font(type_::BODY)
                 .color(p.muted_text),
         );
@@ -1017,16 +1090,29 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     .w_full()
                     .justify_end()
                     .gap(8.0)
-                    .child(ui::button("dp-remove-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
-                        s.worlds.datapacks.remove_confirm = None;
-                    }))
-                    .child(ui::button("dp-remove-confirm", "Remove", p, true, move |s: &mut InstanceWin| {
-                        s.worlds.datapacks.remove_confirm = None;
-                        let w = cw.clone();
-                        let pack = cp.clone();
-                        let n = w.name().to_owned();
-                        datapack_action(s, &n, rev, w, move |world| world.remove(&pack));
-                    })),
+                    .child(ui::button(
+                        "dp-remove-cancel",
+                        "Cancel",
+                        p,
+                        true,
+                        |s: &mut InstanceWin| {
+                            s.worlds.datapacks.remove_confirm = None;
+                        },
+                    ))
+                    .child(ui::danger_button(
+                        "dp-remove-confirm",
+                        Some(&crate::icons::TRASH),
+                        "Remove",
+                        p,
+                        true,
+                        move |s: &mut InstanceWin| {
+                            s.worlds.datapacks.remove_confirm = None;
+                            let w = cw.clone();
+                            let pack = cp.clone();
+                            let n = w.name().to_owned();
+                            datapack_action(s, &n, rev, w, move |world| world.remove(&pack));
+                        },
+                    )),
             );
         root = root.child(
             ui::modal_backdrop::<InstanceWin>(content, p, 380.0, |s: &mut InstanceWin| {

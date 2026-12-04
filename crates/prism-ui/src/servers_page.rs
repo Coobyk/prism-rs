@@ -9,7 +9,7 @@ use prism_core::instance::Instance;
 use prism_core::launch::QuickPlayTarget;
 use prism_core::servers::{ServerEntry, ServerList, ServerListSnapshot};
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, ScrollSpec, TextEdit};
+use rune::{col, el, row, text, text_input, El, ScrollSpec, TextEdit};
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -565,63 +565,197 @@ fn ping_display<'a>(
     }
 }
 
-fn server_row(
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let input = input.trim();
+    let input = if input.starts_with("data:") {
+        input.rsplit_once(',')?.1
+    } else {
+        input
+    };
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            break;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => u32::from(byte - b'A'),
+            b'a'..=b'z' => u32::from(byte - b'a') + 26,
+            b'0'..=b'9' => u32::from(byte - b'0') + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = ((acc << 6) | value) & 0x1fff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn server_thumbnail(
+    index: usize,
+    entry: &ServerEntry,
+    cache: Option<&rune::ImageCache>,
+    p: &Palette,
+) -> El {
+    let decoded = entry
+        .icon
+        .as_deref()
+        .filter(|icon| icon.len() <= 128 * 1024)
+        .and_then(decode_base64);
+    if let (Some(cache), Some(bytes)) = (cache, decoded) {
+        let image = cache.load_scaled(bytes, 48.0, 2.0);
+        el().key(format!("server-icon-image-{index}"))
+            .size(48.0, 48.0)
+            .radius(10.0)
+            .clip_rounded(10.0)
+            .fill(p.panel)
+            .pixels(image.pixels())
+    } else {
+        ui::procedural_instance_art(&entry.name, "Server", false, 48.0, p)
+    }
+}
+
+fn address_chip(index: usize, address: &str, p: &Palette) -> El {
+    row()
+        .key(format!("server-address-chip-{index}"))
+        .h(20.0)
+        .px(8.0)
+        .center_y()
+        .radius(999.0)
+        .fill(p.panel.alpha(if p.dark { 0.72 } else { 0.9 }))
+        .border(1.0, p.border)
+        .child(
+            text(address.to_string())
+                .font(type_::MONO_CAPTION)
+                .color(p.secondary_text)
+                .truncate(),
+        )
+}
+
+fn server_card(
     index: usize,
     entry: &ServerEntry,
     selected: bool,
+    join_enabled: bool,
     online: String,
     motd: Option<String>,
+    cache: Option<&rune::ImageCache>,
     p: &Palette,
 ) -> El {
-    let mut name_column = col()
-        .key(format!("server-name-text-{index}"))
+    let online_tint = if online == "Offline" {
+        p.danger
+    } else if online == "Unknown" || online == "…" {
+        p.muted_text
+    } else {
+        p.success
+    };
+    let mut meta = col()
+        .key(format!("server-card-meta-{index}"))
         .grow(1.0)
         .min_w(0.0)
+        .gap(5.0)
         .child(
             text(entry.name.clone())
-                .font(type_::BODY)
+                .font(type_::TITLE)
                 .color(p.text)
                 .truncate(),
+        )
+        .child(
+            row()
+                .key(format!("server-card-badges-{index}"))
+                .gap(6.0)
+                .items_center()
+                .child(address_chip(index, &entry.address, p))
+                .child(ui::icon_pill_badge(
+                    &crate::icons::GLOBE,
+                    online,
+                    online_tint,
+                    p,
+                )),
         );
-    if let Some(motd) = motd {
-        name_column = name_column.child(
+    if let Some(motd) = motd.filter(|motd| !motd.trim().is_empty()) {
+        meta = meta.child(
             text(motd)
                 .font(type_::LABEL)
                 .color(p.secondary_text)
                 .truncate(),
         );
+    } else {
+        meta = meta.child(
+            text("Ready for one-click multiplayer adventures")
+                .font(type_::LABEL)
+                .color(p.muted_text)
+                .truncate(),
+        );
     }
-    row()
-        .key(format!("server-row-{index}"))
+
+    let join = ui::spectral_button(
+        format!("join-server-card-{index}"),
+        Some(&crate::icons::PLAY),
+        "Join",
+        p,
+        join_enabled,
+        move |s: &mut InstanceWin| {
+            join_server(s, index);
+        },
+    );
+    let mut card = ui::elevated_card(format!("server-card-{index}"), p)
         .role("button")
-        .label(format!("{} at {}", entry.name, entry.address))
+        .label(format!("Join {} at {}", entry.name, entry.address))
         .w_full()
-        .items_center()
-        .gap(8.0)
-        .px(12.0)
-        .py(7.0)
-        .fill(if selected { p.selection } else { p.panel })
-        .hover_fill(p.hover)
-        .radius(8.0)
+        .radius(12.0)
+        .press_scale(0.98)
         .on_press(move |s: &mut InstanceWin| {
             s.servers.selected = Some(index);
         })
-        .child(name_column)
         .child(
-            text(entry.address.clone())
-                .key(format!("server-address-{index}"))
-                .w(220.0)
-                .font(type_::MONO_CAPTION)
-                .color(p.secondary_text)
-                .truncate(),
+            row()
+                .key(format!("server-card-layout-{index}"))
+                .w_full()
+                .padding(12.0)
+                .gap(12.0)
+                .items_center()
+                .child(server_thumbnail(index, entry, cache, p))
+                .child(meta)
+                .child(join),
+        );
+    if selected {
+        card = card.border(1.5, p.accent).shadow(
+            7.0,
+            22.0,
+            p.accent.alpha(if p.dark { 0.22 } else { 0.12 }),
+        );
+    }
+    card
+}
+
+fn empty_servers_card(p: &Palette) -> El {
+    ui::elevated_card("servers-empty-card", p)
+        .w_full()
+        .radius(12.0)
+        .padding(24.0)
+        .gap(8.0)
+        .items_center()
+        .child(rune::icon(&crate::icons::GLOBE, 30.0).color(p.accent))
+        .child(
+            text("No servers saved yet")
+                .font(type_::TITLE)
+                .color(p.text),
         )
         .child(
-            text(online)
-                .key(format!("server-online-{index}"))
-                .w(84.0)
-                .font(type_::LABEL)
+            text("No servers saved yet — add your favorite multiplayer realm!")
+                .font(type_::BODY)
                 .color(p.secondary_text)
-                .truncate(),
+                .wrap(),
         )
 }
 
@@ -752,9 +886,12 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
             .h_full()
             .center()
             .child(
-                text(format!("This page is not available for {} instances.", instance.kind_label()))
-                    .font(type_::BODY)
-                    .color(p.muted_text),
+                text(format!(
+                    "This page is not available for {} instances.",
+                    instance.kind_label()
+                ))
+                .font(type_::BODY)
+                .color(p.muted_text),
             );
     }
 
@@ -763,7 +900,6 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
     let selected = s.servers.selected.filter(|index| *index < len);
     let selected_entry = selected.and_then(|index| list.and_then(|list| list.entries.get(index)));
     let editable = !running && selected.is_some();
-    let selected_address = selected_entry.map(|entry| entry.address.clone());
     // Java quick-connect is always representable here: modern profiles use
     // quickPlayMultiplayer and prism-core falls back to --server/--port for
     // older profiles. External instances are rejected above.
@@ -913,35 +1049,6 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
         );
     }
 
-    central = central.child(
-        row()
-            .key("servers-list-header")
-            .w_full()
-            .px(12.0)
-            .py(5.0)
-            .gap(8.0)
-            .border_sides([1.0, 0.0, 1.0, 0.0], p.border)
-            .child(
-                text("Name")
-                    .font(type_::LABEL)
-                    .color(p.muted_text)
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                text("Address")
-                    .font(type_::LABEL)
-                    .color(p.muted_text)
-                    .w(220.0),
-            )
-            .child(
-                text("Players")
-                    .font(type_::LABEL)
-                    .color(p.muted_text)
-                    .w(84.0),
-            ),
-    );
-
     let (pending, results) = s
         .servers
         .ping_batch
@@ -968,22 +1075,25 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
             );
         }
         Some(list) if list.entries.is_empty() => {
-            rows = rows.child(
-                text("No servers. Use Add to create one.")
-                    .font(type_::BODY)
-                    .color(p.muted_text),
-            );
+            rows = rows.child(empty_servers_card(p));
         }
         Some(list) => {
             for (index, entry) in list.entries.iter().enumerate() {
                 let result = results.get(entry.address.trim());
                 let (online, motd) = ping_display(result, pending != 0);
-                rows = rows.child(server_row(
+                let card_join_enabled = !running
+                    && matches!(
+                        QuickPlayTarget::parse_server(&entry.address),
+                        Ok(QuickPlayTarget::Multiplayer { .. })
+                    );
+                rows = rows.child(server_card(
                     index,
                     entry,
                     selected == Some(index),
+                    card_join_enabled,
                     online,
                     motd,
+                    s.cache.as_ref(),
                     p,
                 ));
             }
@@ -995,23 +1105,6 @@ fn servers_body(s: &InstanceWin, p: &Palette) -> El {
             .min_h(0.0)
             .w_full(),
     );
-
-    if let Some(address) = selected_address {
-        central = central.child(
-            row()
-                .key("servers-selection-detail")
-                .w_full()
-                .px(12.0)
-                .py(6.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-                .child(
-                    text(address)
-                        .font(type_::MONO_CAPTION)
-                        .color(p.muted_text)
-                        .truncate(),
-                ),
-        );
-    }
 
     row()
         .key("servers-body-strip-layout")

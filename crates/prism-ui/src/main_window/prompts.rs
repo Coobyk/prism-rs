@@ -2,11 +2,12 @@
 //! copy, export and the metadata-cache confirmation. Mirrors the GPUI
 //! `PromptState` flows in `legacy/dialogs.rs`.
 
+use crate::icons;
 use crate::main_window::MainWin;
 use crate::state;
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, TextEdit};
+use rune::{col, row, text, text_input, Color, El, TextEdit};
 use rune_kit::Kit;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -183,8 +184,58 @@ fn field_placeholder(kind: PromptKind) -> &'static str {
     }
 }
 
+fn prompt_icon(kind: PromptKind) -> &'static rune::Icon {
+    match kind {
+        PromptKind::Rename => &icons::PENCIL,
+        PromptKind::ChangeGroup => &icons::FOLDER,
+        PromptKind::Copy => &icons::COPY,
+        PromptKind::Export => &icons::UPLOAD,
+        PromptKind::ClearCache => &icons::REFRESH,
+        PromptKind::Delete => &icons::TRASH,
+    }
+}
+
+fn is_destructive(kind: PromptKind) -> bool {
+    matches!(kind, PromptKind::ClearCache | PromptKind::Delete)
+}
+
 fn prompt_title(d: &Prompt, p: &Palette) -> El {
-    text(title(d.kind)).font(type_::TITLE).color(p.text)
+    let tint = if is_destructive(d.kind) {
+        p.danger
+    } else {
+        p.accent
+    };
+    row()
+        .key("prompt-title")
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(
+            row()
+                .size(36.0, 36.0)
+                .center()
+                .radius(10.0)
+                .fill(tint.alpha(if p.dark { 0.16 } else { 0.12 }))
+                .border(1.0, tint.alpha(0.4))
+                .child(rune::icon(prompt_icon(d.kind), 17.0).color(tint.mix(p.text, 0.15))),
+        )
+        .child(text(title(d.kind)).font(type_::TITLE).color(p.text))
+}
+
+/// A tinted notice strip for destructive prompts (clear cache, delete).
+fn notice(key: &'static str, message: &'static str, tint: Color, p: &Palette) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .gap(8.0)
+        .px(10.0)
+        .py(8.0)
+        .center_y()
+        .radius(10.0)
+        .fill(tint.alpha(if p.dark { 0.14 } else { 0.1 }))
+        .border(1.0, tint.alpha(0.32))
+        .child(rune::icon(&icons::WARNING, 14.0).color(tint))
+        .child(text(message).font(type_::BODY).color(p.secondary_text))
 }
 
 fn main_input(d: &Prompt, p: &Palette, placeholder: &'static str) -> El {
@@ -193,10 +244,11 @@ fn main_input(d: &Prompt, p: &Palette, placeholder: &'static str) -> El {
         .placeholder(placeholder, p.muted_text)
         .single_line()
         .w_full()
-        .h(30.0)
-        .px(6.0)
+        .h(34.0)
+        .px(10.0)
+        .fill(p.surface_elevated)
         .border(1.0, p.border)
-        .radius(6.0)
+        .radius(10.0)
         .on_edit(|s: &mut MainWin| match s.prompt.as_mut() {
             Some(p) => &mut p.field,
             _ => unreachable!(),
@@ -210,14 +262,17 @@ fn group_input(d: &Prompt, p: &Palette) -> El {
         .placeholder("Group (empty = none)", p.muted_text)
         .single_line()
         .w_full()
-        .h(30.0)
-        .px(6.0)
+        .h(34.0)
+        .px(10.0)
+        .fill(p.surface_elevated)
         .border(1.0, p.border)
-        .radius(6.0)
-        .on_edit(|s: &mut MainWin| match s.prompt.as_mut().and_then(|p| p.group.as_mut()) {
-            Some(g) => g,
-            _ => unreachable!(),
-        })
+        .radius(10.0)
+        .on_edit(
+            |s: &mut MainWin| match s.prompt.as_mut().and_then(|p| p.group.as_mut()) {
+                Some(g) => g,
+                _ => unreachable!(),
+            },
+        )
 }
 
 fn export_field_input(d: &Prompt, p: &Palette, index: usize, label: &'static str) -> El {
@@ -232,10 +287,11 @@ fn export_field_input(d: &Prompt, p: &Palette, index: usize, label: &'static str
                 .placeholder(label, p.muted_text)
                 .single_line()
                 .w_full()
-                .h(30.0)
-                .px(6.0)
+                .h(34.0)
+                .px(10.0)
+                .fill(p.surface_elevated)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(10.0)
                 .on_edit(move |s: &mut MainWin| match s.prompt.as_mut() {
                     Some(p) => &mut p.export_fields[index],
                     _ => unreachable!(),
@@ -249,20 +305,20 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
 
     match d.kind {
         PromptKind::ClearCache => {
-            body = body.child(
-                text(
-                    "Version metadata will be downloaded again as needed. Instances, game files, and settings stay intact.",
-                )
-                .font(type_::BODY)
-                .color(p.secondary_text),
-            );
+            body = body.child(notice(
+                "prompt-notice-cache",
+                "Version metadata will be downloaded again as needed. Instances, game files, and settings stay intact.",
+                p.warning,
+                p,
+            ));
         }
         PromptKind::Delete => {
-            body = body.child(
-                text("This instance will be moved to the trash. This cannot be undone from the launcher.")
-                    .font(type_::BODY)
-                    .color(p.secondary_text),
-            );
+            body = body.child(notice(
+                "prompt-notice-delete",
+                "This instance will be moved to the trash. This cannot be undone from the launcher.",
+                p.danger,
+                p,
+            ));
         }
         PromptKind::Copy => {
             body = body
@@ -285,35 +341,103 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
                 row()
                     .key("copy-flags-all")
                     .gap(8.0)
-                    .child(ui::button("copy-all", locale.text("Select all"), p, true, |s: &mut MainWin| {
-                        if let Some(prompt) = s.prompt.as_mut() {
-                            prompt.flags = [true; 8];
-                        }
-                    }))
-                    .child(ui::button("copy-none", locale.text("Select none"), p, true, |s: &mut MainWin| {
-                        if let Some(prompt) = s.prompt.as_mut() {
-                            prompt.flags = [false; 8];
-                        }
-                    })),
+                    .child(ui::button(
+                        "copy-all",
+                        locale.text("Select all"),
+                        p,
+                        true,
+                        |s: &mut MainWin| {
+                            if let Some(prompt) = s.prompt.as_mut() {
+                                prompt.flags = [true; 8];
+                            }
+                        },
+                    ))
+                    .child(ui::button(
+                        "copy-none",
+                        locale.text("Select none"),
+                        p,
+                        true,
+                        |s: &mut MainWin| {
+                            if let Some(prompt) = s.prompt.as_mut() {
+                                prompt.flags = [false; 8];
+                            }
+                        },
+                    )),
             );
         }
         PromptKind::Export => {
             body = body.child(main_input(d, p, field_placeholder(d.kind)));
             let mut formats = row().key("export-formats").gap(8.0);
-            for (format, id, label) in [
-                (ExportFormat::Prism, "export-zip", "Prism zip"),
-                (ExportFormat::Modrinth, "export-mrpack", "Modrinth mrpack"),
-                (ExportFormat::CurseForge, "export-curseforge", "CurseForge zip"),
+            for (format, id, label, ext, tint) in [
+                (
+                    ExportFormat::Prism,
+                    "export-zip",
+                    "Prism zip",
+                    ".zip",
+                    p.accent,
+                ),
+                (
+                    ExportFormat::Modrinth,
+                    "export-mrpack",
+                    "Modrinth mrpack",
+                    ".mrpack",
+                    p.accent_secondary,
+                ),
+                (
+                    ExportFormat::CurseForge,
+                    "export-curseforge",
+                    "CurseForge zip",
+                    ".zip",
+                    p.accent_tertiary,
+                ),
             ] {
                 let selected = d.export_format == format;
-                formats = formats.child(
-                    ui::button(id, locale.text(label), p, true, move |s: &mut MainWin| {
-                        if let Some(prompt) = s.prompt.as_mut() {
-                            prompt.export_format = format;
-                        }
-                    })
-                    .border(1.0, if selected { p.accent } else { p.border }),
-                );
+                let label_text = locale.text(label);
+                let fg = if selected { p.on_accent } else { p.text };
+                let mut pill = row()
+                    .key(id)
+                    .role("button")
+                    .label(label_text)
+                    .h(28.0)
+                    .px(12.0)
+                    .center()
+                    .gap(6.0)
+                    .radius(999.0)
+                    .child(text(label_text).font(type_::LABEL).color(fg))
+                    .child(text(ext).font(type_::LABEL).color(if selected {
+                        p.on_accent
+                    } else {
+                        tint
+                    }));
+                if selected {
+                    pill = pill
+                        .fill(p.accent)
+                        .linear_gradient(
+                            std::f32::consts::FRAC_PI_2,
+                            [
+                                (0.0, p.accent_secondary),
+                                (0.55, p.accent),
+                                (1.0, p.accent_tertiary),
+                            ],
+                        )
+                        .border_gradient(
+                            1.0,
+                            Color::WHITE.alpha(0.45),
+                            p.accent_tertiary.alpha(0.7),
+                        )
+                        .shadow(2.0, 10.0, p.accent.alpha(if p.dark { 0.25 } else { 0.14 }));
+                } else {
+                    pill = pill
+                        .fill(Color::TRANSPARENT)
+                        .border(1.0, tint.alpha(0.4))
+                        .hover_fill(p.hover)
+                        .hover_border(tint.alpha(0.65));
+                }
+                formats = formats.child(pill.press_scale(0.96).on_press(move |s: &mut MainWin| {
+                    if let Some(prompt) = s.prompt.as_mut() {
+                        prompt.export_format = format;
+                    }
+                }));
             }
             body = body.child(formats);
             // Prism zip needs no metadata; mrpack asks name/version/summary,
@@ -343,14 +467,26 @@ pub fn content(d: &Prompt, s: &MainWin, p: &Palette, kit: &Kit) -> El {
         PromptKind::Delete => locale.text("Delete"),
         _ => locale.text("OK"),
     };
+    let ok_icon = prompt_icon(d.kind);
+    let confirm_button = if is_destructive(d.kind) {
+        ui::danger_button("prompt-ok", Some(ok_icon), ok_label, p, true, confirm)
+    } else {
+        ui::spectral_button("prompt-ok", Some(ok_icon), ok_label, p, true, confirm)
+    };
     body.child(
         row()
             .key("prompt-buttons")
             .w_full()
             .gap(8.0)
             .justify_end()
-            .child(ui::button("prompt-cancel", locale.text("Cancel"), p, true, close))
-            .child(ui::button("prompt-ok", ok_label, p, true, confirm)),
+            .child(ui::button(
+                "prompt-cancel",
+                locale.text("Cancel"),
+                p,
+                true,
+                close,
+            ))
+            .child(confirm_button),
     )
 }
 
@@ -383,7 +519,8 @@ pub fn confirm(s: &mut MainWin) {
             let paths = state::lock(&s.shared).paths.clone();
             let handle = s.shared.clone();
             state::lock(&s.shared).runtime.spawn(async move {
-                let result = tokio::task::spawn_blocking(move || paths.clear_metadata_cache()).await;
+                let result =
+                    tokio::task::spawn_blocking(move || paths.clear_metadata_cache()).await;
                 let message = match result {
                     Ok(Ok(())) => "Metadata cache cleared".to_string(),
                     Ok(Err(e)) => format!("Could not clear the metadata cache: {e}"),
@@ -432,9 +569,15 @@ pub fn confirm(s: &mut MainWin) {
                     Some(source) => {
                         let name = value.clone();
                         tokio::task::spawn_blocking(move || {
-                            let group_opt = if group.is_empty() { None } else { Some(group.as_str()) };
-                            prism_core::copy::copy_instance(&paths, &source, &name, group_opt, &options)
-                                .map_err(|e| e.to_string())
+                            let group_opt = if group.is_empty() {
+                                None
+                            } else {
+                                Some(group.as_str())
+                            };
+                            prism_core::copy::copy_instance(
+                                &paths, &source, &name, group_opt, &options,
+                            )
+                            .map_err(|e| e.to_string())
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
@@ -548,10 +691,14 @@ pub fn confirm(s: &mut MainWin) {
         PromptKind::ChangeGroup => {
             {
                 let mut shared = state::lock(&s.shared);
-                shared
-                    .instances
-                    .groups
-                    .set_group(&target, if value.is_empty() { None } else { Some(value.as_str()) });
+                shared.instances.groups.set_group(
+                    &target,
+                    if value.is_empty() {
+                        None
+                    } else {
+                        Some(value.as_str())
+                    },
+                );
                 let _ = shared.instances.groups.save(&shared.paths.instances_dir());
                 shared.reload_instances();
             }

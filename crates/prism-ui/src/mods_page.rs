@@ -29,7 +29,12 @@ pub struct State {
 }
 
 pub fn poll(s: &mut InstanceWin) {
-    resources::poll(&mut s.mods.list, &s.shared, &s.instance_id, ResourceType::Mod);
+    resources::poll(
+        &mut s.mods.list,
+        &s.shared,
+        &s.instance_id,
+        ResourceType::Mod,
+    );
     if let Some(b) = s.mods.browser.as_mut() {
         browser::poll(b, &s.shared);
         if b.take_installed() {
@@ -51,32 +56,67 @@ pub fn poll(s: &mut InstanceWin) {
 /// both providers behind an expander row.
 fn strip_actions(s: &InstanceWin, p: &Palette) -> (Vec<El>, Vec<El>) {
     let updates_busy = s.mods.updates.as_ref().is_some_and(|u| u.busy);
-    let mut top = vec![
-        ui::icon_strip_button("download-mods", &crate::icons::DOWNLOAD, "Download Mods", p, true, |s: &mut InstanceWin| {
+    let mut top = vec![ui::spectral_button(
+        "download-mods",
+        Some(&crate::icons::DOWNLOAD),
+        "Download Mods",
+        p,
+        true,
+        |s: &mut InstanceWin| {
             s.mods.download_expanded = !s.mods.download_expanded;
-        }),
-    ];
+        },
+    )];
     if s.mods.download_expanded {
-        top.push(ui::strip_button("browse-modrinth", "Modrinth", p, true, |s: &mut InstanceWin| {
-            s.mods.browser = Some(Browser::new(Provider::Modrinth(ResourceType::Mod)));
-        }));
-        top.push(ui::strip_button("browse-curseforge", "CurseForge", p, true, |s: &mut InstanceWin| {
-            s.mods.browser = Some(Browser::new(Provider::CurseForge));
-        }));
+        top.push(ui::nav_pill(
+            "browse-modrinth",
+            &crate::icons::PACKAGE,
+            "Modrinth",
+            true,
+            p,
+            |s: &mut InstanceWin| {
+                s.mods.browser = Some(Browser::new(Provider::Modrinth(ResourceType::Mod)));
+            },
+        ));
+        top.push(ui::nav_pill(
+            "browse-curseforge",
+            &crate::icons::FLAME,
+            "CurseForge",
+            false,
+            p,
+            |s: &mut InstanceWin| {
+                s.mods.browser = Some(Browser::new(Provider::CurseForge));
+            },
+        ));
     }
-    top.push(ui::icon_strip_button("check-mod-updates", &crate::icons::REFRESH, "Check for Updates", p, !updates_busy, |s: &mut InstanceWin| {
-        s.mods.updates = Some(updates::State::default());
-        let shared = s.shared.clone();
-        let id = s.instance_id.clone();
-        if let Some(u) = s.mods.updates.as_mut() {
-            updates::start_check(u, &shared, &id);
-        }
-    }));
-    let post = vec![
-        ui::icon_strip_button("export-mod-list", &crate::icons::SHARE, "Export List", p, true, |s: &mut InstanceWin| {
+    top.push(ui::spectral_button(
+        "check-mod-updates",
+        Some(&crate::icons::REFRESH),
+        if updates_busy {
+            "Checking…"
+        } else {
+            "Check for Updates"
+        },
+        p,
+        !updates_busy,
+        |s: &mut InstanceWin| {
+            s.mods.updates = Some(updates::State::default());
+            let shared = s.shared.clone();
+            let id = s.instance_id.clone();
+            if let Some(u) = s.mods.updates.as_mut() {
+                updates::start_check(u, &shared, &id);
+            }
+        },
+    ));
+    let post = vec![ui::icon_strip_button(
+        "export-mod-list",
+        &crate::icons::SHARE,
+        "Export List",
+        p,
+        true,
+        |s: &mut InstanceWin| {
             modlist::open(s);
-        }),
-    ];
+        },
+    )];
     (top, post)
 }
 
@@ -92,9 +132,14 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     if s.mods.export.is_some() {
         let mut layer = Vec::new();
         if let Some(card) = modlist::view(s, p) {
-            layer.push(ui::modal_backdrop::<InstanceWin>(card, p, 580.0, |s: &mut InstanceWin| {
-                s.mods.export = None;
-            }));
+            layer.push(ui::modal_backdrop::<InstanceWin>(
+                card,
+                p,
+                580.0,
+                |s: &mut InstanceWin| {
+                    s.mods.export = None;
+                },
+            ));
         }
         return rune_kit::root(body, layer);
     }

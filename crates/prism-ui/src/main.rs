@@ -13,8 +13,8 @@ mod instance_lock;
 mod instance_window;
 mod logs_page;
 mod main_window;
-mod mods_page;
 mod managed_pack_page;
+mod mods_page;
 mod notes_page;
 mod other_logs_page;
 mod resource_packs_page;
@@ -23,15 +23,16 @@ mod servers_page;
 mod settings_page;
 mod settings_window;
 mod shader_packs_page;
-mod skins_window;
-mod version_page;
-mod worlds_page;
 #[cfg(target_os = "linux")]
 mod shortcut;
+mod skins_window;
+mod spectra_theme;
 mod state;
 mod technic_window;
 mod texture_packs_page;
 mod ui;
+mod version_page;
+mod worlds_page;
 
 use prism_core::launch::QuickPlayTarget;
 use std::io::Write;
@@ -78,16 +79,27 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("copy") {
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            if args.len() < 4 || args.len() > 5 { return Err("Usage: prism-rs copy <instance-id> <name> [group]".into()); }
+            if args.len() < 4 || args.len() > 5 {
+                return Err("Usage: prism-rs copy <instance-id> <name> [group]".into());
+            }
             let paths = prism_core::Paths::new();
             let list = prism_core::InstanceList::load(&paths)?;
             let source = list.get(&args[2]).ok_or("Instance not found")?;
             let group = args.get(4).map(String::as_str).or(source.group.as_deref());
-            let copied = prism_core::copy::copy_instance(&paths, source, &args[3], group, &Default::default())?;
+            let copied = prism_core::copy::copy_instance(
+                &paths,
+                source,
+                &args[3],
+                group,
+                &Default::default(),
+            )?;
             println!("Copied: {} ({})", copied.name, copied.id);
             Ok(())
         })();
-        if let Err(error) = result { eprintln!("Copy failed: {error}"); std::process::exit(1); }
+        if let Err(error) = result {
+            eprintln!("Copy failed: {error}");
+            std::process::exit(1);
+        }
         return;
     }
     if args.get(1).map(String::as_str) == Some("export") {
@@ -152,10 +164,17 @@ fn headless_instances() -> i32 {
                 println!("No instances found.");
             }
             for inst in &list.instances {
-                if let prism_core::InstanceKind::Horizon { id, home, .. } | prism_core::InstanceKind::Sunrise { id, home, .. } = &inst.kind {
+                if let prism_core::InstanceKind::Horizon { id, home, .. }
+                | prism_core::InstanceKind::Sunrise { id, home, .. } = &inst.kind
+                {
                     println!(
                         "- {:?} (id: {:?}, {} ID: {}, group {}, game dir: {})",
-                        inst.name, inst.id, inst.kind_label(), id, inst.group.as_deref().unwrap_or("-"), home.display()
+                        inst.name,
+                        inst.id,
+                        inst.kind_label(),
+                        id,
+                        inst.group.as_deref().unwrap_or("-"),
+                        home.display()
                     );
                     continue;
                 }
@@ -210,10 +229,7 @@ fn headless_import(path: &str) -> i32 {
         Ok(outcome) => {
             let inst = outcome.instance;
             println!("Imported: {} ({})", inst.name, inst.id);
-            println!(
-                "loader: {:?}",
-                prism_core::instance::loader_of(&inst)
-            );
+            println!("loader: {:?}", prism_core::instance::loader_of(&inst));
             if let Some(issue) = outcome.curseforge_key_issue {
                 eprintln!(
                     "{}: set a valid PRISM_RS_CURSEFORGE_API_KEY for automatic downloads.",
@@ -301,7 +317,10 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
             instance_name: "headless-test".into(),
             instance_id: "headless-test".into(),
             instance_dir: paths.instances_dir().join("headless-test"),
-            game_dir: paths.instances_dir().join("headless-test").join(".minecraft"),
+            game_dir: paths
+                .instances_dir()
+                .join("headless-test")
+                .join(".minecraft"),
             mc_version: version.into(),
             java_path: prism_core::java::find_java().unwrap_or_else(|| "java".into()),
             java_path_explicit: false,
@@ -325,7 +344,9 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
 
     runtime.handle().block_on(async {
         let metadata_lock = instance.is_none().then(|| {
-            paths.lock_metadata_cache().expect("failed to lock the metadata cache")
+            paths
+                .lock_metadata_cache()
+                .expect("failed to lock the metadata cache")
         });
         let version = mc_version.as_str();
         let mut profile = if let Some(instance) = &instance {
@@ -336,7 +357,10 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
                 .expect("instance preparation failed")
         } else {
             println!("Fetching version metadata for {version}…");
-            let vd = launcher.fetch_version_data(version).await.expect("version fetch failed");
+            let vd = launcher
+                .fetch_version_data(version)
+                .await
+                .expect("version fetch failed");
             prism_core::profile::LaunchProfile::from_mojang(&vd)
         };
         // Version-only preparation can select Fabric via PRISM_RS_FABRIC.
@@ -345,7 +369,9 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
             .filter(|_| instance.is_none())
         {
             if !loader_version.is_empty() {
-                let loader = prism_core::loaders::Loader::Fabric { version: loader_version };
+                let loader = prism_core::loaders::Loader::Fabric {
+                    version: loader_version,
+                };
                 let lvd = prism_core::loaders::fetch_loader_profile(
                     &runtime.downloader.client(),
                     &loader,
@@ -374,12 +400,19 @@ fn headless_prepare(version: &str, args: &[String]) -> i32 {
         }
 
         println!("Downloading game files…");
-        launcher.prepare_files(&profile, &settings).await.expect("prepare failed");
+        launcher
+            .prepare_files(&profile, &settings)
+            .await
+            .expect("prepare failed");
         drop(metadata_lock);
 
         let session = if let Some(account_id) = instance_account_id.as_deref() {
-            match prism_core::AccountList::session_for_account(&paths.accounts_file(), account_id).await {
-                Ok(session) => session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player")),
+            match prism_core::AccountList::session_for_account(&paths.accounts_file(), account_id)
+                .await
+            {
+                Ok(session) => {
+                    session.unwrap_or_else(|| prism_core::launch::AuthSession::offline("Player"))
+                }
                 Err(error) => {
                     eprintln!("Launch preparation failed: {error}");
                     return 1;

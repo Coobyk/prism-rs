@@ -8,7 +8,7 @@ use crate::instance_window::InstanceWin;
 use crate::state;
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, row, text, text_input, El, TextEdit};
+use rune::{col, el, row, text, text_input, El, TextEdit};
 
 #[derive(Default)]
 pub struct State {
@@ -28,7 +28,10 @@ pub fn poll(s: &mut InstanceWin) {
     }
     let notes = {
         let shared = state::lock(&s.shared);
-        shared.instances.get(&s.instance_id).map(|i| i.notes.clone())
+        shared
+            .instances
+            .get(&s.instance_id)
+            .map(|i| i.notes.clone())
     };
     match notes {
         Some(notes) => {
@@ -78,6 +81,32 @@ fn save(s: &mut InstanceWin) {
     }
 }
 
+fn missing_card(s: &InstanceWin, p: &Palette) -> El {
+    ui::elevated_card("notes-missing-card", p)
+        .w_full()
+        .max_w(520.0)
+        .padding(24.0)
+        .center()
+        .gap(10.0)
+        .child(rune::icon(&crate::icons::NOTE, 28.0).color(p.accent_secondary))
+        .child(
+            text(if s.notes.status.is_empty() {
+                "Opening notebook…".to_string()
+            } else {
+                s.notes.status.clone()
+            })
+            .font(type_::BODY)
+            .color(p.secondary_text),
+        )
+        .child(ui::button(
+            "notes-retry",
+            "Try again",
+            p,
+            true,
+            |s: &mut InstanceWin| s.notes.loaded_for = None,
+        ))
+}
+
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let st = &s.notes;
     let page = col()
@@ -86,74 +115,84 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         .min_w(0.0)
         .h_full()
         .fill(p.window)
-        .child(
-            col()
-                .key("notes-header")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .gap(2.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-                .child(text("Free-form notes").font(type_::TITLE).color(p.text))
-                .child(
-                    text("Notes are stored in the instance configuration.")
-                        .font(type_::MONO_CAPTION)
-                        .color(p.muted_text),
-                ),
-        );
+        .padding(16.0);
 
     if !st.has_target {
-        return page.child(
-            col()
-                .key("notes-missing")
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .gap(8.0)
-                .child(
-                    text(if st.status.is_empty() {
-                        "Loading…".to_string()
-                    } else {
-                        st.status.clone()
-                    })
-                    .font(type_::BODY)
-                    .color(p.muted_text),
-                )
-                .child(ui::button(
-                    "notes-retry",
-                    "Retry",
-                    p,
-                    true,
-                    |s: &mut InstanceWin| s.notes.loaded_for = None,
-                )),
-        );
+        return page.center().child(missing_card(s, p));
     }
 
     let dirty = st.dirty;
+    let save_enabled = dirty || !st.edit.text.is_empty();
     page.child(
-        col()
-            .key("notes-editor")
+        ui::elevated_card("notes-notebook", p)
+            .key("notes-notebook")
             .grow(1.0)
             .min_h(0.0)
             .w_full()
+            .radius(14.0)
             .padding(16.0)
+            .gap(12.0)
+            .child(
+                row()
+                    .key("notes-header")
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        el().size(38.0, 38.0)
+                            .radius(12.0)
+                            .fill(p.accent_secondary.alpha(if p.dark { 0.2 } else { 0.13 }))
+                            .border(1.0, p.accent_secondary.alpha(0.35))
+                            .center()
+                            .child(
+                                rune::icon(&crate::icons::NOTE, 18.0).color(p.accent_secondary),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .key("notes-heading")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text("Instance notebook")
+                                    .font(type_::TITLE)
+                                    .color(p.text)
+                                    .truncate(),
+                            )
+                            .child(
+                                text("Keep launch reminders, server trivia, and little bits of hard-won wisdom here.")
+                                    .font(type_::LABEL)
+                                    .color(p.secondary_text)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(ui::pill_badge(
+                        if dirty { "Unsaved changes" } else { "Saved" },
+                        if dirty { p.warning } else { p.success },
+                        p,
+                    )),
+            )
             .child(
                 col()
-                    .key("notes-area")
+                    .key("notes-paper")
                     .grow(1.0)
                     .min_h(0.0)
                     .w_full()
-                    .fill(p.panel)
-                    .radius(8.0)
-                    .border(1.0, p.hover)
-                    .padding(10.0)
+                    .fill(p.base)
+                    .radius(12.0)
+                    .border(1.0, p.border)
+                    .padding(12.0)
                     .child(
                         text_input(&st.edit, type_::BODY)
                             .key("notes-input")
                             .w_full()
                             .h_full()
                             .color(p.text)
-                            .placeholder("No notes yet.", p.muted_text)
+                            .placeholder(
+                                "Write something useful for future you…",
+                                p.muted_text,
+                            )
                             .on_edit(|s: &mut InstanceWin| {
                                 s.notes.dirty = true;
                                 &mut s.notes.edit
@@ -163,32 +202,40 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                                 s.notes.edit.insert("\n");
                             }),
                     ),
-            ),
-    )
-    .child(
-        row()
-            .key("notes-footer")
-            .w_full()
-            .px(16.0)
-            .py(12.0)
-            .gap(8.0)
-            .items_center()
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(ui::button(
-                "save-notes",
-                if dirty { "Save notes *" } else { "Save notes" },
-                p,
-                true,
-                |s: &mut InstanceWin| save(s),
-            ))
+            )
             .child(
-                text(st.status.clone())
-                    .key("notes-status")
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .font(type_::LABEL)
-                    .color(if st.status_ok { p.success } else { p.danger })
-                    .truncate(),
+                row()
+                    .key("notes-footer")
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        text(if st.status.is_empty() {
+                            "Stored in instance.cfg".to_string()
+                        } else {
+                            st.status.clone()
+                        })
+                        .key("notes-status")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .font(type_::LABEL)
+                        .color(if st.status.is_empty() {
+                            p.muted_text
+                        } else if st.status_ok {
+                            p.success
+                        } else {
+                            p.danger
+                        })
+                        .truncate(),
+                    )
+                    .child(ui::spectral_button(
+                        "save-notes",
+                        Some(&crate::icons::CHECK),
+                        "Save Notes",
+                        p,
+                        save_enabled,
+                        |s: &mut InstanceWin| save(s),
+                    )),
             ),
     )
 }

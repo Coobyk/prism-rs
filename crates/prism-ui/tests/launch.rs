@@ -4,7 +4,16 @@ use prism_core::{AccountList, InstanceList, Paths};
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 fn cli(paths: &Paths) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_prism-rs"));
+    let bin = option_env!("CARGO_BIN_EXE_prism-rs")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe().ok()?.ancestors().find_map(|dir| {
+                let candidate = dir.join("prism-rs");
+                candidate.is_file().then_some(candidate)
+            })
+        })
+        .expect("prism-rs test binary");
+    let mut cmd = Command::new(bin);
     cmd.env("PRISM_RS_DATA", &paths.root)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY");
@@ -14,23 +23,46 @@ fn cli(paths: &Paths) -> Command {
 #[test]
 fn prepare_self_contained_minecraft_patch_without_metadata_or_network() {
     let root = tempfile::tempdir().unwrap();
-    let paths = Paths { root: root.path().into() };
+    let paths = Paths {
+        root: root.path().into(),
+    };
     let instance = InstanceList::create(&paths, "Offline", "default", "1.20.1").unwrap();
+    let java = root.path().join("java stub");
+    fs::write(&java, "#!/bin/sh\necho 'openjdk version \"17.0.10\"' >&2\n").unwrap();
+    fs::set_permissions(&java, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = instance.root.join("instance.cfg");
+    let mut cfg = prism_core::ini::IniFile::load(&config).unwrap();
+    cfg.set("JavaPath", java.to_str().unwrap());
+    cfg.save(&config).unwrap();
     fs::create_dir_all(instance.root.join("libraries")).unwrap();
-    fs::write(instance.root.join("libraries/client-1.jar"), b"local client").unwrap();
-    prism_core::version_components::Pack::load(&instance.root).unwrap().customize(
-        prism_core::version_components::MINECRAFT,
-        &serde_json::json!({"uid":"net.minecraft","formatVersion":1,"version":"1.20.1",
+    fs::write(
+        instance.root.join("libraries/client-1.jar"),
+        b"local client",
+    )
+    .unwrap();
+    prism_core::version_components::Pack::load(&instance.root)
+        .unwrap()
+        .customize(
+            prism_core::version_components::MINECRAFT,
+            &serde_json::json!({"uid":"net.minecraft","formatVersion":1,"version":"1.20.1",
             "mainClass":"offline.Main", "minecraftArguments":"--username ${auth_player_name}",
             "mainJar":{"name":"custom:client:1","MMC-hint":"local"}}),
-    ).unwrap();
-    let output = cli(&paths).args(["prepare", "--instance", &instance.id])
+        )
+        .unwrap();
+    let output = cli(&paths)
+        .args(["prepare", "--instance", &instance.id])
         .env("HTTP_PROXY", "http://127.0.0.1:1")
         .env("HTTPS_PROXY", "http://127.0.0.1:1")
         .env("ALL_PROXY", "http://127.0.0.1:1")
-        .env("NO_PROXY", "").output().unwrap();
+        .env("NO_PROXY", "")
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(stdout.contains("offline.Main"));
     assert!(!stdout.contains("Fetching version metadata"));
     assert!(!paths.metadata_dir().exists());
@@ -153,7 +185,8 @@ printf '%s\n' "$PWD" "$@"
 echo 'game stderr' >&2
 exit "${PRISM_TEST_GAME_STATUS:-42}"
 "#,
-    ).unwrap();
+    )
+    .unwrap();
     fs::set_permissions(&java, fs::Permissions::from_mode(0o700)).unwrap();
     let config = instance.root.join("instance.cfg");
     let mut cfg = prism_core::ini::IniFile::load(&config).unwrap();
@@ -177,7 +210,9 @@ exit "${PRISM_TEST_GAME_STATUS:-42}"
     drop(lock);
 
     accounts.active = Some(accounts.add_offline("OtherPlayer").id.clone());
-    accounts.save(&paths.root.join("accounts-switched.json")).unwrap();
+    accounts
+        .save(&paths.root.join("accounts-switched.json"))
+        .unwrap();
 
     let output = cli(&paths).args(["launch", &instance.id]).output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -187,7 +222,10 @@ exit "${PRISM_TEST_GAME_STATUS:-42}"
     assert!(stdout.lines().any(|line| line == "test.Game"));
     assert!(stdout.lines().any(|line| line == "DemoPlayer"));
     assert_eq!(
-        AccountList::load(&paths.accounts_file()).active_account().unwrap().player_name,
+        AccountList::load(&paths.accounts_file())
+            .active_account()
+            .unwrap()
+            .player_name,
         "OtherPlayer"
     );
     assert!(stdout.lines().any(|line| line == "pre-launch-ran"));

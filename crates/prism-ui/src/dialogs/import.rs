@@ -6,11 +6,12 @@
 //! `start_import` is shared with the new-instance wizard's Import page.
 
 use crate::dialogs::{self, Dialog};
+use crate::icons;
 use crate::main_window::MainWin;
 use crate::state::{self, Shared, SharedHandle};
-use crate::ui::Palette;
+use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, text, El, TextEdit};
+use rune::{col, row, text, El, TextEdit};
 
 pub struct ImportPath {
     field: TextEdit,
@@ -33,28 +34,50 @@ impl ImportPath {
 pub fn view(d: &ImportPath, _s: &MainWin, p: &Palette) -> El {
     let mut content = col()
         .key("import-dialog")
-        .gap(8.0)
-        .child(dialogs::dialog_title("Import Instance", p))
+        .gap(10.0)
         .child(
-            text("Local archive path or Modrinth modpack URL")
-                .font(type_::LABEL)
-                .color(p.secondary_text),
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(dialogs::icon_chip(&icons::DOWNLOAD, p.accent, p))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(dialogs::dialog_title("Import Instance", p))
+                        .child(
+                            text("Local archive path or Modrinth modpack URL")
+                                .font(type_::LABEL)
+                                .color(p.secondary_text),
+                        ),
+                ),
         )
-        .child(dialogs::field(
-            &d.field,
-            "import-path",
-            "Path or URL (.mrpack, CurseForge zip, MultiMC instance, ftb:<id>)",
-            p,
-            rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                Some(Dialog::ImportPath(d)) => &mut d.field,
-                _ => unreachable!(),
-            }),
-        ));
+        .child(
+            ui::elevated_card("import-card", p)
+                .padding(10.0)
+                .child(dialogs::field(
+                    &d.field,
+                    "import-path",
+                    "Path or URL (.mrpack, CurseForge zip, MultiMC instance, ftb:<id>)",
+                    p,
+                    rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                        Some(Dialog::ImportPath(d)) => &mut d.field,
+                        _ => unreachable!(),
+                    }),
+                )),
+        );
     if let Some(err) = &d.error {
         content = content.child(text(err.clone()).font(type_::LABEL).color(p.danger));
     }
     let valid = !d.field.text.trim().is_empty();
-    content.child(dialogs::buttons("Import", valid, confirm_import, p))
+    content.child(dialogs::spectral_buttons(
+        "Import",
+        Some(&icons::DOWNLOAD),
+        valid,
+        confirm_import,
+        p,
+    ))
 }
 
 /// Apply wizard-provided display metadata to a newly installed instance and
@@ -89,15 +112,8 @@ pub(crate) fn apply_instance_metadata(
     }
     let group = group.trim();
     if !group.is_empty() {
-        shared
-            .instances
-            .groups
-            .set_group(&instance.id, Some(group));
-        if let Err(error) = shared
-            .instances
-            .groups
-            .save(&shared.paths.instances_dir())
-        {
+        shared.instances.groups.set_group(&instance.id, Some(group));
+        if let Err(error) = shared.instances.groups.save(&shared.paths.instances_dir()) {
             problem = Some(format!("could not save the instance group: {error}"));
         }
     }
@@ -134,24 +150,23 @@ pub(crate) fn start_import(
     let handle = handle.clone();
     runtime.spawn(async move {
         let downloader = state::lock(&handle).runtime.downloader.clone();
-        let result = if let Some((project, version)) =
-            prism_core::managed_pack::import_source(&value)
-        {
-            prism_core::managed_pack::install_modrinth(
-                &paths,
-                &downloader,
-                &project,
-                version.as_deref(),
-            )
-            .await
-            .map(|instance| prism_core::import::ImportOutcome {
-                instance,
-                missing_files: Vec::new(),
-                curseforge_key_issue: None,
-            })
-        } else {
-            prism_core::import::import_source(&paths, &value, &downloader).await
-        };
+        let result =
+            if let Some((project, version)) = prism_core::managed_pack::import_source(&value) {
+                prism_core::managed_pack::install_modrinth(
+                    &paths,
+                    &downloader,
+                    &project,
+                    version.as_deref(),
+                )
+                .await
+                .map(|instance| prism_core::import::ImportOutcome {
+                    instance,
+                    missing_files: Vec::new(),
+                    curseforge_key_issue: None,
+                })
+            } else {
+                prism_core::import::import_source(&paths, &value, &downloader).await
+            };
         let mut shared = state::lock(&handle);
         let message = match result {
             Ok(mut outcome) => {

@@ -3,12 +3,13 @@
 //! and `legacy/external_tools_page.rs`.
 
 use crate::i18n::Locale;
+use crate::spectra_theme::SpectraPreset;
 use crate::state::{self, SharedHandle};
 use crate::ui::{self, Palette};
 use prism_core::horizon::LAUNCHER_PATH_SETTING;
-use prism_core::sunrise::LAUNCHER_PATH_SETTING as SUNRISE_LAUNCHER_PATH_SETTING;
 use prism_core::net::ProxyMode;
 use prism_core::settings::{ApiKey, Settings};
+use prism_core::sunrise::LAUNCHER_PATH_SETTING as SUNRISE_LAUNCHER_PATH_SETTING;
 use prism_core::tools::Tool;
 use rune::tok::type_;
 use rune::{col, el, row, text, text_input, AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker};
@@ -169,7 +170,10 @@ impl SettingsWin {
         self.theme_choices = catalog
             .applications
             .iter()
-            .map(|t| Choice { title: t.name.clone(), value: t.id.clone() })
+            .map(|t| Choice {
+                title: t.name.clone(),
+                value: t.id.clone(),
+            })
             .collect();
         self.icon_choices = std::iter::once(Choice {
             title: "Default".to_owned(),
@@ -182,7 +186,9 @@ impl SettingsWin {
         .collect();
         let system = Locale::resolve(None);
         self.language_choices = std::iter::once(Choice {
-            title: locale.format("System default ({0})", &[system.native_name()]).to_owned(),
+            title: locale
+                .format("System default ({0})", &[system.native_name()])
+                .to_owned(),
             value: None,
         })
         .chain(Locale::ALL.into_iter().map(|l| Choice {
@@ -260,7 +266,11 @@ impl SettingsWin {
             }
             Page::ApiKeys => {
                 for (key, label, field) in [
-                    (ApiKey::CurseForge, "CurseForge API key", &self.curseforge_key),
+                    (
+                        ApiKey::CurseForge,
+                        "CurseForge API key",
+                        &self.curseforge_key,
+                    ),
                     (ApiKey::Imgur, "Imgur client ID", &self.imgur_id),
                 ] {
                     let secret = Self::value(field);
@@ -299,14 +309,20 @@ impl SettingsWin {
             }
             Err(error) => {
                 let shared = state::lock(&self.shared);
-                shared.locale.format("Save failed: {0}", &[&error.to_string()])
+                shared
+                    .locale
+                    .format("Save failed: {0}", &[&error.to_string()])
             }
         };
         self.reload_choices();
     }
 
     fn select_theme(&mut self, key: SelectKey, id: String) {
-        let ini_key = if key == SelectKey::IconTheme { "IconTheme" } else { "ApplicationTheme" };
+        let ini_key = if key == SelectKey::IconTheme {
+            "IconTheme"
+        } else {
+            "ApplicationTheme"
+        };
         let (paths, locale) = {
             let shared = state::lock(&self.shared);
             (shared.paths.clone(), shared.locale)
@@ -327,6 +343,51 @@ impl SettingsWin {
             }
             Err(error) => locale.format("Save failed: {0}", &[&error.to_string()]),
         };
+    }
+
+    fn select_spectra_preset(&mut self, preset: SpectraPreset) {
+        let paths = state::lock(&self.shared).paths.clone();
+        self.status = match preset.save(&paths) {
+            Ok(()) => {
+                let config_path = paths.global_config();
+                let mut cfg = Settings::load(&config_path);
+                let custom_legacy = cfg.get("ApplicationTheme").is_some_and(|name| {
+                    !matches!(name, "" | "system" | "dark" | "bright" | "light")
+                });
+                let reset_legacy = if custom_legacy {
+                    cfg.set("ApplicationTheme", "system");
+                    cfg.save(&config_path)
+                } else {
+                    Ok(())
+                };
+                match reset_legacy {
+                    Ok(()) => {
+                        if custom_legacy {
+                            self.theme_id = "system".to_owned();
+                        }
+                        let locale = {
+                            let mut shared = state::lock(&self.shared);
+                            shared.touch();
+                            shared.wake_all();
+                            shared.locale
+                        };
+                        locale.format("{0} preset applied.", &[preset.label()])
+                    }
+                    Err(error) => {
+                        let locale = state::lock(&self.shared).locale;
+                        locale.format("Save failed: {0}", &[&error.to_string()])
+                    }
+                }
+            }
+            Err(error) => {
+                let locale = state::lock(&self.shared).locale;
+                locale.format("Save failed: {0}", &[error.as_str()])
+            }
+        };
+    }
+
+    fn select_appearance_mode(&mut self, mode: &'static str) {
+        self.select_theme(SelectKey::Theme, mode.to_owned());
     }
 
     fn open_theme_folder(&mut self, icons: bool) {
@@ -384,30 +445,31 @@ fn text_row(
     row()
         .key(format!("row-{key}"))
         .w_full()
-        .gap(12.0)
+        .gap(10.0)
         .center_y()
         .child(
             text(label.to_owned())
-                .w(220.0)
+                .w(150.0)
                 .shrink()
                 .font(type_::LABEL)
-                .color(p.secondary_text),
+                .color(p.secondary_text)
+                .truncate(),
         )
         .child(
-            el()
-                .w(280.0)
-                .child(
-                    text_input(edit, type_::BODY)
-                        .key(format!("input-{key}"))
-                        .single_line()
-                        .w_full()
-                        .h(28.0)
-                        .px(6.0)
-                        .border(1.0, p.border)
-                        .radius(6.0)
-                        .placeholder(placeholder.to_owned(), p.muted_text)
-                        .on_edit(on_edit),
-                ),
+            el().grow(1.0).min_w(0.0).child(
+                text_input(edit, type_::BODY)
+                    .key(format!("input-{key}"))
+                    .single_line()
+                    .w_full()
+                    .h(30.0)
+                    .px(7.0)
+                    .fill(p.base)
+                    .border(1.0, p.border)
+                    .radius(8.0)
+                    .color(p.text)
+                    .placeholder(placeholder.to_owned(), p.muted_text)
+                    .on_edit(on_edit),
+            ),
         )
 }
 
@@ -420,7 +482,7 @@ fn info_row(key: &str, label: &str, value: String, p: &Palette) -> El {
         .center_y()
         .child(
             text(label.to_owned())
-                .w(220.0)
+                .w(150.0)
                 .shrink()
                 .font(type_::LABEL)
                 .color(p.secondary_text),
@@ -428,12 +490,51 @@ fn info_row(key: &str, label: &str, value: String, p: &Palette) -> El {
         .child(text(value).font(type_::BODY).color(p.text).truncate())
 }
 
-fn section_label(label: &str, p: &Palette) -> El {
-    text(label.to_owned()).font(type_::LABEL).color(p.accent)
-}
-
 fn hint(text_value: String, p: &Palette) -> El {
     text(text_value).font(type_::LABEL).color(p.secondary_text)
+}
+
+fn section_card(
+    key: impl Into<String>,
+    title: String,
+    subtitle: String,
+    badges: Vec<El>,
+    body: El,
+    p: &Palette,
+) -> El {
+    let key = key.into();
+    let mut header = row()
+        .key(format!("{key}-header"))
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            col()
+                .key(format!("{key}-heading"))
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(title).font(type_::SECTION).color(p.text).truncate())
+                .child(text(subtitle).font(type_::LABEL).color(p.secondary_text)),
+        );
+    for badge in badges {
+        header = header.child(badge);
+    }
+    ui::elevated_card(key, p)
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .child(header)
+        .child(body)
+}
+
+fn appearance_mode_active(theme_id: &str, mode: &str) -> bool {
+    match mode {
+        "bright" => matches!(theme_id, "bright" | "light"),
+        "dark" => theme_id == "dark",
+        "system" => matches!(theme_id, "" | "system"),
+        _ => false,
+    }
 }
 
 /// A rune-kit select bound to one of the window's option lists.
@@ -459,7 +560,11 @@ fn select_row<V: Clone + 'static>(
         .current(current)
         .open(open)
         .on_toggle(move |s: &mut SettingsWin| {
-            s.open_select = if s.open_select == Some(sel) { None } else { Some(sel) };
+            s.open_select = if s.open_select == Some(sel) {
+                None
+            } else {
+                Some(sel)
+            };
         })
         .on_close(move |s: &mut SettingsWin| {
             if s.open_select == Some(sel) {
@@ -479,46 +584,37 @@ fn select_row<V: Clone + 'static>(
         .center_y()
         .child(
             text(label.to_owned())
-                .w(220.0)
+                .w(150.0)
                 .shrink()
                 .font(type_::LABEL)
                 .color(p.secondary_text),
         )
-        .child(el().w(280.0).child(select.build(kit, layer)))
+        .child(el().grow(1.0).min_w(0.0).child(select.build(kit, layer)))
 }
 
 fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
     let icon = match page {
-        Page::General => &crate::icons::SETTINGS,
+        Page::General => &crate::icons::SLIDERS,
         Page::Proxy => &crate::icons::GLOBE,
-        Page::ApiKeys => &crate::icons::FILE_TEXT,
-        Page::Appearance => &crate::icons::SPARKLES,
-        Page::Tools => &crate::icons::TERMINAL,
-        Page::Language => &crate::icons::INFO,
+        Page::ApiKeys => &crate::icons::STAR,
+        Page::Appearance => &crate::icons::PALETTE,
+        Page::Tools => &crate::icons::WAND,
+        Page::Language => &crate::icons::COMPASS,
     };
-    let b = row()
-        .key(format!("page-{label}"))
-        .role("button")
-        .label(label.to_owned())
-        .h(28.0)
-        .px(10.0)
-        .center()
-        .gap(6.0)
-        .radius(6.0)
-        .child(rune::icon(icon, 14.0).color(p.text))
-        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
-    if selected {
-        b.fill(p.selection).border(1.0, p.accent)
-    } else {
-        b.fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(move |s: &mut SettingsWin| {
+    row()
+        .key(format!("page-slot-{label}"))
+        .w_full()
+        .child(ui::nav_pill(
+            format!("page-{label}"),
+            icon,
+            label.to_owned(),
+            selected,
+            p,
+            move |s: &mut SettingsWin| {
                 s.page = page;
                 s.status.clear();
-            })
-    }
+            },
+        ))
 }
 
 /// A small action button that needs the event `Tx` (file dialogs, clipboard).
@@ -537,7 +633,11 @@ fn tx_button(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { p.text } else { p.muted_text }),
+        );
     if enabled {
         b = b
             .fill(p.panel)
@@ -552,33 +652,30 @@ fn tx_button(
 }
 
 fn proxy_mode_button(mode: ProxyMode, label: &str, selected: bool, p: &Palette) -> El {
-    let b = row()
-        .key(format!("proxy-{label}"))
-        .role("button")
-        .label(label.to_owned())
-        .h(28.0)
-        .px(10.0)
-        .center()
-        .radius(6.0)
-        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
-    if selected {
-        b.fill(p.selection).border(1.0, p.accent)
-    } else {
-        b.fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(move |s: &mut SettingsWin| {
-                s.proxy_mode = mode;
-                s.status.clear();
-            })
-    }
+    let icon = match mode {
+        ProxyMode::System => &crate::icons::SETTINGS,
+        ProxyMode::Direct => &crate::icons::X,
+        ProxyMode::Http => &crate::icons::GLOBE,
+        ProxyMode::Socks5 => &crate::icons::SERVER,
+    };
+    ui::nav_pill(
+        format!("proxy-{label}"),
+        icon,
+        label.to_owned(),
+        selected,
+        p,
+        move |s: &mut SettingsWin| {
+            s.proxy_mode = mode;
+            s.status.clear();
+        },
+    )
 }
 
 fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
-    let mut body = col().key("page-general").w_full().gap(8.0);
-    body = body.child(section_label(locale.text("Minecraft"), p));
-    body = body
+    let minecraft = col()
+        .key("general-minecraft-fields")
+        .w_full()
+        .gap(8.0)
         .child(text_row(
             "min-mem",
             locale.text("Minimum memory (MB)"),
@@ -611,8 +708,31 @@ fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
             |s: &mut SettingsWin| &mut s.win_height,
             p,
         ));
-    body = body.child(section_label(locale.text("Java"), p));
-    body = body
+
+    let java_badge = if s.detected_java.is_empty() {
+        ui::icon_pill_badge(
+            &crate::icons::WARNING,
+            locale.text("Java not found"),
+            p.warning,
+            p,
+        )
+    } else {
+        ui::icon_pill_badge(
+            &crate::icons::CHECK,
+            locale.text("Java detected"),
+            p.success,
+            p,
+        )
+    };
+    let detected = if s.detected_java.is_empty() {
+        locale.text("not found").to_owned()
+    } else {
+        s.detected_java.clone()
+    };
+    let java = col()
+        .key("general-java-fields")
+        .w_full()
+        .gap(8.0)
         .child(text_row(
             "java-path",
             locale.text("Java path"),
@@ -624,14 +744,7 @@ fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
         .child(info_row(
             "detected-java",
             locale.text("Detected Java"),
-            format!(
-                ": {}",
-                if s.detected_java.is_empty() {
-                    locale.text("not found").to_owned()
-                } else {
-                    s.detected_java.clone()
-                }
-            ),
+            detected,
             p,
         ))
         .child(text_row(
@@ -648,30 +761,74 @@ fn general_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
                 .to_owned(),
             p,
         ));
-    body = body.child(section_label(locale.text("Horizon"), p));
-    body = body.child(text_row(
-        "horizon-path",
-        locale.text("Horizon launcher path"),
-        locale.text("(find on PATH)"),
-        &s.horizon_path,
-        |s: &mut SettingsWin| &mut s.horizon_path,
-        p,
-    ));
-    body = body.child(section_label(locale.text("Sunrise"), p));
-    body.child(text_row(
-        "sunrise-path",
-        locale.text("Sunrise launcher path"),
-        locale.text("(find on PATH)"),
-        &s.sunrise_path,
-        |s: &mut SettingsWin| &mut s.sunrise_path,
-        p,
-    ))
+
+    let companions = col()
+        .key("general-companion-fields")
+        .w_full()
+        .gap(8.0)
+        .child(text_row(
+            "horizon-path",
+            locale.text("Horizon launcher path"),
+            locale.text("(find on PATH)"),
+            &s.horizon_path,
+            |s: &mut SettingsWin| &mut s.horizon_path,
+            p,
+        ))
+        .child(text_row(
+            "sunrise-path",
+            locale.text("Sunrise launcher path"),
+            locale.text("(find on PATH)"),
+            &s.sunrise_path,
+            |s: &mut SettingsWin| &mut s.sunrise_path,
+            p,
+        ));
+
+    col()
+        .key("page-general")
+        .w_full()
+        .gap(12.0)
+        .child(section_card(
+            "general-minecraft",
+            locale.text("Minecraft").to_owned(),
+            locale
+                .text("Memory and window defaults for newly launched instances.")
+                .to_owned(),
+            vec![ui::pill_badge(
+                locale.text("Launch defaults"),
+                p.accent_secondary,
+                p,
+            )],
+            minecraft,
+            p,
+        ))
+        .child(section_card(
+            "general-java",
+            locale.text("Java").to_owned(),
+            locale
+                .text("Runtime discovery and global JVM arguments.")
+                .to_owned(),
+            vec![java_badge],
+            java,
+            p,
+        ))
+        .child(section_card(
+            "general-companion-launchers",
+            locale.text("Companion launchers").to_owned(),
+            locale
+                .text("Optional Horizon and Sunrise executables used by external instances.")
+                .to_owned(),
+            vec![ui::pill_badge(
+                locale.text("Optional integrations"),
+                p.accent_tertiary,
+                p,
+            )],
+            companions,
+            p,
+        ))
 }
 
 fn proxy_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
     let manual = matches!(s.proxy_mode, ProxyMode::Http | ProxyMode::Socks5);
-    let mut body = col().key("page-proxy").w_full().gap(12.0);
-    body = body.child(section_label(locale.text("Launcher HTTP proxy"), p));
     let mut modes = row().key("proxy-modes").w_full().flex_wrap().gap(8.0);
     for (mode, name) in [
         (ProxyMode::System, "System"),
@@ -679,11 +836,49 @@ fn proxy_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
         (ProxyMode::Http, "HTTP"),
         (ProxyMode::Socks5, "SOCKS5"),
     ] {
-        modes = modes.child(proxy_mode_button(mode, locale.text(name), s.proxy_mode == mode, p));
+        modes = modes.child(proxy_mode_button(
+            mode,
+            locale.text(name),
+            s.proxy_mode == mode,
+            p,
+        ));
     }
-    body = body.child(modes);
+    let connection = col()
+        .key("proxy-connection-body")
+        .w_full()
+        .gap(8.0)
+        .child(modes)
+        .child(hint(
+            locale
+                .text("Applies to new launcher requests. Minecraft uses its own network settings.")
+                .to_owned(),
+            p,
+        ));
+
+    let mut body = col()
+        .key("page-proxy")
+        .w_full()
+        .gap(12.0)
+        .child(section_card(
+            "proxy-connection",
+            locale.text("Launcher HTTP proxy").to_owned(),
+            locale
+                .text("Routing for launcher downloads and metadata requests.")
+                .to_owned(),
+            vec![ui::icon_pill_badge(
+                &crate::icons::GLOBE,
+                s.proxy_mode.config_value(),
+                p.accent_secondary,
+                p,
+            )],
+            connection,
+            p,
+        ));
     if manual {
-        body = body
+        let endpoint = col()
+            .key("proxy-endpoint-fields")
+            .w_full()
+            .gap(8.0)
             .child(text_row(
                 "proxy-addr",
                 locale.text("Proxy address"),
@@ -716,13 +911,22 @@ fn proxy_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
                 |s: &mut SettingsWin| &mut s.proxy_password,
                 p,
             ));
+        body = body.child(section_card(
+            "proxy-endpoint",
+            locale.text("Proxy endpoint").to_owned(),
+            locale
+                .text("Host, port and optional credentials for the manual proxy.")
+                .to_owned(),
+            vec![ui::pill_badge(
+                locale.text("Manual configuration"),
+                p.accent,
+                p,
+            )],
+            endpoint,
+            p,
+        ));
     }
-    body.child(hint(
-        locale
-            .text("Applies to new launcher requests. Minecraft uses its own network settings.")
-            .to_owned(),
-        p,
-    ))
+    body
 }
 
 fn api_keys_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
@@ -734,22 +938,46 @@ fn api_keys_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
         };
         format!("{}: {}", locale.text(mode), key.environment())
     };
-    col()
-        .key("page-api-keys")
+    let status_for = |key: ApiKey, edit: &TextEdit| {
+        let secret = edit.text.trim();
+        if key.is_valid(secret) {
+            ui::icon_pill_badge(
+                &crate::icons::CHECK,
+                locale.text("Configured"),
+                p.success,
+                p,
+            )
+        } else if secret.is_empty() {
+            ui::pill_badge(locale.text("Not configured"), p.muted_text, p)
+        } else {
+            ui::icon_pill_badge(
+                &crate::icons::WARNING,
+                locale.text("Check key"),
+                p.warning,
+                p,
+            )
+        }
+    };
+    let curseforge = col()
+        .key("curseforge-fields")
         .w_full()
         .gap(8.0)
         .child(text_row(
             "curseforge-key",
-            locale.text("CurseForge API key"),
+            locale.text("API key"),
             locale.text("(optional)"),
             &s.curseforge_key,
             |s: &mut SettingsWin| &mut s.curseforge_key,
             p,
         ))
-        .child(hint(hint_for(ApiKey::CurseForge), p))
+        .child(hint(hint_for(ApiKey::CurseForge), p));
+    let imgur = col()
+        .key("imgur-fields")
+        .w_full()
+        .gap(8.0)
         .child(text_row(
             "imgur-id",
-            locale.text("Imgur client ID"),
+            locale.text("Client ID"),
             locale.text("(optional)"),
             &s.imgur_id,
             |s: &mut SettingsWin| &mut s.imgur_id,
@@ -758,23 +986,44 @@ fn api_keys_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
         .child(hint(hint_for(ApiKey::Imgur), p))
         .child(hint(
             locale
-                .text("Clear a field and apply to remove its saved value.")
+                .text("Clear a field and save to remove its saved value.")
                 .to_owned(),
+            p,
+        ));
+
+    col()
+        .key("page-api-keys")
+        .w_full()
+        .gap(12.0)
+        .child(section_card(
+            "api-curseforge",
+            locale.text("CurseForge").to_owned(),
+            locale
+                .text("Unlocks modpack and mod metadata from the CurseForge API.")
+                .to_owned(),
+            vec![status_for(ApiKey::CurseForge, &s.curseforge_key)],
+            curseforge,
+            p,
+        ))
+        .child(section_card(
+            "api-imgur",
+            locale.text("Imgur").to_owned(),
+            locale
+                .text("Used for image metadata in community content.")
+                .to_owned(),
+            vec![status_for(ApiKey::Imgur, &s.imgur_id)],
+            imgur,
             p,
         ))
 }
 
 fn tools_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
-    let mut body = col()
-        .key("page-tools")
-        .w_full()
-        .gap(12.0)
-        .child(hint(
-            locale
-                .text("External Tools · Apply to save paths. Profilers attach after Minecraft starts.")
-                .to_owned(),
-            p,
-        ));
+    let mut body = col().key("page-tools").w_full().gap(12.0).child(hint(
+        locale
+            .text("External Tools · Apply to save paths. Profilers attach after Minecraft starts.")
+            .to_owned(),
+        p,
+    ));
     for (index, tool) in Tool::ALL.iter().enumerate() {
         let tool = *tool;
         let name = tool.name();
@@ -792,15 +1041,17 @@ fn tools_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
             true,
             move |_s: &mut SettingsWin, tx: &mut Tx| {
                 let title = locale.format("Select {0}", &[tool.name()]);
-                let options = rune::FileDialogOptions { title, ..Default::default() };
-                let answer = move |s: &mut SettingsWin,
-                                   result: rune::FileDialogResult,
-                                   _tx: &mut Tx| {
-                    if let Ok(Some(path)) = result {
-                        s.tools[browse_index].replace_text(path.to_string_lossy().into_owned());
-                        s.tool_results[browse_index].clear();
-                    }
+                let options = rune::FileDialogOptions {
+                    title,
+                    ..Default::default()
                 };
+                let answer =
+                    move |s: &mut SettingsWin, result: rune::FileDialogResult, _tx: &mut Tx| {
+                        if let Ok(Some(path)) = result {
+                            s.tools[browse_index].replace_text(path.to_string_lossy().into_owned());
+                            s.tool_results[browse_index].clear();
+                        }
+                    };
                 if is_file_picker {
                     tx.open_file(options, answer);
                 } else {
@@ -830,14 +1081,34 @@ fn tools_page(s: &SettingsWin, locale: Locale, p: &Palette) -> El {
         );
         let result = s.tool_results.get(index).cloned().unwrap_or_default();
         body = body.child(
-            col()
-                .key(format!("tool-{name}"))
+            ui::elevated_card(format!("tool-card-{name}"), p)
+                .padding(12.0)
                 .w_full()
                 .gap(8.0)
-                .child(text(name.to_owned()).font(type_::BODY).color(p.text))
+                .child(
+                    row()
+                        .key(format!("tool-head-{name}"))
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text(name.to_owned()).font(type_::SECTION).color(p.text))
+                        .child(ui::pill_badge(
+                            if s.tools[index].text.trim().is_empty() {
+                                locale.text("Not configured")
+                            } else {
+                                locale.text("Path set")
+                            },
+                            if s.tools[index].text.trim().is_empty() {
+                                p.muted_text
+                            } else {
+                                p.success
+                            },
+                            p,
+                        )),
+                )
                 .child(text_row(
                     name,
-                    "",
+                    locale.text("Path"),
                     locale.text("Not configured"),
                     &s.tools[index],
                     move |s: &mut SettingsWin| &mut s.tools[check_index],
@@ -864,7 +1135,85 @@ fn appearance_page(
     locale: Locale,
     p: &Palette,
 ) -> El {
-    let mut body = col().key("page-appearance").w_full().gap(12.0);
+    let active_preset = p.preset;
+    let mut gallery = row()
+        .key("spectra-preset-gallery")
+        .w_full()
+        .flex_wrap()
+        .gap(10.0);
+    for preset in SpectraPreset::ALL {
+        gallery = gallery.child(ui::preset_swatch_card(
+            preset,
+            preset == active_preset,
+            p,
+            move |s: &mut SettingsWin| {
+                s.select_spectra_preset(preset);
+            },
+        ));
+    }
+    let gallery_body = col().key("spectra-gallery-body").w_full().gap(8.0).child(gallery).child(hint(
+        locale.text("Presets save instantly; open windows spring to the new colors in smooth OKLab.").to_owned(),
+        p,
+    ));
+    let gallery_card = section_card(
+        "appearance-spectra-gallery",
+        locale.text("Spectra Theme Presets").to_owned(),
+        locale
+            .text("Choose the launcher's chromatic personality.")
+            .to_owned(),
+        vec![ui::icon_pill_badge(
+            &crate::icons::SPARKLES,
+            active_preset.label(),
+            p.accent,
+            p,
+        )],
+        gallery_body,
+        p,
+    );
+
+    let mut modes = row()
+        .key("appearance-mode-buttons")
+        .w_full()
+        .flex_wrap()
+        .gap(8.0);
+    for (mode, label, icon) in [
+        ("bright", "Light", &crate::icons::SUN),
+        ("dark", "Dark", &crate::icons::MOON),
+        ("system", "System", &crate::icons::SETTINGS),
+    ] {
+        modes = modes.child(ui::nav_pill(
+            format!("appearance-mode-{mode}"),
+            icon,
+            locale.text(label).to_owned(),
+            appearance_mode_active(&s.theme_id, mode),
+            p,
+            move |s: &mut SettingsWin| {
+                s.select_appearance_mode(mode);
+            },
+        ));
+    }
+    let mode_body = col()
+        .key("appearance-mode-body")
+        .w_full()
+        .gap(8.0)
+        .child(modes)
+        .child(hint(
+            locale
+                .text("Brightness saves immediately and follows the preset you selected above.")
+                .to_owned(),
+            p,
+        ));
+    let mode_card = section_card(
+        "appearance-brightness",
+        locale.text("Brightness").to_owned(),
+        locale
+            .text("Light, dark or system-following launcher chrome.")
+            .to_owned(),
+        vec![],
+        mode_body,
+        p,
+    );
+
     let current_theme = s
         .theme_choices
         .iter()
@@ -875,34 +1224,12 @@ fn appearance_page(
         .iter()
         .find(|c| c.value == s.icon_id)
         .map(|c| c.title.clone());
-    body = body.child(select_row(
-        s,
-        kit,
-        layer,
-        SelectKey::Theme,
-        locale.text("Theme"),
-        &s.theme_choices,
-        current_theme.as_deref(),
-        |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
-            s.select_theme(SelectKey::Theme, choice.value.clone());
-        },
-        p,
-    ));
-    body = body.child(select_row(
-        s,
-        kit,
-        layer,
-        SelectKey::IconTheme,
-        locale.text("Icon theme"),
-        &s.icon_choices,
-        current_icon.as_deref(),
-        |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
-            s.select_theme(SelectKey::IconTheme, choice.value.clone());
-        },
-        p,
-    ));
-    let themes_dir = state::lock(&s.shared).paths.themes_dir().display().to_string();
-    let mut folders = row().key("theme-folders").w_full().flex_wrap().gap(8.0).mt(8.0);
+    let themes_dir = state::lock(&s.shared)
+        .paths
+        .themes_dir()
+        .display()
+        .to_string();
+    let mut folders = row().key("theme-folders").w_full().flex_wrap().gap(8.0);
     folders = folders.child(ui::button(
         "themes-folder",
         locale.text("Open Themes Folder").to_owned(),
@@ -929,23 +1256,45 @@ fn appearance_page(
             state::wake(&s.shared);
         },
     ));
-    body = body.child(folders).child(hint(
-        locale.format(
-            "Custom themes: {0}/<name>/theme.json (PrismLauncher format).",
-            &[&themes_dir],
-        ),
-        p,
-    ));
-    body = body.child(hint(
-        locale
-            .text("Changes apply and save immediately. Qt stylesheets (QSS) are not supported.")
-            .to_owned(),
-        p,
-    ));
+    let mut legacy = col()
+        .key("legacy-theme-body")
+        .w_full()
+        .gap(8.0)
+        .child(select_row(s, kit, layer, SelectKey::Theme, locale.text("Application theme"), &s.theme_choices, current_theme.as_deref(), |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
+            s.select_theme(SelectKey::Theme, choice.value.clone());
+        }, p))
+        .child(select_row(s, kit, layer, SelectKey::IconTheme, locale.text("Icon theme"), &s.icon_choices, current_icon.as_deref(), |s: &mut SettingsWin, choice: &Choice<String>, _tx: &mut Tx| {
+            s.select_theme(SelectKey::IconTheme, choice.value.clone());
+        }, p))
+        .child(folders)
+        .child(hint(locale.format("Custom themes: {0}/<name>/theme.json (PrismLauncher format).", &[&themes_dir]), p))
+        .child(hint(locale.text("Legacy changes apply and save immediately. Qt stylesheets (QSS) are not supported.").to_owned(), p));
     for warning in &s.theme_warnings {
-        body = body.child(text(warning.clone()).font(type_::LABEL).color(p.warning));
+        legacy = legacy.child(text(warning.clone()).font(type_::LABEL).color(p.warning));
     }
-    body
+    let legacy_card = section_card(
+        "appearance-legacy-themes",
+        locale.text("Advanced / Prism Legacy Themes").to_owned(),
+        locale
+            .text("PrismLauncher application and icon theme compatibility.")
+            .to_owned(),
+        vec![ui::icon_pill_badge(
+            &crate::icons::PALETTE,
+            locale.text("Compatibility"),
+            p.accent_tertiary,
+            p,
+        )],
+        legacy,
+        p,
+    );
+
+    col()
+        .key("page-appearance")
+        .w_full()
+        .gap(12.0)
+        .child(gallery_card)
+        .child(mode_card)
+        .child(legacy_card)
 }
 
 fn language_page(
@@ -961,8 +1310,11 @@ fn language_page(
         .iter()
         .find(|c| c.value == override_)
         .map(|c| c.title.clone());
-    col()
-        .key("page-language")
+    let badge = current
+        .clone()
+        .unwrap_or_else(|| locale.text("System default").to_owned());
+    let inner = col()
+        .key("language-fields")
         .w_full()
         .gap(8.0)
         .child(select_row(
@@ -979,7 +1331,28 @@ fn language_page(
             p,
         ))
         .child(hint(
-            locale.text("Language changes apply and save immediately.").to_owned(),
+            locale
+                .text("Language changes apply and save immediately.")
+                .to_owned(),
+            p,
+        ));
+    col()
+        .key("page-language")
+        .w_full()
+        .gap(12.0)
+        .child(section_card(
+            "language-card",
+            locale.text("Launcher language").to_owned(),
+            locale
+                .text("Translations apply across every open launcher window.")
+                .to_owned(),
+            vec![ui::icon_pill_badge(
+                &crate::icons::COMPASS,
+                badge,
+                p.accent_secondary,
+                p,
+            )],
+            inner,
             p,
         ))
 }
@@ -993,7 +1366,6 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
     let p = ui::palette(dark, &paths);
     let kit = rune_kit::Kit::neutral(dark);
     let mut layer = Vec::new();
-
     let body = match s.page {
         Page::General => general_page(s, locale, &p),
         Page::Proxy => proxy_page(s, locale, &p),
@@ -1003,22 +1375,78 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
         Page::Language => language_page(s, &kit, &mut layer, locale, &p),
     };
 
-    let mut tabs = row().key("settings-tabs").w_full().flex_wrap().gap(8.0);
-    for (page, name) in PAGES {
-        tabs = tabs.child(page_button(*page, locale.text(name), s.page == *page, &p));
-    }
-
-    let apply_enabled = !matches!(s.page, Page::Appearance | Page::Language);
-    let content = col()
-        .key("settings-window")
-        .w_full()
+    let mut nav = ui::elevated_card("settings-sidebar", &p)
+        .w(178.0)
         .h_full()
-        .fill(p.window)
-        .padding(16.0)
-        .gap(12.0)
-        .child(text(locale.text("Settings").to_owned()).font(type_::TITLE).color(p.text))
-        .child(ui::h_separator(&p))
-        .child(tabs)
+        .padding(10.0)
+        .gap(6.0)
+        .child(
+            text(locale.text("Sections").to_owned())
+                .font(type_::LABEL)
+                .color(p.muted_text)
+                .px(4.0)
+                .pb(4.0),
+        );
+    for (page, name) in PAGES {
+        nav = nav.child(page_button(*page, locale.text(name), s.page == *page, &p));
+    }
+    nav = nav.child(el().grow(1.0)).child(ui::icon_pill_badge(
+        &crate::icons::SPARKLES,
+        locale.text("Spectra Studio"),
+        p.accent,
+        &p,
+    ));
+
+    let (page_title, page_subtitle) = match s.page {
+        Page::General => (
+            locale.text("General & Java"),
+            locale.text("Tune memory, windows, Java and companion launchers."),
+        ),
+        Page::Proxy => (
+            locale.text("Proxy"),
+            locale.text("Network routing for launcher downloads and metadata."),
+        ),
+        Page::ApiKeys => (
+            locale.text("API Keys"),
+            locale.text("Credentials that unlock richer mod platform metadata."),
+        ),
+        Page::Appearance => (
+            locale.text("Appearance"),
+            locale.text("Presets, brightness and PrismLauncher legacy themes."),
+        ),
+        Page::Tools => (
+            locale.text("External Tools"),
+            locale.text("Profilers and world-editing companions."),
+        ),
+        Page::Language => (
+            locale.text("Language"),
+            locale.text("Choose the launcher's display language."),
+        ),
+    };
+    let apply_enabled = !matches!(s.page, Page::Appearance | Page::Language);
+    let footer_note = if apply_enabled {
+        locale.text("Save applies this page's settings.")
+    } else {
+        locale.text("Changes on this page save immediately.")
+    };
+    let panel = col()
+        .key("settings-content")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(10.0)
+        .child(
+            col()
+                .key("settings-page-heading")
+                .w_full()
+                .gap(2.0)
+                .child(text(page_title.to_owned()).font(type_::TITLE).color(p.text))
+                .child(
+                    text(page_subtitle.to_owned())
+                        .font(type_::LABEL)
+                        .color(p.secondary_text),
+                ),
+        )
         .child(
             body.scroll(ScrollSpec::default())
                 .grow(1.0)
@@ -1029,15 +1457,23 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
             row()
                 .key("settings-footer")
                 .w_full()
-                .gap(12.0)
+                .gap(10.0)
                 .center_y()
-                .child(ui::button(
-                    "apply-settings",
-                    locale.text("Apply").to_owned(),
+                .child(ui::spectral_button(
+                    "save-settings",
+                    Some(&crate::icons::CHECK),
+                    locale.text("Save").to_owned(),
                     &p,
                     apply_enabled,
                     |s: &mut SettingsWin| s.apply(),
                 ))
+                .child(
+                    text(footer_note.to_owned())
+                        .font(type_::LABEL)
+                        .color(p.muted_text)
+                        .truncate(),
+                )
+                .child(el().grow(1.0).min_w(0.0))
                 .child(
                     text(s.status.clone())
                         .font(type_::LABEL)
@@ -1045,5 +1481,75 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
                         .truncate(),
                 ),
         );
-    rune_kit::root(content, layer)
+
+    let content = col()
+        .key("settings-window")
+        .w_full()
+        .h_full()
+        .padding(16.0)
+        .gap(14.0)
+        .child(
+            row()
+                .key("settings-studio-header")
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    el().size(34.0, 34.0)
+                        .radius(11.0)
+                        .fill(p.accent)
+                        .linear_gradient(
+                            std::f32::consts::FRAC_PI_2,
+                            [
+                                (0.0, p.accent_secondary),
+                                (0.55, p.accent),
+                                (1.0, p.accent_tertiary),
+                            ],
+                        )
+                        .center()
+                        .child(rune::icon(&crate::icons::SETTINGS, 17.0).color(p.on_accent)),
+                )
+                .child(
+                    col()
+                        .key("settings-studio-title")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text(locale.text("Settings").to_owned())
+                                .font(type_::TITLE)
+                                .color(p.text),
+                        )
+                        .child(
+                            text(locale.text("Spectra Preferences Studio").to_owned())
+                                .font(type_::LABEL)
+                                .color(p.secondary_text),
+                        ),
+                )
+                .child(ui::icon_pill_badge(
+                    &crate::icons::SPARKLES,
+                    p.preset.label(),
+                    p.accent,
+                    &p,
+                )),
+        )
+        .child(
+            row()
+                .key("settings-main")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(14.0)
+                .child(nav)
+                .child(panel),
+        );
+
+    let shell = col()
+        .key("settings-shell")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .child(ui::ambient_prism_backdrop("settings-ambient", &p, None))
+        .child(content);
+    rune_kit::root(shell, layer)
 }

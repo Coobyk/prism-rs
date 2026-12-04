@@ -13,13 +13,15 @@ prism-core = { workspace = true }
 fs2 = "0.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
-sys-locale = "0.3"
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[target.'cfg(not(all(unix, not(any(target_vendor = "apple", target_os = "android")))))'.dependencies]
+sys-locale = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
