@@ -851,7 +851,7 @@ fn instance_tile(
     let dark = p.window.luminance() < 0.5;
     let hue = name_hue(&name);
     let stripe = rune::oklch(if dark { 0.58 } else { 0.48 }, 0.12, hue);
-    let width = 168.0 + ((name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 3) as f32 * 24.0);
+    let width = 190.0 + ((name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 3) as f32 * 28.0);
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
@@ -922,13 +922,10 @@ fn instance_tile(
                     .key(format!("tile-name-{id}"))
                     .font(type_::LABEL)
                     .color(if selected { p.on_accent_container } else { p.text })
-                    .max_w(104.0)
+                    .max_w(width - 68.0)
                     .truncate(),
             );
-        if kind != "Java" {
-            info = info.child(ui::chip(format!("tile-kind-{id}"), kind, p.secondary_container, p.on_secondary_container));
-        }
-        info
+        info.child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text))
     });
     tile
 }
