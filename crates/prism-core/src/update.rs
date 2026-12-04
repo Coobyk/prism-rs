@@ -36,10 +36,7 @@ mod tests {
     fn parses_version_tags() {
         assert_eq!(parse_version("v1.2.3").unwrap().to_string(), "1.2.3");
         assert_eq!(parse_version("0.1.0").unwrap().to_string(), "0.1.0");
-        assert_eq!(
-            parse_version("  v2.0.0-rc.1 ").unwrap().to_string(),
-            "2.0.0-rc.1"
-        );
+        assert_eq!(parse_version("  v2.0.0-rc.1 ").unwrap().to_string(), "2.0.0-rc.1");
         assert!(parse_version("not-a-version").is_none());
     }
 

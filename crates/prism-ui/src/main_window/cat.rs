@@ -37,49 +37,6 @@ pub fn load(cache: &ImageCache, paths: &prism_core::Paths) -> CatVisual {
     }
 }
 
-/// Non-interactive companion overlay. The default cat floats in a soft badge in
-/// the lower-right corner; full-background catpack fits keep their upstream
-/// behavior while remaining inert so every click reaches the library.
-pub fn overlay(cat: &CatVisual, p: &crate::ui::Palette) -> rune::El {
-    if cat.fit == "fill" || cat.fit == "stretch" {
-        let base = rune::el()
-            .key("cat-background")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .inert();
-        let image = if cat.fit == "fill" {
-            base.pixels_fit(cat.image.pixels(), rune::SurfaceFit::Fill)
-        } else {
-            base.pixels(cat.image.pixels())
-        };
-        return image.pixels_tint(p.text).opacity(cat.opacity);
-    }
-    let (width, height) = cat
-        .image
-        .intrinsic_size()
-        .map(|[w, h]| {
-            let scale = (184.0 / w.max(1.0)).min(1.0);
-            (w * scale, h * scale)
-        })
-        .unwrap_or((160.0, 140.0));
-    rune::el()
-        .key("cat-companion")
-        .pin(None, None, Some(18.0), Some(18.0))
-        .inert()
-        .padding(8.0)
-        .radius(22.0)
-        .fill(p.surface_glass.alpha(0.68))
-        .border(1.0, p.accent.alpha(0.22))
-        .shadow(5.0, 20.0, p.accent.alpha(0.18))
-        .child(
-            rune::el()
-                .key("cat-background")
-                .size(width, height)
-                .pixels_fit(cat.image.pixels(), rune::SurfaceFit::Fit)
-                .pixels_tint(p.text)
-                .opacity(cat.opacity),
-        )
-}
-
 fn is_image(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -151,13 +108,7 @@ fn load_json_pack(dir: &Path) -> Option<PathBuf> {
     let chosen = pack
         .variants
         .iter()
-        .find(|v| {
-            in_range(
-                (month, day),
-                (v.start_time.month, v.start_time.day),
-                (v.end_time.month, v.end_time.day),
-            )
-        })
+        .find(|v| in_range((month, day), (v.start_time.month, v.start_time.day), (v.end_time.month, v.end_time.day)))
         .map(|v| v.path.as_str())
         .unwrap_or(pack.default.as_str());
     resolve_pack_path(&dir.join(chosen), day_of_year)

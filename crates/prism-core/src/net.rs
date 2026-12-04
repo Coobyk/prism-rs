@@ -36,9 +36,7 @@ impl ProxyMode {
     }
 }
 
-fn http_builder(
-    settings: &crate::settings::Settings,
-) -> Result<reqwest::ClientBuilder, &'static str> {
+fn http_builder(settings: &crate::settings::Settings) -> Result<reqwest::ClientBuilder, &'static str> {
     let mode = ProxyMode::from_settings(settings);
     let builder = Client::builder();
     let scheme = match mode {
@@ -47,10 +45,7 @@ fn http_builder(
         ProxyMode::Http => "http",
         ProxyMode::Socks5 => "socks5h",
     };
-    let host = settings
-        .get("ProxyAddr")
-        .or_else(|| settings.get("ProxyHostName"))
-        .unwrap_or("127.0.0.1");
+    let host = settings.get("ProxyAddr").or_else(|| settings.get("ProxyHostName")).unwrap_or("127.0.0.1");
     let port = settings
         .get("ProxyPort")
         .unwrap_or("8080")
@@ -59,10 +54,7 @@ fn http_builder(
         .filter(|&port| port > 0)
         .ok_or("Enter a proxy port between 1 and 65535.")?;
     let host = host.trim();
-    if host.is_empty()
-        || host.contains(['/', '\\', '?', '#', '@', '%'])
-        || host.contains(char::is_whitespace)
-    {
+    if host.is_empty() || host.contains(['/', '\\', '?', '#', '@', '%']) || host.contains(char::is_whitespace) {
         return Err("Enter a proxy hostname or IP address, without a scheme or port.");
     }
     let host = match host.parse::<std::net::Ipv6Addr>() {
@@ -76,12 +68,8 @@ fn http_builder(
     let mut address = reqwest::Url::parse(&format!("{scheme}://{host}:{port}"))
         .map_err(|_| "Invalid proxy address.")?;
     if let Some(user) = settings.get("ProxyUser").filter(|user| !user.is_empty()) {
-        address
-            .set_username(user)
-            .map_err(|_| "Invalid proxy credentials.")?;
-        address
-            .set_password(settings.get("ProxyPass"))
-            .map_err(|_| "Invalid proxy credentials.")?;
+        address.set_username(user).map_err(|_| "Invalid proxy credentials.")?;
+        address.set_password(settings.get("ProxyPass")).map_err(|_| "Invalid proxy credentials.")?;
     }
     let proxy = reqwest::Proxy::all(address).map_err(|_| "Invalid proxy configuration.")?;
     Ok(builder.proxy(proxy))
@@ -102,11 +90,7 @@ pub enum NetError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("checksum mismatch for {url}: expected {expected}, got {actual}")]
-    Checksum {
-        url: String,
-        expected: String,
-        actual: String,
-    },
+    Checksum { url: String, expected: String, actual: String },
     #[error("bad status {status} for {url}")]
     Status { status: u16, url: String },
     #[error("json error: {0}")]
@@ -160,11 +144,7 @@ pub struct Downloader {
 
 impl Downloader {
     pub fn new() -> Self {
-        Self {
-            client: Self::build_client(configured_http_builder())
-                .expect("failed to build http client")
-                .into(),
-        }
+        Self { client: Self::build_client(configured_http_builder()).expect("failed to build http client").into() }
     }
 
     fn build_client(builder: reqwest::ClientBuilder) -> Result<Client, reqwest::Error> {
@@ -188,9 +168,7 @@ impl Downloader {
     ) -> Result<(), String> {
         let client = Self::build_client(http_builder(settings)?)
             .map_err(|_| "Could not configure the launcher proxy.")?;
-        settings
-            .save(config_path)
-            .map_err(|error| format!("Save failed: {error}"))?;
+        settings.save(config_path).map_err(|error| format!("Save failed: {error}"))?;
         *self.client.write().unwrap() = client;
         Ok(())
     }
@@ -212,9 +190,7 @@ impl Downloader {
     /// Download a single file. When the destination exists and matches the
     /// checksum (or no checksum is given), nothing is downloaded.
     pub async fn download(&self, req: &DownloadRequest) -> Result<PathBuf, NetError> {
-        let parent = req
-            .dest
-            .parent()
+        let parent = req.dest.parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         tokio::fs::create_dir_all(parent).await?;
@@ -232,10 +208,7 @@ impl Downloader {
 
         let response = self.client().get(&req.url).send().await?;
         if !response.status().is_success() {
-            return Err(NetError::Status {
-                status: response.status().as_u16(),
-                url: req.url.clone(),
-            });
+            return Err(NetError::Status { status: response.status().as_u16(), url: req.url.clone() });
         }
         let bytes = response.bytes().await?;
         if let Some(sha1) = &req.sha1 {
@@ -265,9 +238,7 @@ impl Downloader {
             if let Err(error) = tmp.persist(&dest) {
                 let concurrent_hit = std::fs::read(&dest)
                     .map(|existing| match &sha1 {
-                        Some(sha1) => {
-                            !existing.is_empty() && sha1_hex(&existing) == sha1.to_lowercase()
-                        }
+                        Some(sha1) => !existing.is_empty() && sha1_hex(&existing) == sha1.to_lowercase(),
                         None => skip_if_exists && !existing.is_empty(),
                     })
                     .unwrap_or(false);
@@ -323,10 +294,7 @@ impl Downloader {
     pub async fn get_json(&self, url: &str) -> Result<serde_json::Value, NetError> {
         let response = self.client().get(url).send().await?;
         if !response.status().is_success() {
-            return Err(NetError::Status {
-                status: response.status().as_u16(),
-                url: url.to_string(),
-            });
+            return Err(NetError::Status { status: response.status().as_u16(), url: url.to_string() });
         }
         Ok(response.json().await?)
     }
@@ -335,26 +303,17 @@ impl Downloader {
     pub async fn get_text(&self, url: &str) -> Result<String, NetError> {
         let response = self.client().get(url).send().await?;
         if !response.status().is_success() {
-            return Err(NetError::Status {
-                status: response.status().as_u16(),
-                url: url.to_string(),
-            });
+            return Err(NetError::Status { status: response.status().as_u16(), url: url.to_string() });
         }
         Ok(response.text().await?)
     }
 }
 
 /// Free-standing JSON fetch for callers that only have a client.
-pub async fn client_json(
-    client: &reqwest::Client,
-    url: &str,
-) -> Result<serde_json::Value, NetError> {
+pub async fn client_json(client: &reqwest::Client, url: &str) -> Result<serde_json::Value, NetError> {
     let response = client.get(url).send().await?;
     if !response.status().is_success() {
-        return Err(NetError::Status {
-            status: response.status().as_u16(),
-            url: url.to_string(),
-        });
+        return Err(NetError::Status { status: response.status().as_u16(), url: url.to_string() });
     }
     Ok(response.json().await?)
 }
@@ -422,15 +381,10 @@ mod tests {
         let downloader = Downloader::new();
         let path = dir.path().join("prismlauncher.cfg");
         downloader.update_proxy(&settings, &path).unwrap();
-        assert_eq!(
-            ProxyMode::from_settings(&crate::settings::Settings::load(&path)),
-            ProxyMode::Http
-        );
+        assert_eq!(ProxyMode::from_settings(&crate::settings::Settings::load(&path)), ProxyMode::Http);
         let server = std::thread::spawn(move || {
             let (stream, _) = socket.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
             stream.read_line(&mut line).unwrap();
@@ -439,21 +393,9 @@ mod tests {
                 line.clear();
                 stream.read_line(&mut line).unwrap();
             }
-            stream
-                .get_mut()
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .unwrap();
+            stream.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
         });
-        assert_eq!(
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                downloader.get_text("http://proxy-test.invalid/check")
-            )
-            .await
-            .unwrap()
-            .unwrap(),
-            "ok"
-        );
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), downloader.get_text("http://proxy-test.invalid/check")).await.unwrap().unwrap(), "ok");
         server.join().unwrap();
     }
 
@@ -464,11 +406,7 @@ mod tests {
         settings.set("ProxyPort", "0");
         assert!(http_builder(&settings).is_err());
         settings.set("ProxyPort", "1080");
-        for address in [
-            "http://proxy.example",
-            "proxy.example:1080",
-            "user@proxy.example",
-        ] {
+        for address in ["http://proxy.example", "proxy.example:1080", "user@proxy.example"] {
             settings.set("ProxyAddr", address);
             assert!(http_builder(&settings).is_err());
         }
@@ -488,9 +426,7 @@ mod tests {
             let mut connections = Vec::new();
             for _ in 0..2 {
                 let (connection, _) = listener.accept().unwrap();
-                connection
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
+                connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(connection);
                 let mut line = String::new();
                 while reader.read_line(&mut line).unwrap() != 0 && line != "\r\n" {
@@ -502,27 +438,18 @@ mod tests {
                 for mut connection in connections {
                     let payload = &payload;
                     scope.spawn(move || {
-                        write!(
-                            connection,
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
-                            payload.len()
-                        )
-                        .unwrap();
+                        write!(connection, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", payload.len()).unwrap();
                         connection.write_all(payload).unwrap();
                     });
                 }
             });
         });
 
-        let downloader = Downloader {
-            client: Client::builder().no_proxy().build().unwrap().into(),
-        };
+        let downloader = Downloader { client: Client::builder().no_proxy().build().unwrap().into() };
         let req = DownloadRequest::new(url, &dest);
         let (first, second) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(downloader.download(&req), downloader.download(&req))
-        })
-        .await
-        .unwrap();
+        }).await.unwrap();
         server.join().unwrap();
         assert_eq!(first.unwrap(), dest);
         assert_eq!(second.unwrap(), dest);

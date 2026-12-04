@@ -76,13 +76,9 @@ impl Locale {
         Self::resolve_from(setting, sys_locale::get_locales())
     }
 
-    fn resolve_from(
-        setting: Option<&str>,
-        locales: impl IntoIterator<Item = impl AsRef<str>>,
-    ) -> Self {
+    fn resolve_from(setting: Option<&str>, locales: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         Self::configured(setting).unwrap_or_else(|| {
-            locales
-                .into_iter()
+            locales.into_iter()
                 .find_map(|value| Self::parse(value.as_ref()))
                 .unwrap_or_default()
         })
@@ -181,10 +177,7 @@ mod tests {
         assert_eq!(Locale::resolve_from(None, system), Locale::French);
         assert_eq!(Locale::resolve_from(Some(""), system), Locale::French);
         assert_eq!(Locale::resolve_from(Some("ja"), system), Locale::Japanese);
-        assert_eq!(
-            Locale::resolve_from(Some("invalid"), system),
-            Locale::English
-        );
+        assert_eq!(Locale::resolve_from(Some("invalid"), system), Locale::English);
         assert_eq!(Locale::resolve_from(None, ["nl-NL"]), Locale::English);
     }
 
@@ -198,10 +191,7 @@ mod tests {
         }
         for (all, messages) in [("es_ES", "fr_FR"), ("", "es_ES")] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "i18n::tests::posix_locale_uses_first_nonempty_category",
-                ])
+                .args(["--exact", "i18n::tests::posix_locale_uses_first_nonempty_category"])
                 .env(CHILD, "1")
                 .env_remove("LANGUAGE")
                 .env("LC_ALL", all)
@@ -257,10 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prismlauncher.cfg");
         Locale::save_selection(Some(Locale::English), &path).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap().trim(),
-            "Language=en"
-        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "Language=en");
 
         std::fs::write(&path, "[General]\nApplicationTheme=bright\nLanguage=en\n").unwrap();
         Locale::save_selection(Some(Locale::German), &path).unwrap();
@@ -287,10 +274,7 @@ mod tests {
         let mut settings = Settings::load(&path);
         assert_eq!(settings.get(SETTING), None);
         assert_eq!(settings.get("ApplicationTheme"), Some("dark"));
-        assert_eq!(
-            Locale::resolve_from(settings.get(SETTING), ["de"]),
-            Locale::German
-        );
+        assert_eq!(Locale::resolve_from(settings.get(SETTING), ["de"]), Locale::German);
 
         settings.set("MaxMemAlloc", "2048");
         settings.save(&path).unwrap();

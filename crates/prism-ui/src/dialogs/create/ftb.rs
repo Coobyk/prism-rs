@@ -10,8 +10,8 @@ use rune::{col, row, text, El, ScrollSpec};
 use std::sync::Arc;
 
 use super::browser::{complete_ftb_install, icon_override, installing_toast};
-use super::widgets::{self, count, empty_note, plain};
-use super::{create_mut, suggest_name, CreateInstance};
+use super::widgets::{count, empty_note, plain};
+use super::{create_mut, letter_tile, suggest_name, CreateInstance};
 
 const PACKS_SHOWN: usize = 40;
 
@@ -63,9 +63,7 @@ fn effective_version<'a>(d: &CreateInstance, pack: &'a Pack) -> Option<&'a Versi
             return Some(version);
         }
     }
-    pack.versions
-        .iter()
-        .max_by_key(|version| (version.updated, version.id))
+    pack.versions.iter().max_by_key(|version| (version.updated, version.id))
 }
 
 fn selected_parts(d: &CreateInstance) -> Option<(u64, u64, String)> {
@@ -125,16 +123,10 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .w(250.0)
         .h_full()
         .min_h(0.0)
-        .padding(7.0)
-        .gap(6.0)
-        .fill(p.surface_glass)
-        .border(1.0, p.border.alpha(0.7))
-        .radius(14.0)
-        .shadow(
-            4.0,
-            16.0,
-            p.shadow_color.alpha(if p.dark { 0.18 } else { 0.07 }),
-        )
+        .padding(4.0)
+        .gap(2.0)
+        .fill(p.base)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
 
     for (index, pack) in filtered.iter().take(PACKS_SHOWN).enumerate() {
@@ -157,32 +149,9 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                 .py(6.0)
                 .gap(8.0)
                 .center_y()
-                .radius(13.0)
-                .fill(if selected {
-                    ui::accent_for_tag("forge", p).alpha(if p.dark { 0.22 } else { 0.13 })
-                } else {
-                    p.surface_elevated.alpha(if p.dark { 0.78 } else { 0.92 })
-                })
-                .border(
-                    1.0,
-                    if selected {
-                        ui::accent_for_tag("forge", p).alpha(0.76)
-                    } else {
-                        p.border.alpha(0.68)
-                    },
-                )
-                .hover_fill(ui::accent_for_tag("forge", p).alpha(if p.dark { 0.15 } else { 0.08 }))
-                .hover_border(ui::accent_for_tag("forge", p).alpha(0.48))
-                .press_scale(0.98)
-                .shadow(
-                    2.0,
-                    if selected { 12.0 } else { 6.0 },
-                    if selected {
-                        ui::accent_for_tag("forge", p).alpha(if p.dark { 0.24 } else { 0.13 })
-                    } else {
-                        p.shadow_color.alpha(if p.dark { 0.15 } else { 0.06 })
-                    },
-                )
+                .radius(6.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
                     if let Some(d) = create_mut(s) {
                         d.platforms.ftb_selected = Some(id);
@@ -191,14 +160,12 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                         suggest_name(d, &name_click);
                     }
                 })
-                .child(widgets::pack_icon(
+                .child(letter_tile(
                     name.chars()
                         .next()
                         .map(|c| c.to_uppercase().to_string())
                         .unwrap_or_else(|| "F".into()),
-                    &name,
-                    ui::accent_for_tag("forge", p),
-                    44.0,
+                    36.0,
                     p,
                 ))
                 .child(
@@ -213,29 +180,16 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                                 .color(p.muted_text)
                                 .truncate(),
                         ),
-                )
-                .child(ui::pill_badge(
-                    pack.versions
-                        .iter()
-                        .max_by_key(|version| (version.updated, version.id))
-                        .map(|version| plain(&version.name))
-                        .unwrap_or_else(|| "latest".into()),
-                    ui::accent_for_tag("forge", p),
-                    p,
-                )),
+                ),
         );
     }
     if filtered.len() > PACKS_SHOWN {
         list = list.child(
-            text(format!(
-                "Showing {} of {} packs",
-                PACKS_SHOWN,
-                filtered.len()
-            ))
-            .key("wizard-ftb-more-note")
-            .font(type_::MONO_CAPTION)
-            .color(p.muted_text)
-            .padding(8.0),
+            text(format!("Showing {} of {} packs", PACKS_SHOWN, filtered.len()))
+                .key("wizard-ftb-more-note")
+                .font(type_::MONO_CAPTION)
+                .color(p.muted_text)
+                .padding(8.0),
         );
     }
     if filtered.is_empty() && !loading {
@@ -258,21 +212,10 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .padding(14.0)
-        .gap(9.0)
-        .fill(p.surface_elevated)
-        .gradient(
-            p.surface_elevated
-                .mix(rune::Color::WHITE, if p.dark { 0.035 } else { 0.07 }),
-            p.surface_elevated,
-        )
-        .border(1.0, p.strong_border.alpha(0.72))
-        .radius(15.0)
-        .shadow(
-            6.0,
-            22.0,
-            p.shadow_color.alpha(if p.dark { 0.28 } else { 0.12 }),
-        )
+        .padding(12.0)
+        .gap(8.0)
+        .fill(p.base)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
 
     let selected_pack = packs.as_deref().and_then(|packs| {
@@ -282,12 +225,7 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
     });
     if let Some(pack) = selected_pack {
         detail = detail
-            .child(
-                text(plain(&pack.name))
-                    .font(type_::TITLE)
-                    .color(p.text)
-                    .wrap(),
-            )
+            .child(text(plain(&pack.name)).font(type_::TITLE).color(p.text).wrap())
             .child(
                 text(plain(&pack.synopsis))
                     .font(type_::BODY)
@@ -342,22 +280,9 @@ pub(super) fn view(d: &CreateInstance, _s: &MainWin, p: &Palette) -> El {
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(999.0)
-                    .fill(if selected {
-                        p.accent.alpha(if p.dark { 0.24 } else { 0.14 })
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .border(
-                        1.0,
-                        if selected {
-                            p.accent.alpha(0.7)
-                        } else {
-                            rune::Color::TRANSPARENT
-                        },
-                    )
+                    .radius(4.0)
+                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
-                    .press_scale(0.98)
                     .on_press(move |s: &mut MainWin| {
                         if let Some(d) = create_mut(s) {
                             d.platforms.ftb_version = Some(id);
@@ -477,11 +402,7 @@ fn target_label(targets: &[ftb::Target]) -> String {
         .iter()
         .filter_map(|target| match target.kind.as_str() {
             "game" if target.name == "minecraft" => Some(format!("MC {}", plain(&target.version))),
-            "modloader" => Some(format!(
-                "{} {}",
-                plain(&target.name),
-                plain(&target.version)
-            )),
+            "modloader" => Some(format!("{} {}", plain(&target.name), plain(&target.version))),
             _ => None,
         })
         .collect::<Vec<_>>()

@@ -79,10 +79,7 @@ pub struct Arguments {
 pub enum ArgValue {
     Str(String),
     /// Conditional argument, applied when every rule allows it.
-    Conditional {
-        value: Vec<String>,
-        rules: Vec<Rule>,
-    },
+    Conditional { value: Vec<String>, rules: Vec<Rule> },
 }
 
 #[derive(Debug, Clone)]
@@ -173,29 +170,17 @@ impl VersionData {
         }
         if let Some(args) = json["arguments"].as_object() {
             let mut arguments = Arguments::default();
-            for v in args
-                .get("game")
-                .and_then(|v| v.as_array())
-                .unwrap_or(&vec![])
-            {
+            for v in args.get("game").and_then(|v| v.as_array()).unwrap_or(&vec![]) {
                 if let Some(a) = parse_arg_value(v) {
                     arguments.game.push(a);
                 }
             }
-            for v in args
-                .get("jvm")
-                .and_then(|v| v.as_array())
-                .unwrap_or(&vec![])
-            {
+            for v in args.get("jvm").and_then(|v| v.as_array()).unwrap_or(&vec![]) {
                 if let Some(a) = parse_arg_value(v) {
                     arguments.jvm.push(a);
                 }
             }
-            for v in args
-                .get("default-user-jvm")
-                .and_then(|v| v.as_array())
-                .unwrap_or(&vec![])
-            {
+            for v in args.get("default-user-jvm").and_then(|v| v.as_array()).unwrap_or(&vec![]) {
                 if let Some(a) = parse_arg_value(v) {
                     arguments.default_user_jvm.push(a);
                 }
@@ -244,11 +229,7 @@ impl VersionData {
 fn artifact_from(a: &serde_json::Map<String, serde_json::Value>) -> MoArtifact {
     MoArtifact {
         path: a.get("path").and_then(|v| v.as_str()).map(String::from),
-        url: a
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        url: a.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
         sha1: a.get("sha1").and_then(|v| v.as_str()).map(String::from),
         size: a.get("size").and_then(|v| v.as_u64()),
     }
@@ -298,11 +279,7 @@ fn parse_rule(r: &serde_json::Value) -> Option<Rule> {
             .map(|(k, v)| (k.clone(), v.as_bool().unwrap_or(false)))
             .collect()
     });
-    Some(Rule {
-        action,
-        os,
-        features,
-    })
+    Some(Rule { action, os, features })
 }
 
 /// Current OS name in Mojang manifest terms.
@@ -371,11 +348,14 @@ fn rules_allow_on(
                         }
                     })
                     .unwrap_or(true);
-                let arch_ok = os.arch.as_deref().map(|a| a == arch).unwrap_or(true);
-                let version_ok = os
-                    .version
+                let arch_ok = os
+                    .arch
                     .as_deref()
-                    .is_none_or(|pattern| os_version_matches(pattern, os_version()));
+                    .map(|a| a == arch)
+                    .unwrap_or(true);
+                let version_ok = os.version.as_deref().is_none_or(|pattern| {
+                    os_version_matches(pattern, os_version())
+                });
                 name_ok && arch_ok && version_ok
             }
             (None, Some(features_req)) => features_req
@@ -413,19 +393,13 @@ fn os_version() -> &'static str {
         } else {
             ("uname", &["-r"])
         };
-        let output = std::process::Command::new(command)
-            .args(args)
-            .output()
-            .ok()
+        let output = std::process::Command::new(command).args(args).output().ok()
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
             .unwrap_or_default();
         if cfg!(windows) {
-            regex::Regex::new(r"\d+\.\d+\.\d+")
-                .unwrap()
-                .find(&output)
-                .map(|version| version.as_str().to_owned())
-                .unwrap_or_default()
+            regex::Regex::new(r"\d+\.\d+\.\d+").unwrap().find(&output)
+                .map(|version| version.as_str().to_owned()).unwrap_or_default()
         } else {
             output
         }
@@ -486,12 +460,9 @@ mod tests {
         let data = VersionData::from_json(&serde_json::json!({"arguments":{"jvm":[{
             "rules":[{"action":"allow","os":{"name":"windows","version":"^10\\."}}],
             "value":"-Dos.version.rule=true"
-        }]}}))
-        .unwrap();
+        }]}})).unwrap();
         let arguments = data.arguments.unwrap();
-        let ArgValue::Conditional { rules, .. } = &arguments.jvm[0] else {
-            panic!("conditional argument")
-        };
+        let ArgValue::Conditional { rules, .. } = &arguments.jvm[0] else { panic!("conditional argument") };
         let pattern = rules[0].os.as_ref().unwrap().version.as_deref().unwrap();
         assert!(os_version_matches(pattern, "10.0.19045"));
         assert!(!os_version_matches(pattern, "6.1.7601"));
@@ -546,35 +517,15 @@ mod tests {
     fn os_rules() {
         let rules = vec![Rule {
             action: RuleAction::Allow,
-            os: Some(RuleOs {
-                name: Some("linux".into()),
-                arch: None,
-                version: None,
-            }),
+            os: Some(RuleOs { name: Some("linux".into()), arch: None, version: None }),
             features: None,
         }];
-        assert!(rules_allow_on(
-            &rules,
-            &Default::default(),
-            "linux",
-            "x86_64",
-            false
-        ));
+        assert!(rules_allow_on(&rules, &Default::default(), "linux", "x86_64", false));
         let rules = vec![Rule {
             action: RuleAction::Allow,
-            os: Some(RuleOs {
-                name: Some("windows".into()),
-                arch: None,
-                version: None,
-            }),
+            os: Some(RuleOs { name: Some("windows".into()), arch: None, version: None }),
             features: None,
         }];
-        assert!(!rules_allow_on(
-            &rules,
-            &Default::default(),
-            "linux",
-            "x86_64",
-            false
-        ));
+        assert!(!rules_allow_on(&rules, &Default::default(), "linux", "x86_64", false));
     }
 }

@@ -3,7 +3,6 @@
 //! to the `.trash` folder, and external game instances are only unlinked).
 
 use crate::dialogs::{self, Dialog};
-use crate::icons;
 use crate::main_window::MainWin;
 use crate::state;
 use crate::ui::{self, Palette};
@@ -30,15 +29,6 @@ impl DeleteInstance {
 }
 
 pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
-    let (title, icon, tint) = if d.external {
-        (
-            "Remove Instance",
-            &icons::LINK,
-            ui::accent_for_tag(d.kind, p),
-        )
-    } else {
-        ("Delete Instance", &icons::TRASH, p.danger)
-    };
     let message = if d.external {
         format!(
             "Remove \"{}\" from Prism? The {} game folder is left in place.",
@@ -50,74 +40,22 @@ pub fn view(d: &DeleteInstance, _s: &MainWin, p: &Palette) -> El {
             d.name
         )
     };
-    let badge = if d.external {
-        ui::icon_pill_badge(&icons::FOLDER, "Game files stay untouched", p.success, p)
-    } else {
-        ui::icon_pill_badge(
-            &icons::FOLDER,
-            "Files move to trash — recoverable",
-            p.warning,
-            p,
-        )
-    };
     col()
         .key("delete-dialog")
         .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(dialogs::icon_chip(icon, tint, p))
-                .child(
-                    col().grow(1.0).min_w(0.0).child(
-                        row()
-                            .gap(8.0)
-                            .center_y()
-                            .child(dialogs::dialog_title(title, p))
-                            .child(ui::pill_badge(d.kind, tint, p)),
-                    ),
-                ),
-        )
-        .child(
-            ui::elevated_card("delete-card", p)
-                .padding(12.0)
-                .gap(10.0)
-                .child(text(message).font(type_::BODY).color(p.text))
-                .child(badge),
-        )
+        .child(dialogs::dialog_title(
+            if d.external { "Remove Instance" } else { "Delete Instance" },
+            p,
+        ))
+        .child(text(message).font(type_::BODY).color(p.text))
         .child(
             row()
                 .key("delete-buttons")
                 .w_full()
                 .gap(8.0)
                 .justify_end()
-                .child(ui::button(
-                    "delete-cancel",
-                    "Cancel",
-                    p,
-                    true,
-                    dialogs::close_dialog,
-                ))
-                .child(if d.external {
-                    ui::spectral_button(
-                        "delete-confirm",
-                        Some(&icons::LINK),
-                        "Unlink",
-                        p,
-                        true,
-                        confirm_delete,
-                    )
-                } else {
-                    ui::danger_button(
-                        "delete-confirm",
-                        Some(&icons::TRASH),
-                        "Delete",
-                        p,
-                        true,
-                        confirm_delete,
-                    )
-                }),
+                .child(ui::button("delete-cancel", "Cancel", p, true, dialogs::close_dialog))
+                .child(ui::button("delete-confirm", if d.external { "Remove" } else { "Delete" }, p, true, confirm_delete)),
         )
 }
 

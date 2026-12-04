@@ -10,7 +10,7 @@
 
 use crate::instance_window::InstanceWin;
 use crate::state;
-use crate::ui::{self, Palette};
+use crate::ui::Palette;
 use prism_core::instance_settings::InstanceSettings;
 use prism_core::java::JavaInstall;
 use prism_core::launch::LaunchSettings;
@@ -69,8 +69,6 @@ pub struct State {
     status: String,
     status_ok: bool,
     load_error: Option<String>,
-    /// 0 shows every section; other values select one category tab.
-    selected_section: usize,
 }
 
 // -- SettingsForm (ported from legacy) ---------------------------------------
@@ -118,10 +116,7 @@ impl SettingsForm {
             local.values[2].clear();
         }
         if let Some(env) = &raw.env {
-            local.env = env
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
+            local.env = env.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
         }
         if let Some(ignore) = raw.ignore_java_compatibility {
             local.ignore_java_compatibility = ignore;
@@ -194,10 +189,7 @@ impl SettingsForm {
                     .join_server_on_launch_address
                     .as_deref()
                     .is_none_or(|address| address.trim().is_empty()),
-            quick_server: raw
-                .join_server_on_launch_address
-                .clone()
-                .unwrap_or_default(),
+            quick_server: raw.join_server_on_launch_address.clone().unwrap_or_default(),
             quick_world_name: raw.join_world_on_launch.clone().unwrap_or_default(),
             use_instance_account: raw.use_account_for_instance.unwrap_or(false),
             instance_account_id: raw.instance_account_id.clone().unwrap_or_default(),
@@ -269,9 +261,9 @@ impl SettingsForm {
             raw.min_memory_mb = Some(min);
             raw.max_memory_mb = Some(max);
         }
-        let java_was_enabled = baseline
-            .override_java_location
-            .unwrap_or(baseline.java_path.is_some() || baseline.legacy_java_path.is_some());
+        let java_was_enabled = baseline.override_java_location.unwrap_or(
+            baseline.java_path.is_some() || baseline.legacy_java_path.is_some(),
+        );
         if self.overrides[1] != java_was_enabled {
             raw.override_java_location = Some(self.overrides[1]);
         }
@@ -289,7 +281,9 @@ impl SettingsForm {
         // IgnoreJavaCompatibility is grouped with the Java location upstream.
         // Unlike the legacy key-preserving values, this one must be removed
         // while inheritance is enabled because launch.rs reads it directly.
-        raw.ignore_java_compatibility = self.overrides[1].then_some(self.ignore_java_compatibility);
+        raw.ignore_java_compatibility = self
+            .overrides[1]
+            .then_some(self.ignore_java_compatibility);
         if self.overrides[2] {
             prism_core::launch::split_args(&self.values[3])
                 .map_err(|error| format!("Invalid JVM arguments: {error}"))?;
@@ -464,31 +458,24 @@ fn load(s: &mut InstanceWin) {
     }
 }
 
-fn start_java_detection(s: &mut InstanceWin) {
-    if s.settings.java_task.is_some() {
-        return;
-    }
-    let (runtime, java_dir, handle) = {
-        let shared = state::lock(&s.shared);
-        (
-            shared.runtime.clone(),
-            shared.paths.java_dir(),
-            s.shared.clone(),
-        )
-    };
-    let slot = state::task_slot::<Vec<JavaInstall>>();
-    s.settings.java_task = Some(slot.clone());
-    runtime.handle().spawn_blocking(move || {
-        let installs = prism_core::java::detect_installs(&[java_dir]);
-        *state::slot_lock(&slot) = Some(installs);
-        state::wake(&handle);
-    });
-}
-
 pub fn poll(s: &mut InstanceWin) {
     if !s.settings.java_detection_started {
         s.settings.java_detection_started = true;
-        start_java_detection(s);
+        let (runtime, java_dir, handle) = {
+            let shared = state::lock(&s.shared);
+            (
+                shared.runtime.clone(),
+                shared.paths.java_dir(),
+                s.shared.clone(),
+            )
+        };
+        let slot = state::task_slot::<Vec<JavaInstall>>();
+        s.settings.java_task = Some(slot.clone());
+        runtime.handle().spawn_blocking(move || {
+            let installs = prism_core::java::detect_installs(&[java_dir]);
+            *state::slot_lock(&slot) = Some(installs);
+            state::wake(&handle);
+        });
     }
     if let Some(slot) = s.settings.java_task.clone() {
         let installs = { state::slot_lock(&slot).take() };
@@ -594,15 +581,10 @@ fn button<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(999.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
+        .radius(6.0)
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
-        b = b
-            .fill(p.panel)
+        b = b.fill(p.panel)
             .border(1.0, p.border)
             .hover_fill(p.hover)
             .press_fill(p.press)
@@ -619,14 +601,12 @@ fn override_toggle(group: usize, enabled: bool, p: &Palette) -> El {
         .size(16.0, 16.0)
         .radius(4.0)
         .border(1.0, if enabled { accent } else { p.border })
-        .fill(if enabled {
-            accent
-        } else {
-            rune::Color::TRANSPARENT
-        })
+        .fill(if enabled { accent } else { rune::Color::TRANSPARENT })
         .center();
     if enabled {
-        box_el = box_el.child(rune::icon(&crate::icons::CHECK, 11.0).color(p.window));
+        box_el = box_el.child(
+            rune::icon(&crate::icons::CHECK, 11.0).color(p.window),
+        );
     }
     row()
         .key(format!("override-{group}"))
@@ -636,23 +616,24 @@ fn override_toggle(group: usize, enabled: bool, p: &Palette) -> El {
         .center_y()
         .on_press(move |s: &mut InstanceWin| toggle_group(s, group, !enabled))
         .child(box_el)
-        .child(
-            text("Override global settings")
-                .font(type_::LABEL)
-                .color(p.text),
-        )
+        .child(text("Override global settings").font(type_::LABEL).color(p.text))
 }
 
-fn field_input(edit: &TextEdit, index: usize, enabled: bool, p: &Palette) -> El {
+fn field_input(
+    edit: &TextEdit,
+    index: usize,
+    enabled: bool,
+    p: &Palette,
+) -> El {
     text_input(edit, type_::BODY)
         .key(format!("settings-input-{index}"))
         .single_line()
         .w_full()
         .h(30.0)
-        .px(10.0)
+        .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(9.0)
+        .radius(6.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
         .placeholder(LABELS[index], p.muted_text)
@@ -663,23 +644,17 @@ fn field_input(edit: &TextEdit, index: usize, enabled: bool, p: &Palette) -> El 
 
 fn env_input(edit: &TextEdit, index: usize, key_side: bool, enabled: bool, p: &Palette) -> El {
     text_input(edit, type_::BODY)
-        .key(format!(
-            "env-{}-{index}",
-            if key_side { "key" } else { "value" }
-        ))
+        .key(format!("env-{}-{index}", if key_side { "key" } else { "value" }))
         .single_line()
         .w_full()
         .h(30.0)
-        .px(10.0)
+        .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(9.0)
+        .radius(6.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
-        .placeholder(
-            if key_side { "VARIABLE_NAME" } else { "Value" },
-            p.muted_text,
-        )
+        .placeholder(if key_side { "VARIABLE_NAME" } else { "Value" }, p.muted_text)
         .on_edit(edit_access(move |s: &mut InstanceWin| {
             if key_side {
                 &mut s.settings.env[index].0
@@ -792,10 +767,10 @@ fn single_input(
         .single_line()
         .w_full()
         .h(30.0)
-        .px(10.0)
+        .px(6.0)
         .fill(p.base)
         .border(1.0, p.border)
-        .radius(9.0)
+        .radius(6.0)
         .color(if enabled { p.text } else { p.muted_text })
         .disabled(!enabled)
         .placeholder(placeholder, p.muted_text)
@@ -803,11 +778,13 @@ fn single_input(
 }
 
 fn section_card(key: &str, title: &str, p: &Palette) -> El {
-    ui::elevated_card(key.to_owned(), p)
-        .w_full()
-        .radius(12.0)
-        .padding(14.0)
-        .gap(10.0)
+    col()
+        .key(key)
+        .gap(8.0)
+        .padding(12.0)
+        .fill(p.panel)
+        .radius(8.0)
+        .border(1.0, p.hover)
         .child(text(title.to_owned()).font(type_::SECTION).color(p.text))
 }
 
@@ -882,102 +859,28 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         );
     }
 
-    let selected_section = st.selected_section;
-    let tabs: [(&'static rune::Icon, &str); 9] = [
-        (&crate::icons::SLIDERS, "All"),
-        (&crate::icons::HARD_DRIVE, "Memory"),
-        (&crate::icons::COMPASS, "Java"),
-        (&crate::icons::TERMINAL, "JVM Args"),
-        (&crate::icons::LAYOUT_GRID, "Window"),
-        (&crate::icons::WAND, "Commands"),
-        (&crate::icons::LIST, "Environment"),
-        (&crate::icons::ROCKET, "Quick Play"),
-        (&crate::icons::USER, "Account"),
-    ];
-    let mut nav = row()
-        .key("settings-category-nav")
-        .w_full()
-        .px(16.0)
-        .py(8.0)
-        .gap(6.0)
-        .center_y()
-        .flex_wrap()
-        .fill(p.panel)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border);
-    for (index, (icon, label)) in tabs.iter().enumerate() {
-        nav = nav.child(ui::nav_pill(
-            format!("settings-category-{index}"),
-            *icon,
-            *label,
-            selected_section == index,
-            p,
-            move |s: &mut InstanceWin| {
-                s.settings.selected_section = index;
-            },
-        ));
-    }
-    let page = page.child(nav);
-
     let mut list = col().key("settings-list").gap(12.0).padding(16.0);
     for group in 0..GROUP_TITLES.len() {
-        if selected_section != 0 && selected_section != group + 1 {
-            continue;
-        }
         let enabled = st.overrides[group];
-        let mut section = ui::elevated_card(format!("settings-group-{group}"), p)
-            .w_full()
-            .radius(12.0)
-            .padding(14.0)
-            .gap(10.0);
-        let mut trailing = row()
-            .key(format!("settings-group-actions-{group}"))
+        let mut section = col()
+            .key(format!("settings-group-{group}"))
             .gap(8.0)
-            .center_y();
-        trailing = trailing.child(ui::pill_badge(
-            if enabled {
-                "Override active"
-            } else {
-                "Inherited"
-            },
-            if enabled {
-                p.accent_secondary
-            } else {
-                p.muted_text
-            },
-            p,
-        ));
-        trailing = trailing.child(override_toggle(group, enabled, p));
+            .padding(12.0)
+            .fill(p.panel)
+            .radius(8.0)
+            .border(1.0, p.hover);
         section = section.child(
             row()
                 .key(format!("settings-group-head-{group}"))
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(12.0)
                 .child(
-                    col()
-                        .key(format!("settings-group-heading-{group}"))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text(GROUP_TITLES[group])
-                                .font(type_::SECTION)
-                                .color(p.text)
-                                .truncate(),
-                        )
-                        .child(
-                            text(if enabled {
-                                "These values replace the launcher defaults for this instance."
-                            } else {
-                                "Currently inheriting the launcher defaults."
-                            })
-                            .font(type_::LABEL)
-                            .color(p.secondary_text)
-                            .truncate(),
-                        ),
+                    text(GROUP_TITLES[group])
+                        .font(type_::SECTION)
+                        .color(p.text),
                 )
-                .child(trailing),
+                .child(override_toggle(group, enabled, p)),
         );
         for &i in GROUP_FIELDS[group] {
             section = section.child(
@@ -1015,23 +918,6 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         s.settings.status.clear();
                     },
                 ))
-                .child(
-                    row()
-                        .key("java-auto-detect-row")
-                        .w_full()
-                        .justify_end()
-                        .child(ui::spectral_button(
-                            "auto-detect-java",
-                            Some(&crate::icons::WAND),
-                            "Auto-Detect",
-                            p,
-                            enabled && st.java_task.is_none(),
-                            |s: &mut InstanceWin| {
-                                s.settings.java_installs.clear();
-                                start_java_detection(s);
-                            },
-                        )),
-                )
                 .child(
                     text("Detected Java installations")
                         .font(type_::LABEL)
@@ -1093,20 +979,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     .key("env-header")
                     .w_full()
                     .gap(8.0)
-                    .child(
-                        text("Variable")
-                            .w(240.0)
-                            .shrink()
-                            .font(type_::LABEL)
-                            .color(p.muted_text),
-                    )
-                    .child(
-                        text("Value")
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .font(type_::LABEL)
-                            .color(p.muted_text),
-                    ),
+                    .child(text("Variable").w(240.0).shrink().font(type_::LABEL).color(p.muted_text))
+                    .child(text("Value").grow(1.0).min_w(0.0).font(type_::LABEL).color(p.muted_text)),
             );
             for index in 0..st.env.len() {
                 let remove_index = index;
@@ -1116,20 +990,8 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .w_full()
                         .items_center()
                         .gap(8.0)
-                        .child(el().w(240.0).shrink().child(env_input(
-                            &st.env[index].0,
-                            index,
-                            true,
-                            enabled,
-                            p,
-                        )))
-                        .child(el().grow(1.0).min_w(0.0).child(env_input(
-                            &st.env[index].1,
-                            index,
-                            false,
-                            enabled,
-                            p,
-                        )))
+                        .child(el().w(240.0).shrink().child(env_input(&st.env[index].0, index, true, enabled, p)))
+                        .child(el().grow(1.0).min_w(0.0).child(env_input(&st.env[index].1, index, false, enabled, p)))
                         .child(button(
                             format!("remove-env-{index}"),
                             "Remove",
@@ -1152,17 +1014,19 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .color(p.muted_text),
                 );
             }
-            section = section.child(col().child(button(
-                "add-env".to_string(),
-                "+ Add variable",
-                p,
-                enabled,
-                |s: &mut InstanceWin| {
-                    let st = &mut s.settings;
-                    st.env.push((TextEdit::default(), TextEdit::default()));
-                    st.status.clear();
-                },
-            )));
+            section = section.child(
+                col().child(button(
+                    "add-env".to_string(),
+                    "+ Add variable",
+                    p,
+                    enabled,
+                    |s: &mut InstanceWin| {
+                        let st = &mut s.settings;
+                        st.env.push((TextEdit::default(), TextEdit::default()));
+                        st.status.clear();
+                    },
+                )),
+            );
         }
         list = list.child(section);
     }
@@ -1255,11 +1119,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .font(type_::MONO_CAPTION)
                 .color(p.muted_text),
         );
-        let mut choices = row()
-            .key("quick-world-choices")
-            .w_full()
-            .flex_wrap()
-            .gap(6.0);
+        let mut choices = row().key("quick-world-choices").w_full().flex_wrap().gap(6.0);
         for world in worlds.iter().take(8) {
             let picked = world.clone();
             choices = choices.child(button(
@@ -1281,30 +1141,27 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .font(type_::MONO_CAPTION)
             .color(p.muted_text),
     );
-    if selected_section == 0 || selected_section == 7 {
-        list = list.child(quick);
-    }
+    list = list.child(quick);
 
     let default_account = accounts.active_account();
     let default_account_id = default_account.map(|account| account.id.clone());
-    let mut account_section =
-        section_card("instance-account-settings", "Account", p).child(checkbox_row(
-            "use-instance-account",
-            "Use an account for this instance",
-            st.use_instance_account,
-            !accounts.accounts.is_empty(),
-            p,
-            move |s: &mut InstanceWin| {
-                let enabled = !s.settings.use_instance_account;
-                s.settings.use_instance_account = enabled;
-                if enabled && s.settings.instance_account_id.is_empty() {
-                    if let Some(id) = default_account_id.clone() {
-                        s.settings.instance_account_id = id;
-                    }
+    let mut account_section = section_card("instance-account-settings", "Account", p).child(checkbox_row(
+        "use-instance-account",
+        "Use an account for this instance",
+        st.use_instance_account,
+        !accounts.accounts.is_empty(),
+        p,
+        move |s: &mut InstanceWin| {
+            let enabled = !s.settings.use_instance_account;
+            s.settings.use_instance_account = enabled;
+            if enabled && s.settings.instance_account_id.is_empty() {
+                if let Some(id) = default_account_id.clone() {
+                    s.settings.instance_account_id = id;
                 }
-                s.settings.status.clear();
-            },
-        ));
+            }
+            s.settings.status.clear();
+        },
+    ));
     if accounts.accounts.is_empty() {
         account_section = account_section.child(
             text("No accounts are configured. Add an offline or Microsoft account in the Accounts window.")
@@ -1339,8 +1196,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             account_section = account_section.child(radio_row(
                 format!("instance-account-{index}"),
                 label,
-                st.instance_account_id == account.id
-                    || st.instance_account_id == account.profile_id,
+                st.instance_account_id == account.id || st.instance_account_id == account.profile_id,
                 st.use_instance_account,
                 p,
                 move |s: &mut InstanceWin| {
@@ -1367,9 +1223,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .font(type_::MONO_CAPTION)
             .color(p.muted_text),
     );
-    if selected_section == 0 || selected_section == 8 {
-        list = list.child(account_section);
-    }
+    list = list.child(account_section);
 
     let status_color = if st.status_ok { p.success } else { p.danger };
     page.child(
@@ -1387,10 +1241,9 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             .gap(8.0)
             .items_center()
             .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(ui::spectral_button(
-                "save-instance-settings",
-                Some(&crate::icons::CHECK),
-                "Save Settings",
+            .child(button(
+                "save-instance-settings".to_string(),
+                "Save settings",
                 p,
                 true,
                 |s: &mut InstanceWin| {
@@ -1464,10 +1317,7 @@ mod tests {
         form.instance_account_id = "profile-id".into();
         let raw = form.convert(&InstanceSettings::default()).unwrap();
         assert_eq!(raw.join_server_on_launch, Some(true));
-        assert_eq!(
-            raw.join_server_on_launch_address.as_deref(),
-            Some("mc.example.org")
-        );
+        assert_eq!(raw.join_server_on_launch_address.as_deref(), Some("mc.example.org"));
         assert_eq!(raw.join_world_on_launch, None);
         assert_eq!(raw.use_account_for_instance, Some(true));
         assert_eq!(raw.instance_account_id.as_deref(), Some("profile-id"));

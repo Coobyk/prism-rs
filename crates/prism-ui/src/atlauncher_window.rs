@@ -4,11 +4,12 @@
 
 use crate::state::{self, SharedHandle, TaskSlot};
 use crate::ui::{self, Palette};
-use prism_core::modplatform::atlauncher::{self as atl, IndexedPack, Manifest, Selection};
 use prism_core::Instance;
+use prism_core::modplatform::atlauncher::{self as atl, IndexedPack, Manifest, Selection};
 use rune::tok::type_;
 use rune::{
-    col, row, text, text_input, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, Waker,
+    col, row, text, text_input, AppSpec, Cx, Color, El, ScrollSpec, TextEdit, TextStyle, Tx,
+    Waker,
 };
 
 const PAGE_SIZE: usize = 50;
@@ -121,7 +122,10 @@ impl AtWin {
                                 .instances
                                 .groups
                                 .set_group(&instance.id, Some(&group));
-                            let _ = shared.instances.groups.save(&shared.paths.instances_dir());
+                            let _ = shared
+                                .instances
+                                .groups
+                                .save(&shared.paths.instances_dir());
                         }
                         shared.reload_instances();
                         shared.selected = Some(instance.id.clone());
@@ -145,7 +149,9 @@ impl AtWin {
         let slot = self.list_slot.clone();
         let handle = self.shared.clone();
         runtime.spawn(async move {
-            let result = atl::list(&downloader).await.map_err(|e| e.to_string());
+            let result = atl::list(&downloader)
+                .await
+                .map_err(|e| e.to_string());
             *state::slot_lock(&slot) = Some(result);
             state::wake(&handle);
         });
@@ -210,7 +216,8 @@ impl AtWin {
                     .mods
                     .iter()
                     .filter(|e| {
-                        next.enabled.contains(&e.name) && !self.selection.enabled.contains(&e.name)
+                        next.enabled.contains(&e.name)
+                            && !self.selection.enabled.contains(&e.name)
                     })
                     .filter_map(|e| m.warnings.get(&e.warning).cloned())
                     .collect();
@@ -286,13 +293,7 @@ impl AtWin {
         let handle = self.shared.clone();
         runtime.spawn(async move {
             let result = atl::install(
-                &paths,
-                &downloader,
-                &p.name,
-                &version,
-                &name,
-                &m,
-                &selection,
+                &paths, &downloader, &p.name, &version, &name, &m, &selection,
             )
             .await
             .map(|instance| (instance, group))
@@ -330,26 +331,10 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
         .padding(16.0)
         .gap(12.0)
         .fill(p.window)
-        .child(ui::ambient_prism_backdrop(
-            "atlauncher-backdrop",
-            &p,
-            Some(ui::accent_for_tag("atlauncher", &p)),
-        ))
         .child(
             col()
                 .gap(2.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(text("ATLauncher Packs").font(TITLE).color(p.text))
-                        .child(ui::icon_pill_badge(
-                            &crate::icons::PACKAGE,
-                            "ATLauncher",
-                            ui::accent_for_tag("atlauncher", &p),
-                            &p,
-                        )),
-                )
+                .child(text("ATLauncher Packs").font(TITLE).color(p.text))
                 .child(
                     text("Browse public ATLauncher packs and install them as new instances.")
                         .font(SUBTITLE)
@@ -364,20 +349,16 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                         .gap(4.0)
                         .grow(1.0)
                         .min_w(0.0)
-                        .child(
-                            text("Instance name")
-                                .font(type_::LABEL)
-                                .color(p.secondary_text),
-                        )
+                        .child(text("Instance name").font(type_::LABEL).color(p.secondary_text))
                         .child(
                             text_input(&s.name, type_::BODY)
                                 .key("atl-name")
                                 .single_line()
                                 .w_full()
-                                .h(32.0)
-                                .px(10.0)
+                                .h(30.0)
+                                .px(8.0)
                                 .border(1.0, p.border)
-                                .radius(10.0)
+                                .radius(6.0)
                                 .on_edit(|s: &mut AtWin| &mut s.name),
                         ),
                 )
@@ -396,10 +377,10 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                                 .key("atl-group")
                                 .single_line()
                                 .w_full()
-                                .h(32.0)
-                                .px(10.0)
+                                .h(30.0)
+                                .px(8.0)
                                 .border(1.0, p.border)
-                                .radius(10.0)
+                                .radius(6.0)
                                 .on_edit(|s: &mut AtWin| &mut s.group),
                         ),
                 ),
@@ -418,10 +399,10 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .key("atl-query")
                 .single_line()
                 .w_full()
-                .h(34.0)
-                .px(14.0)
+                .h(30.0)
+                .px(8.0)
                 .border(1.0, p.border)
-                .radius(999.0)
+                .radius(6.0)
                 .placeholder("Search ATLauncher packs…", p.muted_text)
                 .on_edit(|s: &mut AtWin| &mut s.query),
         )
@@ -452,10 +433,9 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .padding(4.0)
-                .gap(4.0)
-                .fill(p.base)
-                .radius(12.0)
-                .border(1.0, p.border)
+                .gap(2.0)
+                .fill(p.panel)
+                .radius(8.0)
                 .scroll(ScrollSpec::default())
                 .children(pack_rows(s, &p, &query)),
         );
@@ -469,19 +449,14 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
         .h_full()
         .padding(12.0)
         .gap(8.0)
-        .fill(p.surface_elevated)
-        .radius(12.0)
-        .border(1.0, p.border)
+        .fill(p.base)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = &s.pack {
         body = body
             .child(text(pack.name.clone()).font(TITLE).color(p.text))
-            .child(
-                text("Pack version")
-                    .font(type_::LABEL)
-                    .color(p.secondary_text),
-            )
+            .child(text("Pack version").font(type_::LABEL).color(p.secondary_text))
             .child(
                 row()
                     .gap(6.0)
@@ -509,9 +484,8 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                     .key("atl-description")
                     .max_h(160.0)
                     .padding(10.0)
-                    .fill(p.base)
-                    .radius(12.0)
-                    .border(1.0, p.border)
+                    .fill(p.panel)
+                    .radius(8.0)
                     .scroll(ScrollSpec::default())
                     // RUNE-PORT: the GPUI original rendered the description as
                     // HTML/markdown; Rune shows sanitized plain text.
@@ -544,7 +518,12 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 .color(p.secondary_text),
             );
             if let Some(message) = m.messages.get("install") {
-                body = body.child(text(plain(message)).font(type_::BODY).color(p.text).wrap());
+                body = body.child(
+                    text(plain(message))
+                        .font(type_::BODY)
+                        .color(p.text)
+                        .wrap(),
+                );
             }
             let optional_count = m
                 .mods
@@ -562,20 +541,12 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                 body = body.child(
                     row()
                         .gap(8.0)
-                        .child(ui::button(
-                            "atl-recommended",
-                            "Recommended",
-                            &p,
-                            !busy,
-                            |s: &mut AtWin| s.recommended(),
-                        ))
-                        .child(ui::button(
-                            "atl-clear",
-                            "Clear optional",
-                            &p,
-                            !busy,
-                            |s: &mut AtWin| s.clear_optional(),
-                        )),
+                        .child(ui::button("atl-recommended", "Recommended", &p, !busy, |s: &mut AtWin| {
+                            s.recommended()
+                        }))
+                        .child(ui::button("atl-clear", "Clear optional", &p, !busy, |s: &mut AtWin| {
+                            s.clear_optional()
+                        })),
                 );
                 for (i, e) in m
                     .mods
@@ -649,9 +620,8 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
             col()
                 .key("atl-installing")
                 .padding(10.0)
-                .fill(p.base)
                 .border(1.0, p.border)
-                .radius(12.0)
+                .radius(8.0)
                 .child(
                     text("Installing… Downloading and verifying pack files. This may take a few minutes.")
                         .font(type_::BODY)
@@ -672,26 +642,14 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
             .child(
                 row()
                     .gap(8.0)
-                    .child(ui::button(
-                        "atl-warning-yes",
-                        "Enable anyway",
-                        &p,
-                        true,
-                        move |s: &mut AtWin| {
-                            s.warning = None;
-                            s.modify(&warn_name, true);
-                        },
-                    ))
-                    .child(ui::button(
-                        "atl-warning-no",
-                        "Cancel warning",
-                        &p,
-                        true,
-                        |s: &mut AtWin| {
-                            s.warning = None;
-                            s.pending_selection = None;
-                        },
-                    )),
+                    .child(ui::button("atl-warning-yes", "Enable anyway", &p, true, move |s: &mut AtWin| {
+                        s.warning = None;
+                        s.modify(&warn_name, true);
+                    }))
+                    .child(ui::button("atl-warning-no", "Cancel warning", &p, true, |s: &mut AtWin| {
+                        s.warning = None;
+                        s.pending_selection = None;
+                    })),
             );
     }
 
@@ -726,13 +684,9 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
             .gap(8.0)
             .center_y()
             .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
-            .child(ui::button(
-                "atl-packs-btn",
-                "Packs",
-                &p,
-                !busy,
-                |s: &mut AtWin| s.clear_selection(),
-            ))
+            .child(ui::button("atl-packs-btn", "Packs", &p, !busy, |s: &mut AtWin| {
+                s.clear_selection()
+            }))
             .child(
                 row()
                     .key("atl-close")
@@ -749,14 +703,9 @@ pub fn view(s: &AtWin, cx: &mut Cx<AtWin>) -> El {
                     .on_press_tx(|_s: &mut AtWin, tx: &mut Tx| tx.close_window())
                     .child(text("Close").font(type_::LABEL).color(p.text)),
             )
-            .child(ui::spectral_button(
+            .child(primary_button(
                 "atl-install",
-                Some(&crate::icons::DOWNLOAD),
-                if s.installing {
-                    "Installing…"
-                } else {
-                    "Install"
-                },
+                if s.installing { "Installing…" } else { "Install" },
                 &p,
                 can_install,
                 |s: &mut AtWin| s.start_install(),
@@ -790,22 +739,21 @@ fn pack_rows(s: &AtWin, p: &Palette, query: &str) -> Vec<El> {
                 .label(name.clone())
                 .w_full()
                 .px(10.0)
-                .py(8.0)
-                .radius(12.0)
-                .fill(if selected {
-                    p.selection
-                } else {
-                    p.surface_elevated
-                })
-                .border(1.0, if selected { p.accent } else { p.border })
+                .py(7.0)
+                .radius(6.0)
+                .fill(if selected { p.selection } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
-                .press_scale(0.98)
                 .on_press(move |s: &mut AtWin| {
                     if !s.installing && s.warning.is_none() {
                         s.select(pack.clone(), version.clone());
                     }
                 })
-                .child(text(name).font(type_::LABEL).color(p.text).truncate()),
+                .child(
+                    text(name)
+                        .font(type_::LABEL)
+                        .color(p.text)
+                        .truncate(),
+                ),
         );
     }
     if total == 0 && !s.loading {
@@ -823,13 +771,12 @@ fn pack_rows(s: &AtWin, p: &Palette, query: &str) -> Vec<El> {
                 .key("atl-show-more")
                 .role("button")
                 .w_full()
-                .h(28.0)
+                .h(26.0)
                 .center()
-                .radius(999.0)
-                .fill(p.surface_elevated)
+                .radius(6.0)
+                .fill(p.panel)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
-                .press_scale(0.98)
                 .on_press(|s: &mut AtWin| s.visible += PAGE_SIZE)
                 .child(
                     text(format!("Show more ({} of {})", s.visible, total))
@@ -895,9 +842,9 @@ fn chip(
         .role("button")
         .label(label.clone())
         .h(26.0)
-        .px(12.0)
+        .px(10.0)
         .center()
-        .radius(999.0)
+        .radius(6.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -909,11 +856,39 @@ fn chip(
     let b = if active {
         b.fill(p.selection).border(1.0, p.accent)
     } else {
-        b.fill(p.surface_elevated)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
+        b.fill(p.panel).border(1.0, p.border).hover_fill(p.hover)
     };
-    b.press_scale(0.97).on_press(on_press)
+    b.on_press(on_press)
+}
+
+fn primary_button(
+    key: &'static str,
+    label: &'static str,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut AtWin) + 'static,
+) -> El {
+    let b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { Color::WHITE } else { p.muted_text }),
+        );
+    if enabled {
+        b.fill(p.accent)
+            .hover_fill(p.accent.alpha(0.85))
+            .press_fill(p.accent.alpha(0.7))
+            .on_press(on_press)
+    } else {
+        b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5))
+    }
 }
 
 fn plain(value: &str) -> String {

@@ -174,7 +174,9 @@ impl FtbWin {
             changed = true;
         }
         if !s.local
-            && (s.packs_dirty || s.search.text != s.filtered_query || s.sort != s.filtered_sort)
+            && (s.packs_dirty
+                || s.search.text != s.filtered_query
+                || s.sort != s.filtered_sort)
         {
             s.filtered = filter_catalog(&s.packs, &s.search.text, s.sort);
             s.filtered_query = s.search.text.clone();
@@ -263,7 +265,9 @@ impl FtbWin {
         runtime.spawn(async move {
             let requests: Vec<prism_core::net::DownloadRequest> = images
                 .values()
-                .map(|(url, path)| prism_core::net::DownloadRequest::new(url.clone(), path.clone()))
+                .map(|(url, path)| {
+                    prism_core::net::DownloadRequest::new(url.clone(), path.clone())
+                })
                 .collect();
             let _ = downloader.download_all(requests, 3, |_| {}).await;
             let map: ArtworkResult = images
@@ -387,11 +391,6 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         .padding(16.0)
         .gap(12.0)
         .fill(p.window)
-        .child(ui::ambient_prism_backdrop(
-            "ftb-backdrop",
-            &p,
-            Some(ui::accent_for_tag("ftb", &p)),
-        ))
         .child(
             row()
                 .key("ftb-header")
@@ -401,22 +400,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     col()
                         .gap(2.0)
                         .grow(1.0)
-                        .child(
-                            row()
-                                .gap(8.0)
-                                .center_y()
-                                .child(
-                                    text(if s.local { "FTB App Import" } else { "FTB Modpacks" })
-                                        .font(TITLE)
-                                        .color(p.text),
-                                )
-                                .child(ui::icon_pill_badge(
-                                    &crate::icons::FLAME,
-                                    if s.local { "FTB App" } else { "FTB" },
-                                    ui::accent_for_tag("ftb", &p),
-                                    &p,
-                                )),
-                        )
+                        .child(text(if s.local { "FTB App Import" } else { "FTB Modpacks" }).font(TITLE).color(p.text))
                         .child(
                             text(if s.local {
                                 "Bring your worlds, settings and playtime into Spectra Launcher."
@@ -436,11 +420,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         panel = panel.child(
             col()
                 .gap(6.0)
-                .child(
-                    text("FTB APP INSTANCES DIRECTORY")
-                        .font(type_::SECTION)
-                        .color(p.muted_text),
-                )
+                .child(text("FTB APP INSTANCES DIRECTORY").font(type_::SECTION).color(p.muted_text))
                 .child(
                     row()
                         .gap(8.0)
@@ -465,13 +445,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                             !s.busy,
                             |s: &mut FtbWin, tx: &mut Tx| s.choose_directory(tx),
                         ))
-                        .child(ui::button(
-                            "ftb-scan",
-                            "Rescan",
-                            &p,
-                            !s.busy,
-                            |s: &mut FtbWin| s.start_load(false),
-                        )),
+                        .child(ui::button("ftb-scan", "Rescan", &p, !s.busy, |s: &mut FtbWin| {
+                            s.start_load(false)
+                        })),
                 ),
         );
         panel = panel.child(
@@ -479,10 +455,10 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                 .key("ftb-local-search")
                 .single_line()
                 .w_full()
-                .h(34.0)
-                .px(14.0)
+                .h(30.0)
+                .px(8.0)
                 .border(1.0, p.border)
-                .radius(999.0)
+                .radius(6.0)
                 .placeholder("Search by name…", p.muted_text)
                 .on_edit(|s: &mut FtbWin| &mut s.search),
         );
@@ -496,13 +472,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
             (Sort::Installs, "Installs", "ftb-installs"),
             (Sort::Name, "Name", "ftb-name"),
         ] {
-            sorts = sorts.child(chip(
-                id,
-                label,
-                &p,
-                s.sort == sort,
-                move |s: &mut FtbWin| s.sort = sort,
-            ));
+            sorts = sorts.child(chip(id, label, &p, s.sort == sort, move |s: &mut FtbWin| {
+                s.sort = sort
+            }));
         }
         panel = panel.child(
             row()
@@ -514,21 +486,17 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                         .single_line()
                         .grow(1.0)
                         .min_w(0.0)
-                        .h(34.0)
-                        .px(14.0)
+                        .h(30.0)
+                        .px(8.0)
                         .border(1.0, p.border)
-                        .radius(999.0)
+                        .radius(6.0)
                         .placeholder("Search by name…", p.muted_text)
                         .on_edit(|s: &mut FtbWin| &mut s.search),
                 )
                 .child(sorts)
                 .child(ui::button(
                     "ftb-retry",
-                    if s.busy && s.packs.is_empty() {
-                        "Loading…"
-                    } else {
-                        "Refresh"
-                    },
+                    if s.busy && s.packs.is_empty() { "Loading…" } else { "Refresh" },
                     &p,
                     !s.busy,
                     |s: &mut FtbWin| s.start_load(true),
@@ -544,8 +512,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         .padding(4.0)
         .gap(2.0)
         .fill(p.base)
-        .radius(12.0)
-        .border(1.0, p.border)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
 
     let query = s.search.text.trim().to_lowercase();
@@ -564,11 +531,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
             let path = instance.path.clone();
             let selected = s.selected_local.as_ref() == Some(&path);
             let name = plain(&instance.name);
-            let subtitle = format!(
-                "Minecraft {} · {}",
-                instance.minecraft,
-                local_loader(instance)
-            );
+            let subtitle = format!("Minecraft {} · {}", instance.minecraft, local_loader(instance));
             list = list.child(
                 row()
                     .key(format!("ftb-local-{i}"))
@@ -579,15 +542,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(12.0)
-                    .fill(if selected {
-                        p.selection
-                    } else {
-                        p.surface_elevated
-                    })
-                    .border(1.0, if selected { p.accent } else { p.border })
+                    .radius(6.0)
+                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
-                    .press_scale(0.98)
                     .on_press(move |s: &mut FtbWin| {
                         if !s.busy {
                             s.selected_local = Some(path.clone());
@@ -619,8 +576,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
             let icon = match (artwork, &s.cache) {
                 (Some(path), Some(cache)) => {
                     let image = cache.file(path, 42.0, scale);
-                    el().size(42.0, 42.0)
-                        .radius(6.0)
+                    el()
+                        .size(42.0, 42.0)
+                                                .radius(6.0)
                         .clip_soft(0.0)
                         .pixels(image.pixels())
                 }
@@ -636,15 +594,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(12.0)
-                    .fill(if selected {
-                        p.selection
-                    } else {
-                        p.surface_elevated
-                    })
-                    .border(1.0, if selected { p.accent } else { p.border })
+                    .radius(6.0)
+                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
-                    .press_scale(0.98)
                     .on_press(move |s: &mut FtbWin| {
                         if s.busy {
                             return;
@@ -665,12 +617,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
             );
         }
         if s.visible < s.filtered.len() {
-            list = list.child(show_more(
-                &p,
-                s.visible,
-                s.filtered.len(),
-                |s: &mut FtbWin| s.visible += PAGE_SIZE,
-            ));
+            list = list.child(show_more(&p, s.visible, s.filtered.len(), |s: &mut FtbWin| {
+                s.visible += PAGE_SIZE
+            }));
         }
     }
 
@@ -682,20 +631,12 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         .min_h(0.0)
         .padding(16.0)
         .gap(10.0)
-        .fill(p.surface_elevated)
-        .radius(12.0)
-        .border(1.0, p.border)
         .scroll(ScrollSpec::default());
 
     if let Some(pack) = s.packs.iter().find(|p| Some(p.id) == s.selected) {
         detail = detail
             .child(text(plain(&pack.name)).font(TITLE).color(p.text).wrap())
-            .child(
-                text(plain(&pack.synopsis))
-                    .font(type_::BODY)
-                    .color(p.text)
-                    .wrap(),
-            )
+            .child(text(plain(&pack.synopsis)).font(type_::BODY).color(p.text).wrap())
             .child(
                 text(format!(
                     "By {}",
@@ -718,21 +659,24 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                 .color(p.secondary_text),
             );
         if !pack.tags.is_empty() {
-            detail = detail.child(row().gap(6.0).flex_wrap().children(
-                pack.tags.iter().enumerate().map(|(i, tag)| {
-                    el().key(format!("ftb-tag-{i}"))
-                        .px(8.0)
-                        .py(2.0)
-                        .radius(999.0)
-                        .fill(p.surface_elevated)
-                        .border(1.0, p.border)
-                        .child(
-                            text(plain(&tag.name))
-                                .font(type_::SECTION)
-                                .color(p.secondary_text),
-                        )
-                }),
-            ));
+            detail = detail.child(
+                row()
+                    .gap(6.0)
+                    .flex_wrap()
+                    .children(pack.tags.iter().enumerate().map(|(i, tag)| {
+                        el()
+                            .key(format!("ftb-tag-{i}"))
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .fill(p.selection)
+                            .child(
+                                text(plain(&tag.name))
+                                    .font(type_::SECTION)
+                                    .color(p.secondary_text),
+                            )
+                    })),
+            );
         }
         detail = detail.child(text("Choose a version").font(type_::TITLE).color(p.text));
         let mut versions: Vec<_> = pack.versions.iter().collect();
@@ -740,11 +684,10 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         let mut picker = col()
             .key("ftb-versions")
             .h(208.0)
-            .padding(4.0)
+                        .padding(4.0)
             .gap(2.0)
             .fill(p.base)
-            .radius(12.0)
-            .border(1.0, p.border)
+            .radius(8.0)
             .scroll(ScrollSpec::default());
         for (i, version) in versions.iter().enumerate() {
             let id = version.id;
@@ -755,7 +698,6 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                 plain(&version.release_type)
             };
             let targets = target_label(&version.targets);
-            let release_tint = ui::accent_for_tag(&release, &p);
             picker = picker.child(
                 row()
                     .key(format!("ftb-version-{i}"))
@@ -766,12 +708,8 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(6.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(8.0)
-                    .fill(if selected {
-                        p.selection
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
+                    .radius(6.0)
+                    .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
                     .on_press(move |s: &mut FtbWin| {
                         if !s.busy {
@@ -784,9 +722,15 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                             .font(type_::LABEL)
                             .color(p.text)
                             .w(80.0)
-                            .truncate(),
+                                                        .truncate(),
                     )
-                    .child(ui::pill_badge(release, release_tint, &p))
+                    .child(
+                        text(release)
+                            .font(type_::MONO_CAPTION)
+                            .color(p.muted_text)
+                            .w(64.0)
+                                                        .truncate(),
+                    )
                     .child(
                         text(targets)
                             .font(type_::MONO_CAPTION)
@@ -797,12 +741,14 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     ),
             );
         }
-        detail = detail.child(picker).child(
-            text("A new instance will be created. Your existing instances are not changed.")
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text)
-                .wrap(),
-        );
+        detail = detail
+            .child(picker)
+            .child(
+                text("A new instance will be created. Your existing instances are not changed.")
+                    .font(type_::MONO_CAPTION)
+                    .color(p.muted_text)
+                    .wrap(),
+            );
     }
 
     if let Some(instance) = s
@@ -838,13 +784,9 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
     if s.selected.is_none() && s.selected_local.is_none() {
         detail = detail
             .child(
-                text(if s.local {
-                    "Select an instance"
-                } else {
-                    "Find your next modpack"
-                })
-                .font(TextStyle::new(15.0, 600.0))
-                .color(p.text),
+                text(if s.local { "Select an instance" } else { "Find your next modpack" })
+                    .font(TextStyle::new(15.0, 600.0))
+                    .color(p.text),
             )
             .child(
                 text(if s.local {
@@ -898,9 +840,8 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                 true,
                 |_s: &mut FtbWin, tx: &mut Tx| tx.close_window(),
             ))
-            .child(ui::spectral_button(
+            .child(ui::button(
                 "ftb-install",
-                Some(&crate::icons::DOWNLOAD),
                 if s.busy {
                     "Working…"
                 } else if s.local {
@@ -927,18 +868,16 @@ fn chip<S: 'static>(
         .role("button")
         .label(label)
         .h(26.0)
-        .px(12.0)
+        .px(10.0)
         .center()
-        .radius(999.0)
+        .radius(6.0)
         .child(text(label).font(type_::LABEL).color(p.text));
     let b = if active {
         b.fill(p.selection).border(1.0, p.accent)
     } else {
-        b.fill(p.surface_elevated)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
+        b.fill(p.panel).border(1.0, p.border).hover_fill(p.hover)
     };
-    b.press_scale(0.97).on_press(on_press)
+    b.on_press(on_press)
 }
 
 fn button_tx(
@@ -956,11 +895,7 @@ fn button_tx(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b.fill(p.panel)
             .border(1.0, p.border)
@@ -985,11 +920,10 @@ fn show_more(
         .w_full()
         .h(28.0)
         .center()
-        .radius(999.0)
-        .fill(p.surface_elevated)
+        .radius(6.0)
+        .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
-        .press_scale(0.98)
         .on_press(on_press)
         .child(
             text(format!("Show more ({} of {})", shown, total))
@@ -1069,7 +1003,9 @@ fn target_label(targets: &[ftb::Target]) -> String {
     targets
         .iter()
         .filter_map(|target| match target.kind.as_str() {
-            "game" if target.name == "minecraft" => Some(format!("MC {}", plain(&target.version))),
+            "game" if target.name == "minecraft" => {
+                Some(format!("MC {}", plain(&target.version)))
+            }
             "modloader" => Some(format!(
                 "{} {}",
                 plain(&target.name),

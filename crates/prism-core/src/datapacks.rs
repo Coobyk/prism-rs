@@ -78,10 +78,7 @@ fn ensure_absent(path: &Path) -> io::Result<()> {
 
 impl World {
     pub fn ensure_pack_folder(&self) -> io::Result<PathBuf> {
-        Self::ensure_folder(
-            self.regular_world_path()?
-                .join(ResourceType::DataPack.folder()),
-        )
+        Self::ensure_folder(self.regular_world_path()?.join(ResourceType::DataPack.folder()))
     }
 
     fn ensure_folder(folder: PathBuf) -> io::Result<PathBuf> {

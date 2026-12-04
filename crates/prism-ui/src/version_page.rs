@@ -8,10 +8,10 @@
 use crate::instance_window::{InstanceWin, Page};
 use crate::state::{self, TaskSlot};
 use crate::ui::{self, Palette};
-use prism_core::launch::{LaunchSettings, Launcher};
+use prism_core::launch::Launcher;
 use prism_core::loaders::{self, Loader};
 use prism_core::profile::LaunchProfile;
-use prism_core::version_components::{version_id, ArchiveKind, Pack, LWJGL, LWJGL3, MINECRAFT};
+use prism_core::version_components::{version_id, ArchiveKind, Pack, MINECRAFT, LWJGL, LWJGL3};
 use rune::tok::type_;
 use rune::{col, row, text, text_input, El, ScrollSpec, TextEdit};
 use std::collections::BTreeMap;
@@ -76,14 +76,9 @@ impl Edit {
 struct Dialog {
     edit: Edit,
     input: TextEdit,
-    filter: TextEdit,
     options: Vec<String>,
     note: String,
     id: u64,
-    show_releases: bool,
-    show_snapshots: bool,
-    show_betas: bool,
-    show_alphas: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +154,6 @@ pub struct State {
     loader_options: Option<TaskSlot<(u64, Result<Vec<String>, String>)>>,
     editor_load: Option<TaskSlot<Result<String, String>>>,
     editor_save: Option<TaskSlot<Result<component_editor::SaveOutcome, String>>>,
-    download_all: Option<TaskSlot<Result<(), String>>>,
 }
 
 fn take<T>(slot: &Option<TaskSlot<T>>) -> Option<T> {
@@ -167,16 +161,9 @@ fn take<T>(slot: &Option<TaskSlot<T>>) -> Option<T> {
 }
 
 impl State {
-    fn finish_customize_check(
-        &mut self,
-        refresh_id: u64,
-        version: &str,
-        reason: Option<String>,
-    ) -> bool {
+    fn finish_customize_check(&mut self, refresh_id: u64, version: &str, reason: Option<String>) -> bool {
         if self.refresh_id != refresh_id
-            || self.pack.as_ref().is_none_or(|pack| {
-                pack.is_custom(MINECRAFT) || pack.version(MINECRAFT) != Some(version)
-            })
+            || self.pack.as_ref().is_none_or(|pack| pack.is_custom(MINECRAFT) || pack.version(MINECRAFT) != Some(version))
         {
             return false;
         }
@@ -196,11 +183,7 @@ fn start_refresh(s: &mut InstanceWin) {
         let Some(inst) = shared.instances.get(&s.instance_id) else {
             return;
         };
-        (
-            inst.root.clone(),
-            shared.paths.clone(),
-            shared.runtime.clone(),
-        )
+        (inst.root.clone(), shared.paths.clone(), shared.runtime.clone())
     };
     let launcher = Launcher::new(paths.clone(), runtime.downloader.clone());
     let blocking = runtime.handle();
@@ -222,11 +205,7 @@ fn start_refresh(s: &mut InstanceWin) {
                     Some((
                         uid.to_owned(),
                         ComponentLabels {
-                            name: patch
-                                .0
-                                .get("name")
-                                .and_then(|name| name.as_str())
-                                .map(str::to_owned),
+                            name: patch.0.get("name").and_then(|name| name.as_str()).map(str::to_owned),
                             subtitle: local_jar_subtitle(uid, &patch.0),
                         },
                     ))
@@ -235,11 +214,7 @@ fn start_refresh(s: &mut InstanceWin) {
             let check_version = (!pack.is_custom(MINECRAFT))
                 .then(|| pack.version(MINECRAFT).map(str::to_owned))
                 .flatten();
-            Ok::<_, std::io::Error>(RefreshPack {
-                pack,
-                labels: names,
-                check_version,
-            })
+            Ok::<_, std::io::Error>(RefreshPack { pack, labels: names, check_version })
         });
         let result = load
             .await
@@ -311,7 +286,9 @@ pub fn poll(s: &mut InstanceWin) {
                     start_refresh(s);
                 }
             }
-            Err(error) => s.version.message = format!("Could not save changes: {error}"),
+            Err(error) => {
+                s.version.message = format!("Could not save changes: {error}")
+            }
         }
         dirty = true;
     }
@@ -337,14 +314,6 @@ pub fn poll(s: &mut InstanceWin) {
             }
             Err(error) => s.version.message = error,
         }
-        dirty = true;
-    }
-    if let Some(result) = take(&s.version.download_all) {
-        s.version.busy = false;
-        s.version.message = match result {
-            Ok(()) => "All component artifacts downloaded.".into(),
-            Err(error) => format!("Could not download all artifacts: {error}"),
-        };
         dirty = true;
     }
     if let Some((id, result)) = take(&s.version.loader_options) {
@@ -422,8 +391,9 @@ fn edit_version(s: &mut InstanceWin, edit: Edit) {
             pack.version(kind.loader(String::new()).uid()).or(Some(""))
         }
         Edit::Add(_) => {
-            note = "Choose a local archive or enter its absolute path. Only add files you trust."
-                .into();
+            note =
+                "Choose a local archive or enter its absolute path. Only add files you trust."
+                    .into();
             Some("")
         }
         Edit::Remove(index) => {
@@ -434,9 +404,7 @@ fn edit_version(s: &mut InstanceWin, edit: Edit) {
             None
         }
         Edit::RemoveLoader => {
-            note =
-                "Remove the current loader from this instance? Installed mods will not be deleted."
-                    .into();
+            note = "Remove the current loader from this instance? Installed mods will not be deleted.".into();
             None
         }
         Edit::Move(..) => return apply_version(s, edit, String::new()),
@@ -449,18 +417,10 @@ fn edit_version(s: &mut InstanceWin, edit: Edit) {
     s.version.dialog = Some(Dialog {
         edit,
         input,
-        filter: TextEdit::new(""),
         options: Vec::new(),
         note,
         id,
-        show_releases: true,
-        show_snapshots: false,
-        show_betas: false,
-        show_alphas: false,
     });
-    if matches!(edit, Edit::Minecraft) {
-        state::Shared::start_manifest_fetch(&s.shared);
-    }
     if let Edit::SetLoader(kind @ (LoaderKind::Fabric | LoaderKind::Quilt)) = edit {
         let client = state::lock(&s.shared).runtime.downloader.client();
         let version = s
@@ -475,8 +435,7 @@ fn edit_version(s: &mut InstanceWin, edit: Edit) {
         s.version.loader_options = Some(slot.clone());
         let handle = s.shared.clone();
         state::lock(&s.shared).runtime.spawn(async move {
-            let result =
-                loaders::loader_versions(&client, &kind.loader(String::new()), &version).await;
+            let result = loaders::loader_versions(&client, &kind.loader(String::new()), &version).await;
             *state::slot_lock(&slot) = Some((id, result));
             state::wake(&handle);
         });
@@ -684,23 +643,17 @@ fn pick_import(
         return;
     }
     if multiple {
-        tx.open_files(
-            options,
-            move |s: &mut InstanceWin, result, _tx| match result {
-                Ok(Some(paths)) => spawn_import(s, kind, paths),
-                Ok(None) => import_cancel(s),
-                Err(error) => import_fail(s, error.to_string()),
-            },
-        );
+        tx.open_files(options, move |s: &mut InstanceWin, result, _tx| match result {
+            Ok(Some(paths)) => spawn_import(s, kind, paths),
+            Ok(None) => import_cancel(s),
+            Err(error) => import_fail(s, error.to_string()),
+        });
     } else {
-        tx.open_file(
-            options,
-            move |s: &mut InstanceWin, result, _tx| match result {
-                Ok(Some(path)) => spawn_import(s, kind, vec![path]),
-                Ok(None) => import_cancel(s),
-                Err(error) => import_fail(s, error.to_string()),
-            },
-        );
+        tx.open_file(options, move |s: &mut InstanceWin, result, _tx| match result {
+            Ok(Some(path)) => spawn_import(s, kind, vec![path]),
+            Ok(None) => import_cancel(s),
+            Err(error) => import_fail(s, error.to_string()),
+        });
     }
 }
 
@@ -755,45 +708,6 @@ fn spawn_import(s: &mut InstanceWin, kind: ComponentFile, files: Vec<PathBuf>) {
     });
 }
 
-/// Re-resolve the launch profile and download every component artifact,
-/// mirroring upstream's bottom-most "Download all" action without launching.
-fn download_all(s: &mut InstanceWin) {
-    if s.version.busy || state::lock(&s.shared).is_running(&s.instance_id) {
-        return;
-    }
-    let Some(pack) = s.version.pack.clone() else {
-        return;
-    };
-    let (paths, instance, runtime) = {
-        let shared = state::lock(&s.shared);
-        let Some(instance) = shared.instances.get(&s.instance_id).cloned() else {
-            return;
-        };
-        (shared.paths.clone(), instance, shared.runtime.clone())
-    };
-    let launcher = Launcher::new(paths.clone(), runtime.downloader.clone());
-    let loader = prism_core::instance::loader_of(&instance);
-    let mut settings = LaunchSettings::for_instance(&instance, &paths);
-    if let Some(version) = pack.version(MINECRAFT) {
-        settings.mc_version = version.to_owned();
-    }
-    let slot = state::task_slot::<Result<(), String>>();
-    s.version.download_all = Some(slot.clone());
-    s.version.busy = true;
-    s.version.message = "Downloading all component artifacts…".into();
-    let handle = s.shared.clone();
-    runtime.spawn(async move {
-        let result = launcher
-            .prepare_instance(&mut settings, loader, |_| {})
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string());
-        *state::slot_lock(&slot) = Some(result);
-        state::wake(&handle);
-    });
-    state::wake(&s.shared);
-}
-
 // -- view --------------------------------------------------------------------
 
 /// A `ui::button` lookalike whose key can be built per row.
@@ -813,14 +727,9 @@ fn button<S: 'static>(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
-        b = b
-            .fill(p.panel)
+        b = b.fill(p.panel)
             .border(1.0, p.border)
             .hover_fill(p.hover)
             .press_fill(p.press)
@@ -848,14 +757,9 @@ fn button_tx<S: 'static>(
         .px(10.0)
         .center()
         .radius(6.0)
-        .child(
-            text(label)
-                .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
-        );
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
-        b = b
-            .fill(p.panel)
+        b = b.fill(p.panel)
             .border(1.0, p.border)
             .hover_fill(p.hover)
             .press_fill(p.press)
@@ -877,136 +781,6 @@ enum RemoveOp {
     Archive(usize),
 }
 
-fn component_icon(uid: &str, custom: bool) -> &'static rune::Icon {
-    if custom || uid.starts_with("custom") {
-        &crate::icons::PACKAGE
-    } else if uid == MINECRAFT {
-        &crate::icons::LAYERS
-    } else {
-        &crate::icons::SPARKLES
-    }
-}
-
-fn selected_card_fill(p: &Palette, accent: rune::Color, selected: bool) -> rune::Color {
-    if selected {
-        p.surface_elevated
-            .mix(accent, if p.dark { 0.16 } else { 0.1 })
-    } else {
-        p.surface_elevated
-    }
-}
-
-/// A full-width capsule action used by this page's command strip. Compared
-/// with the plain upstream strip buttons, these read as compact icon pills
-/// while staying quieter than the two spectral primary actions.
-fn icon_pill_button<S: 'static>(
-    key: impl Into<String>,
-    icon: &'static rune::Icon,
-    label: impl Into<String>,
-    p: &Palette,
-    enabled: bool,
-    danger: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let label = label.into();
-    let accent = if danger { p.danger } else { p.accent };
-    let fg = if !enabled {
-        p.muted_text
-    } else if danger {
-        p.danger
-    } else {
-        p.text
-    };
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .w_full()
-        .h(28.0)
-        .px(10.0)
-        .center_y()
-        .gap(7.0)
-        .radius(999.0)
-        .child(rune::icon(icon, 13.0).color(fg))
-        .child(text(label).font(type_::LABEL).color(fg).truncate());
-    if enabled {
-        b = b
-            .fill(if danger {
-                p.danger.alpha(if p.dark { 0.14 } else { 0.09 })
-            } else {
-                p.surface_elevated
-            })
-            .border(1.0, accent.alpha(if danger { 0.32 } else { 0.2 }))
-            .hover_fill(if danger {
-                p.danger.alpha(if p.dark { 0.2 } else { 0.13 })
-            } else {
-                p.hover
-            })
-            .hover_border(accent.alpha(0.58))
-            .press_fill(p.press)
-            .press_border(accent)
-            .press_scale(0.97)
-            .on_press(on_press);
-    } else {
-        b = b
-            .fill(p.panel.alpha(0.45))
-            .border(1.0, p.border.alpha(0.45));
-    }
-    b
-}
-
-/// `icon_pill_button` variant whose handler receives the frame `Tx`.
-fn icon_pill_button_tx<S: 'static>(
-    key: impl Into<String>,
-    icon: &'static rune::Icon,
-    label: impl Into<String>,
-    p: &Palette,
-    enabled: bool,
-    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let label = label.into();
-    let fg = if enabled { p.text } else { p.muted_text };
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .w_full()
-        .h(28.0)
-        .px(10.0)
-        .center_y()
-        .gap(7.0)
-        .radius(999.0)
-        .child(rune::icon(icon, 13.0).color(fg))
-        .child(text(label).font(type_::LABEL).color(fg).truncate());
-    if enabled {
-        b = b
-            .fill(p.surface_elevated)
-            .border(1.0, p.accent.alpha(0.2))
-            .hover_fill(p.hover)
-            .hover_border(p.accent.alpha(0.58))
-            .press_fill(p.press)
-            .press_border(p.accent)
-            .press_scale(0.97)
-            .on_press_tx(on_press);
-    } else {
-        b = b
-            .fill(p.panel.alpha(0.45))
-            .border(1.0, p.border.alpha(0.45));
-    }
-    b
-}
-
-fn spectral_strip_button<S: 'static>(
-    key: impl Into<String>,
-    icon: &'static rune::Icon,
-    label: impl Into<String>,
-    p: &Palette,
-    enabled: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    ui::spectral_button(key, Some(icon), label, p, enabled, on_press).w_full()
-}
-
 fn component_row(
     key: String,
     uid: &str,
@@ -1018,42 +792,29 @@ fn component_row(
     selected: bool,
     p: &Palette,
 ) -> El {
-    let accent = ui::accent_for_tag(name, p);
     let mut info = col()
         .key(format!("{key}-info"))
         .grow(1.0)
         .min_w(0.0)
-        .gap(3.0)
+        .gap(2.0)
         .child(
             row()
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(
-                    text(name.to_owned())
-                        .font(type_::LABEL)
-                        .color(p.text)
-                        .truncate(),
-                )
-                .children(custom.then(|| ui::pill_badge("custom", p.accent_tertiary, p))),
+                .child(text(name.to_owned()).font(type_::LABEL).color(p.text).truncate())
+                .children(custom.then(|| {
+                    text("custom").font(rune::tok::type_::MONO_CAPTION).color(p.secondary_text)
+                })),
         )
         .child(
-            text(if subtitle.is_empty() {
-                "Provided by Minecraft".to_owned()
-            } else {
-                subtitle.to_owned()
-            })
-            .font(type_::BODY)
-            .color(p.secondary_text)
-            .truncate(),
-        );
-    if let Some(reason) = reason {
-        info = info.child(
-            text(reason.to_owned())
-                .font(type_::MONO_CAPTION)
+            text(if subtitle.is_empty() { "Provided by Minecraft".to_owned() } else { subtitle.to_owned() })
+                .font(type_::BODY)
                 .color(p.secondary_text)
                 .truncate(),
         );
+    if let Some(reason) = reason {
+        info = info.child(text(reason.to_owned()).font(type_::MONO_CAPTION).color(p.secondary_text).truncate());
     }
     let select_uid = uid.to_owned();
     row()
@@ -1062,102 +823,37 @@ fn component_row(
         .label(format!("{name} {version}"))
         .w_full()
         .items_center()
-        .gap(10.0)
-        .px(10.0)
+        .gap(8.0)
+        .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .fill(selected_card_fill(p, accent, selected))
-        .border(
-            1.0,
-            if selected {
-                accent.alpha(0.62)
-            } else {
-                p.border.alpha(0.78)
-            },
-        )
+        .radius(6.0)
+        .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
-        .hover_border(accent.alpha(0.58))
-        .press_scale(0.99)
         .on_press(move |s: &mut InstanceWin| {
             s.version.selected = Some(VersionSelection::Component(select_uid.clone()));
         })
-        .child(rune::el().w(4.0).h(42.0).radius(999.0).fill(accent).shadow(
-            1.0,
-            5.0,
-            accent.alpha(0.3),
-        ))
-        .child(
-            row()
-                .w(32.0)
-                .h(32.0)
-                .center()
-                .radius(9.0)
-                .fill(accent.alpha(if p.dark { 0.16 } else { 0.11 }))
-                .border(1.0, accent.alpha(0.28))
-                .child(rune::icon(component_icon(uid, custom), 15.0).color(accent)),
-        )
         .child(info)
-        .child(ui::pill_badge(version.to_owned(), accent, p))
+        .child(text(version.to_owned()).font(type_::LABEL).color(p.accent))
 }
 
-fn archive_row(
-    key: String,
-    index: usize,
-    kind: ArchiveKind,
-    name: &str,
-    selected: bool,
-    p: &Palette,
-) -> El {
+fn archive_row(key: String, index: usize, name: &str, selected: bool, p: &Palette) -> El {
     let select_name = name.to_owned();
-    let (kind_label, icon) = match kind {
-        ArchiveKind::JarMod => ("jar mod", &crate::icons::PACKAGE),
-        ArchiveKind::Classpath => ("classpath", &crate::icons::LAYERS),
-    };
-    let accent = ui::accent_for_tag(kind_label, p);
     row()
         .key(key)
         .role("button")
         .label(name.to_owned())
         .w_full()
         .items_center()
-        .gap(10.0)
-        .px(10.0)
+        .gap(8.0)
+        .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .fill(selected_card_fill(p, accent, selected))
-        .border(
-            1.0,
-            if selected {
-                accent.alpha(0.62)
-            } else {
-                p.border.alpha(0.78)
-            },
-        )
+        .radius(6.0)
+        .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
-        .hover_border(accent.alpha(0.58))
-        .press_scale(0.99)
         .on_press(move |s: &mut InstanceWin| {
             s.version.selected = Some(VersionSelection::Archive(index, select_name.clone()));
         })
-        .child(
-            row()
-                .w(30.0)
-                .h(30.0)
-                .center()
-                .radius(999.0)
-                .fill(accent.alpha(if p.dark { 0.16 } else { 0.11 }))
-                .border(1.0, accent.alpha(0.28))
-                .child(rune::icon(icon, 14.0).color(accent)),
-        )
-        .child(
-            text(name.to_owned())
-                .font(type_::LABEL)
-                .color(p.text)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(ui::pill_badge(kind_label, accent, p))
+        .child(text(name.to_owned()).font(type_::LABEL).color(p.text).grow(1.0).min_w(0.0).truncate())
 }
 
 pub fn view(s: &InstanceWin, p: &Palette) -> El {
@@ -1168,10 +864,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let (game_root, libraries_dir) = {
         let shared = state::lock(&s.shared);
         (
-            shared
-                .instances
-                .get(&s.instance_id)
-                .map(|inst| inst.game_root()),
+            shared.instances.get(&s.instance_id).map(|inst| inst.game_root()),
             shared.paths.libraries_dir(),
         )
     };
@@ -1234,11 +927,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             }
             Some(VersionSelection::Archive(index, name)) => {
                 let index = *index;
-                if let Some(entry) = pack
-                    .archives()
-                    .get(index)
-                    .filter(|entry| entry.name == *name)
-                {
+                if let Some(entry) = pack.archives().get(index).filter(|entry| entry.name == *name) {
                     remove_op = Some(RemoveOp::Archive(index));
                     let same_kind: Vec<usize> = pack
                         .archives()
@@ -1247,10 +936,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                         .filter(|(_, other)| other.kind == entry.kind)
                         .map(|(position, _)| position)
                         .collect();
-                    let position = same_kind
-                        .iter()
-                        .position(|other| *other == index)
-                        .unwrap_or(0);
+                    let position = same_kind.iter().position(|other| *other == index).unwrap_or(0);
                     if position > 0 {
                         move_up = Some((index, name.clone()));
                     }
@@ -1268,11 +954,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         list = list.child(text("Working…").font(type_::BODY).color(p.secondary_text));
     }
     if !st.message.is_empty() {
-        list = list.child(
-            text(st.message.clone())
-                .font(type_::BODY)
-                .color(p.secondary_text),
-        );
+        list = list.child(text(st.message.clone()).font(type_::BODY).color(p.secondary_text));
     }
 
     if let Some(pack) = st.pack.as_ref() {
@@ -1325,8 +1007,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                     continue;
                 }
             }
-            let selected =
-                st.selected.as_ref() == Some(&VersionSelection::Component(uid.to_owned()));
+            let selected = st.selected.as_ref() == Some(&VersionSelection::Component(uid.to_owned()));
             list = list.child(component_row(
                 format!("component-row-{index}"),
                 uid,
@@ -1346,47 +1027,12 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         // "Add to Minecraft.jar"; upstream has no classpath concept, so the
         // classpath section keeps its inline add button.
         for (kind, title, detail) in [
-            (
-                ArchiveKind::JarMod,
-                "Jar mods",
-                "Later jar mods override earlier ones.",
-            ),
-            (
-                ArchiveKind::Classpath,
-                "Extra classpath",
-                "JARs are appended in the order shown.",
-            ),
+            (ArchiveKind::JarMod, "Jar mods", "Later jar mods override earlier ones."),
+            (ArchiveKind::Classpath, "Extra classpath", "JARs are appended in the order shown."),
         ] {
-            let section_accent = ui::accent_for_tag(title, p);
+            list = list.child(text(title).font(type_::SECTION).color(p.text));
             list = list.child(
-                row()
-                    .key(format!(
-                        "version-archive-section-{}",
-                        match kind {
-                            ArchiveKind::JarMod => "jar-mods",
-                            ArchiveKind::Classpath => "classpath",
-                        }
-                    ))
-                    .w_full()
-                    .gap(8.0)
-                    .center_y()
-                    .child(ui::icon_pill_badge(
-                        match kind {
-                            ArchiveKind::JarMod => &crate::icons::PACKAGE,
-                            ArchiveKind::Classpath => &crate::icons::LAYERS,
-                        },
-                        title,
-                        section_accent,
-                        p,
-                    ))
-                    .child(
-                        text(detail)
-                            .font(type_::BODY)
-                            .color(p.secondary_text)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate(),
-                    ),
+                text(detail).font(type_::BODY).color(p.secondary_text),
             );
             if kind == ArchiveKind::Classpath {
                 list = list.child(button(
@@ -1412,7 +1058,6 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 list = list.child(archive_row(
                     format!("archive-row-{index}"),
                     index,
-                    kind,
                     &entry.name,
                     selected,
                     p,
@@ -1432,114 +1077,54 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     let can_reload = !(st.busy || st.dialog.is_some());
 
     let mut strip_top: Vec<El> = Vec::new();
-    strip_top.push(spectral_strip_button(
-        "version-change",
-        &crate::icons::REPLACE,
-        "Change Version",
-        p,
-        can_change,
-        move |s: &mut InstanceWin| {
-            if let Some(edit) = change_edit {
-                edit_version(s, edit);
-            }
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "version-move-up",
-        &crate::icons::ARROW_UP,
-        "Move Up",
-        p,
-        can_up,
-        false,
-        move |s: &mut InstanceWin| {
-            if let Some((index, name)) = move_up.clone() {
-                apply_version(s, Edit::Move(index, -1), String::new());
-                // Keep the moved archive selected so repeated clicks keep moving it.
-                s.version.selected = Some(VersionSelection::Archive(index - 1, name));
-            }
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "version-move-down",
-        &crate::icons::ARROW_DOWN,
-        "Move Down",
-        p,
-        can_down,
-        false,
-        move |s: &mut InstanceWin| {
-            if let Some((index, name)) = move_down.clone() {
-                apply_version(s, Edit::Move(index, 1), String::new());
-                s.version.selected = Some(VersionSelection::Archive(index + 1, name));
-            }
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "version-remove",
-        &crate::icons::TRASH,
-        "Remove",
-        p,
-        can_remove,
-        true,
-        move |s: &mut InstanceWin| match remove_op.clone() {
+    strip_top.push(ui::icon_strip_button("version-change", &crate::icons::REPLACE, "Change Version", p, can_change, move |s: &mut InstanceWin| {
+        if let Some(edit) = change_edit {
+            edit_version(s, edit);
+        }
+    }));
+    strip_top.push(ui::icon_strip_button("version-move-up", &crate::icons::ARROW_UP, "Move Up", p, can_up, move |s: &mut InstanceWin| {
+        if let Some((index, name)) = move_up.clone() {
+            apply_version(s, Edit::Move(index, -1), String::new());
+            // Keep the moved archive selected so repeated clicks keep moving it.
+            s.version.selected = Some(VersionSelection::Archive(index - 1, name));
+        }
+    }));
+    strip_top.push(ui::icon_strip_button("version-move-down", &crate::icons::ARROW_DOWN, "Move Down", p, can_down, move |s: &mut InstanceWin| {
+        if let Some((index, name)) = move_down.clone() {
+            apply_version(s, Edit::Move(index, 1), String::new());
+            s.version.selected = Some(VersionSelection::Archive(index + 1, name));
+        }
+    }));
+    strip_top.push(ui::icon_strip_button("version-remove", &crate::icons::TRASH, "Remove", p, can_remove, move |s: &mut InstanceWin| {
+        match remove_op.clone() {
             Some(RemoveOp::Loader) => edit_version(s, Edit::RemoveLoader),
             Some(RemoveOp::Component(uid)) => component_action(s, uid, ComponentAction::Remove),
             Some(RemoveOp::Archive(index)) => edit_version(s, Edit::Remove(index)),
             None => {}
-        },
-    ));
+        }
+    }));
     strip_top.push(ui::strip_separator(p));
-    strip_top.push(icon_pill_button(
-        "version-customize",
-        &crate::icons::SETTINGS,
-        "Customize",
-        p,
-        can_customize,
-        false,
-        move |s: &mut InstanceWin| {
-            if let Some(uid) = customize_uid.clone() {
-                component_action(s, uid, ComponentAction::Customize);
-            }
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "version-edit",
-        &crate::icons::PENCIL,
-        "Edit",
-        p,
-        can_edit,
-        false,
-        move |s: &mut InstanceWin| {
-            if let Some(uid) = edit_uid.clone() {
-                component_editor::open(s, Some(uid));
-            }
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "version-revert",
-        &crate::icons::UNDO,
-        "Revert",
-        p,
-        can_revert,
-        false,
-        move |s: &mut InstanceWin| {
-            if let Some(uid) = revert_uid.clone() {
-                component_action(s, uid, ComponentAction::Revert);
-            }
-        },
-    ));
+    strip_top.push(ui::icon_strip_button("version-customize", &crate::icons::SETTINGS, "Customize", p, can_customize, move |s: &mut InstanceWin| {
+        if let Some(uid) = customize_uid.clone() {
+            component_action(s, uid, ComponentAction::Customize);
+        }
+    }));
+    strip_top.push(ui::icon_strip_button("version-edit", &crate::icons::PENCIL, "Edit", p, can_edit, move |s: &mut InstanceWin| {
+        if let Some(uid) = edit_uid.clone() {
+            component_editor::open(s, Some(uid));
+        }
+    }));
+    strip_top.push(ui::icon_strip_button("version-revert", &crate::icons::UNDO, "Revert", p, can_revert, move |s: &mut InstanceWin| {
+        if let Some(uid) = revert_uid.clone() {
+            component_action(s, uid, ComponentAction::Revert);
+        }
+    }));
     strip_top.push(ui::strip_separator(p));
     // Upstream folds the loaders under a single "Install Loader" action; the
     // port keeps the four per-loader dialogs behind an expander row.
-    strip_top.push(spectral_strip_button(
-        "install-loader",
-        &crate::icons::DOWNLOAD,
-        "Install Loader",
-        p,
-        !blocked,
-        |s: &mut InstanceWin| {
-            s.version.loaders_expanded = !s.version.loaders_expanded;
-        },
-    ));
+    strip_top.push(ui::icon_strip_button("install-loader", &crate::icons::DOWNLOAD, "Install Loader", p, !blocked, |s: &mut InstanceWin| {
+        s.version.loaders_expanded = !s.version.loaders_expanded;
+    }));
     if st.loaders_expanded {
         for (kind, key) in [
             (LoaderKind::Fabric, "version-fabric"),
@@ -1547,150 +1132,83 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
             (LoaderKind::Forge, "version-forge"),
             (LoaderKind::NeoForge, "version-neoforge"),
         ] {
-            strip_top.push(icon_pill_button(
-                key,
-                &crate::icons::PUZZLE,
-                kind.name(),
-                p,
-                !blocked,
-                false,
-                move |s: &mut InstanceWin| edit_version(s, Edit::SetLoader(kind)),
-            ));
+            strip_top.push(ui::strip_button(key, kind.name(), p, !blocked, move |s: &mut InstanceWin| {
+                edit_version(s, Edit::SetLoader(kind))
+            }));
         }
     }
-    strip_top.push(icon_pill_button(
-        "version-add-mcjar",
-        &crate::icons::PLUS,
-        "Add to Minecraft.jar",
-        p,
-        !blocked,
-        false,
-        |s: &mut InstanceWin| edit_version(s, Edit::Add(ArchiveKind::JarMod)),
-    ));
+    strip_top.push(ui::icon_strip_button("version-add-mcjar", &crate::icons::PLUS, "Add to Minecraft.jar", p, !blocked, |s: &mut InstanceWin| {
+        edit_version(s, Edit::Add(ArchiveKind::JarMod))
+    }));
     // RUNE-PORT: legacy used GPUI's `prompt_for_paths`; Rune file dialogs go
     // through `tx.open_files`/`tx.open_file` and need the `native-file-dialog`
     // feature for a real picker — without it the answer callback reports an
     // error into `message`.
-    strip_top.push(icon_pill_button_tx(
-        "component-client",
-        &crate::icons::REPLACE,
-        "Replace jar",
-        p,
-        !blocked,
-        |s: &mut InstanceWin, tx: &mut rune::Tx| {
-            pick_import(
-                s,
-                ComponentFile::ClientJar,
-                rune::FileDialogOptions {
-                    title: "Replace Minecraft.jar — select a trusted JAR".into(),
-                    ..Default::default()
-                }
-                .filter("JAR", &["jar"]),
-                false,
-                tx,
-            )
-        },
-    ));
-    strip_top.push(icon_pill_button_tx(
-        "component-agents",
-        &crate::icons::PLUS,
-        "Add Agents",
-        p,
-        !blocked,
-        |s: &mut InstanceWin, tx: &mut rune::Tx| {
-            pick_import(
-                s,
-                ComponentFile::Agent,
-                rune::FileDialogOptions {
-                    title: "Add trusted Java agents".into(),
-                    ..Default::default()
-                }
-                .filter("JAR", &["jar"]),
-                true,
-                tx,
-            )
-        },
-    ));
-    strip_top.push(icon_pill_button(
-        "component-empty",
-        &crate::icons::PLUS,
-        "Add Empty",
-        p,
-        !blocked,
-        false,
-        |s: &mut InstanceWin| component_editor::open(s, None),
-    ));
-    strip_top.push(icon_pill_button_tx(
-        "component-import",
-        &crate::icons::DOWNLOAD,
-        "Import Components",
-        p,
-        !blocked,
-        |s: &mut InstanceWin, tx: &mut rune::Tx| {
-            pick_import(
-                s,
-                ComponentFile::Json,
-                rune::FileDialogOptions {
-                    title: "Import component JSON files".into(),
-                    ..Default::default()
-                }
-                .filter("Component JSON", &["json"]),
-                true,
-                tx,
-            )
-        },
-    ));
+    strip_top.push(ui::icon_strip_button_tx("component-client", &crate::icons::REPLACE, "Replace Minecraft.jar", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::ClientJar,
+            rune::FileDialogOptions {
+                title: "Replace Minecraft.jar — select a trusted JAR".into(),
+                ..Default::default()
+            }
+            .filter("JAR", &["jar"]),
+            false,
+            tx,
+        )
+    }));
+    strip_top.push(ui::icon_strip_button_tx("component-agents", &crate::icons::PLUS, "Add Agents", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::Agent,
+            rune::FileDialogOptions {
+                title: "Add trusted Java agents".into(),
+                ..Default::default()
+            }
+            .filter("JAR", &["jar"]),
+            true,
+            tx,
+        )
+    }));
+    strip_top.push(ui::icon_strip_button("component-empty", &crate::icons::PLUS, "Add Empty", p, !blocked, |s: &mut InstanceWin| {
+        component_editor::open(s, None)
+    }));
+    strip_top.push(ui::icon_strip_button_tx("component-import", &crate::icons::DOWNLOAD, "Import Components", p, !blocked, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        pick_import(
+            s,
+            ComponentFile::Json,
+            rune::FileDialogOptions {
+                title: "Import component JSON files".into(),
+                ..Default::default()
+            }
+            .filter("Component JSON", &["json"]),
+            true,
+            tx,
+        )
+    }));
     strip_top.push(ui::strip_separator(p));
     let minecraft_root = game_root.clone();
-    strip_top.push(icon_pill_button_tx(
-        "open-minecraft",
-        &crate::icons::FOLDER_OPEN,
-        "Open .minecraft",
-        p,
-        game_root.is_some(),
-        move |s: &mut InstanceWin, tx: &mut rune::Tx| {
-            if let Some(root) = minecraft_root.clone() {
-                if let Err(error) = tx.open_path(&root) {
-                    s.version.message = format!("Could not open {}: {error}", root.display());
-                }
+    strip_top.push(ui::icon_strip_button_tx("open-minecraft", &crate::icons::FOLDER_OPEN, "Open .minecraft", p, game_root.is_some(), move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        if let Some(root) = minecraft_root.clone() {
+            if let Err(error) = tx.open_path(&root) {
+                s.version.message = format!("Could not open {}: {error}", root.display());
             }
-        },
-    ));
-    strip_top.push(icon_pill_button_tx(
-        "open-libraries",
-        &crate::icons::FOLDER_OPEN,
-        "Open libraries",
-        p,
-        true,
-        move |s: &mut InstanceWin, tx: &mut rune::Tx| {
-            if let Err(error) = tx.open_path(&libraries_dir) {
-                s.version.message = format!("Could not open {}: {error}", libraries_dir.display());
-            }
-        },
-    ));
+        }
+    }));
+    strip_top.push(ui::icon_strip_button_tx("open-libraries", &crate::icons::FOLDER_OPEN, "Open libraries", p, true, move |s: &mut InstanceWin, tx: &mut rune::Tx| {
+        if let Err(error) = tx.open_path(&libraries_dir) {
+            s.version.message = format!("Could not open {}: {error}", libraries_dir.display());
+        }
+    }));
 
+    // RUNE-PORT: upstream's bottom-most "Download all" re-downloads every
+    // component artifact; prism-core has no equivalent operation, so the
+    // strip ends at Reload.
     let strip_bottom: Vec<El> = vec![
-        icon_pill_button(
-            "version-download-all",
-            &crate::icons::DOWNLOAD,
-            "Download All",
-            p,
-            !blocked,
-            false,
-            |s: &mut InstanceWin| download_all(s),
-        ),
-        icon_pill_button(
-            "version-refresh",
-            &crate::icons::REFRESH,
-            "Reload",
-            p,
-            can_reload,
-            false,
-            |s: &mut InstanceWin| {
-                s.version.message.clear();
-                start_refresh(s);
-            },
-        ),
+        ui::icon_strip_button("version-refresh", &crate::icons::REFRESH, "Reload", p, can_reload, |s: &mut InstanceWin| {
+            s.version.message.clear();
+            start_refresh(s);
+        }),
     ];
 
     let central = col()
@@ -1708,18 +1226,9 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
                 .center_y()
                 .fill(p.panel)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-                .child(
-                    text("Installed components and launch archives")
-                        .font(type_::TITLE)
-                        .color(p.text),
-                ),
+                .child(text("Installed components and launch archives").font(type_::TITLE).color(p.text)),
         )
-        .child(
-            list.scroll(ScrollSpec::default())
-                .grow(1.0)
-                .min_h(0.0)
-                .w_full(),
-        )
+        .child(list.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0).w_full())
         .child(
             row()
                 .key("version-filter-row")
@@ -1748,12 +1257,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
         .min_h(0.0)
         .fill(p.window)
         .child(central)
-        .child(ui::action_strip(
-            "version-strip",
-            p,
-            strip_top,
-            strip_bottom,
-        ));
+        .child(ui::action_strip("version-strip", p, strip_top, strip_bottom));
 
     let mut layer = Vec::new();
     if let Some(dialog) = st.dialog.as_ref() {
@@ -1766,162 +1270,15 @@ pub fn view(s: &InstanceWin, p: &Palette) -> El {
     rune_kit::root(body, layer)
 }
 
-fn version_channel_allowed(dialog: &Dialog, version_type: &str) -> bool {
-    match version_type {
-        "release" => dialog.show_releases,
-        "snapshot" => dialog.show_snapshots,
-        "old_beta" | "beta" => dialog.show_betas,
-        "old_alpha" | "alpha" => dialog.show_alphas,
-        _ => false,
-    }
-}
-
-fn version_channel_label(version_type: &str) -> &'static str {
-    match version_type {
-        "release" => "release",
-        "snapshot" => "snapshot",
-        "old_beta" | "beta" => "beta",
-        "old_alpha" | "alpha" => "alpha",
-        _ => "other",
-    }
-}
-
-fn version_channel_tint(version_type: &str, p: &Palette) -> rune::Color {
-    match version_channel_label(version_type) {
-        "release" => p.success,
-        "snapshot" => p.accent_secondary,
-        "beta" => p.warning,
-        "alpha" => p.danger,
-        _ => p.accent,
-    }
-}
-
-fn version_option_row<S: 'static>(
-    key: String,
-    version: &str,
-    channel: Option<&str>,
-    selected: bool,
-    p: &Palette,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let accent = channel
-        .map(|kind| version_channel_tint(kind, p))
-        .unwrap_or(p.accent);
-    row()
-        .key(key)
-        .role("button")
-        .label(version.to_owned())
-        .w_full()
-        .h(30.0)
-        .px(9.0)
-        .gap(8.0)
-        .center_y()
-        .radius(8.0)
-        .fill(if selected {
-            p.surface_elevated
-                .mix(accent, if p.dark { 0.18 } else { 0.1 })
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .border(
-            1.0,
-            if selected {
-                accent.alpha(0.55)
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
-        .hover_fill(p.hover)
-        .hover_border(accent.alpha(0.38))
-        .press_scale(0.99)
-        .on_press(on_press)
-        .child(
-            text(version.to_owned())
-                .font(type_::LABEL)
-                .color(p.text)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .children(channel.map(|kind| {
-            ui::pill_badge(
-                version_channel_label(kind),
-                version_channel_tint(kind, p),
-                p,
-            )
-        }))
-        .children(selected.then(|| rune::icon(&crate::icons::CHECK, 13.0).color(accent)))
-}
-
-fn dialog_filter_chip(
-    key: &'static str,
-    label: &'static str,
-    active: bool,
-    field: fn(&mut Dialog) -> &mut bool,
-    p: &Palette,
-) -> El {
-    ui::nav_pill(
-        key,
-        &crate::icons::CHECK,
-        label,
-        active,
-        p,
-        move |s: &mut InstanceWin| {
-            if let Some(dialog) = s.version.dialog.as_mut() {
-                let active = field(dialog);
-                *active = !*active;
-            }
-        },
-    )
-}
-
-fn version_dialog(s: &InstanceWin, dialog: &Dialog, p: &Palette) -> El {
+fn version_dialog(_s: &InstanceWin, dialog: &Dialog, p: &Palette) -> El {
     let edit = dialog.edit;
     let has_input = !matches!(edit, Edit::Remove(_) | Edit::RemoveLoader);
-    let minecraft_picker = matches!(edit, Edit::Minecraft);
-    let accent = if minecraft_picker {
-        ui::accent_for_tag("minecraft", p)
-    } else {
-        p.accent
-    };
-    let mut content = col().key("version-dialog").gap(12.0).child(
-        row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(
-                row()
-                    .w(34.0)
-                    .h(34.0)
-                    .center()
-                    .radius(10.0)
-                    .fill(accent.alpha(if p.dark { 0.17 } else { 0.11 }))
-                    .border(1.0, accent.alpha(0.3))
-                    .child(rune::icon(&crate::icons::LAYERS, 16.0).color(accent)),
-            )
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(text(edit.title()).font(type_::TITLE).color(p.text))
-                    .child(
-                        text(if minecraft_picker {
-                            "Pick a Minecraft release or type an exact version."
-                        } else {
-                            "Pick a suggestion or type an exact value."
-                        })
-                        .font(type_::BODY)
-                        .color(p.secondary_text),
-                    ),
-            ),
-    );
+    let mut content = col()
+        .key("version-dialog")
+        .gap(12.0)
+        .child(text(edit.title()).font(type_::TITLE).color(p.text));
     if !dialog.note.is_empty() {
-        content = content.child(
-            text(dialog.note.clone())
-                .font(type_::BODY)
-                .color(p.secondary_text),
-        );
+        content = content.child(text(dialog.note.clone()).font(type_::BODY).color(p.secondary_text));
     }
     if has_input {
         content = content.child(
@@ -1929,267 +1286,85 @@ fn version_dialog(s: &InstanceWin, dialog: &Dialog, p: &Palette) -> El {
                 .key("version-input")
                 .single_line()
                 .w_full()
-                .h(32.0)
-                .px(8.0)
-                .fill(p.base)
+                .h(30.0)
+                .px(6.0)
                 .border(1.0, p.border)
-                .radius(8.0)
+                .radius(6.0)
                 .on_edit(|s: &mut InstanceWin| match s.version.dialog.as_mut() {
                     Some(dialog) => &mut dialog.input,
                     None => unreachable!(),
                 }),
         );
     }
-
-    if minecraft_picker {
+    if !dialog.options.is_empty() {
         content = content.child(
             row()
-                .key("version-channel-chips")
                 .w_full()
                 .flex_wrap()
-                .gap(6.0)
-                .child(dialog_filter_chip(
-                    "version-filter-releases",
-                    "Releases",
-                    dialog.show_releases,
-                    |dialog| &mut dialog.show_releases,
-                    p,
-                ))
-                .child(dialog_filter_chip(
-                    "version-filter-snapshots",
-                    "Snapshots",
-                    dialog.show_snapshots,
-                    |dialog| &mut dialog.show_snapshots,
-                    p,
-                ))
-                .child(dialog_filter_chip(
-                    "version-filter-betas",
-                    "Betas",
-                    dialog.show_betas,
-                    |dialog| &mut dialog.show_betas,
-                    p,
-                ))
-                .child(dialog_filter_chip(
-                    "version-filter-alphas",
-                    "Alphas",
-                    dialog.show_alphas,
-                    |dialog| &mut dialog.show_alphas,
-                    p,
-                )),
-        );
-        content = content.child(
-            text_input(&dialog.filter, type_::BODY)
-                .key("version-picker-filter")
-                .single_line()
-                .w_full()
-                .h(28.0)
-                .px(8.0)
-                .fill(p.base)
-                .border(1.0, p.border)
-                .radius(8.0)
-                .placeholder("Search versions…", p.muted_text)
-                .on_edit(|s: &mut InstanceWin| match s.version.dialog.as_mut() {
-                    Some(dialog) => &mut dialog.filter,
-                    None => unreachable!(),
-                }),
+                .gap(4.0)
+                .children(dialog.options.iter().enumerate().map(|(index, option)| {
+                    let option = option.clone();
+                    button(
+                        format!("version-option-{index}"),
+                        option.clone(),
+                        p,
+                        true,
+                        move |s: &mut InstanceWin| apply_version(s, edit, option.clone()),
+                    )
+                })),
         );
     }
-
-    let mut picker_rows = col().key("version-option-rows").w_full().gap(3.0);
-    let mut row_count = 0usize;
-    let mut empty_message = None;
-    if minecraft_picker {
-        let (loading, versions) = {
-            let shared = state::lock(&s.shared);
-            (
-                shared.manifest_loading,
-                shared
-                    .manifest
-                    .as_ref()
-                    .map(|manifest| {
-                        manifest
-                            .versions
-                            .iter()
-                            .map(|version| (version.id.clone(), version.version_type.clone()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
-            )
-        };
-        let query = dialog.filter.text.trim().to_lowercase();
-        for (version, version_type) in versions
-            .into_iter()
-            .filter(|(version, version_type)| {
-                (query.is_empty() || version.to_lowercase().contains(&query))
-                    && version_channel_allowed(dialog, version_type)
-            })
-            .take(100)
-        {
-            row_count += 1;
-            let selected = dialog.input.text.trim() == version;
-            let dialog_id = dialog.id;
-            let value = version.clone();
-            picker_rows = picker_rows.child(version_option_row(
-                format!("version-option-mc-{version}"),
-                &version,
-                Some(&version_type),
-                selected,
-                p,
-                move |s: &mut InstanceWin| {
-                    if let Some(dialog) = s
-                        .version
-                        .dialog
-                        .as_mut()
-                        .filter(|dialog| dialog.id == dialog_id)
-                    {
-                        dialog.input.replace_text(value.clone());
-                    }
-                },
-            ));
-        }
-        if row_count == 0 {
-            empty_message = Some(if loading {
-                "Loading Minecraft versions…"
-            } else {
-                "No versions match the selected filters."
-            });
-        }
-    } else {
-        for (index, version) in dialog.options.iter().enumerate() {
-            row_count += 1;
-            let selected = dialog.input.text.trim() == version;
-            let dialog_id = dialog.id;
-            let value = version.clone();
-            picker_rows = picker_rows.child(version_option_row(
-                format!("version-option-{index}"),
-                version,
-                None,
-                selected,
-                p,
-                move |s: &mut InstanceWin| {
-                    if let Some(dialog) = s
-                        .version
-                        .dialog
-                        .as_mut()
-                        .filter(|dialog| dialog.id == dialog_id)
-                    {
-                        dialog.input.replace_text(value.clone());
-                    }
-                },
-            ));
-        }
-    }
-    if row_count > 0 || empty_message.is_some() {
-        if let Some(message) = empty_message {
-            picker_rows = picker_rows.child(
-                text(message)
-                    .font(type_::BODY)
-                    .color(p.secondary_text)
-                    .padding(8.0),
-            );
-        }
-        content = content.child(
-            col()
-                .key("version-option-panel")
-                .w_full()
-                .h(if minecraft_picker { 210.0 } else { 168.0 })
-                .fill(p.base)
-                .border(1.0, p.border)
-                .radius(10.0)
-                .padding(4.0)
-                .scroll(ScrollSpec::default())
-                .child(picker_rows),
-        );
-    }
-
     let mut buttons = row().w_full().gap(8.0).justify_end();
     if matches!(edit, Edit::Add(_)) {
-        buttons = buttons.child(button_tx(
-            "version-browse",
-            "Browse…",
+        buttons = buttons.child(button_tx("version-browse", "Browse…", p, true, |s: &mut InstanceWin, tx: &mut rune::Tx| {
+            let Some((id, edit)) = s.version.dialog.as_ref().map(|d| (d.id, d.edit)) else {
+                return;
+            };
+            // RUNE-PORT: `tx.open_file` needs `native-file-dialog` for a real
+            // picker; without it the callback reports an error.
+            tx.open_file(
+                rune::FileDialogOptions {
+                    title: "Select archive".into(),
+                    ..Default::default()
+                }
+                .filter("Archive", &["jar", "zip"]),
+                move |s: &mut InstanceWin, result, _tx| match result {
+                    Ok(Some(path)) => {
+                        if s.version.dialog.as_ref().map(|d| d.id) == Some(id) {
+                            apply_version(s, edit, path.to_string_lossy().into_owned());
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => s.version.message = error.to_string(),
+                },
+            );
+        }));
+    }
+    buttons = buttons
+        .child(button("version-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
+            s.version.dialog = None;
+        }))
+        .child(button(
+            "version-save",
+            match edit {
+                Edit::Remove(_) | Edit::RemoveLoader => "Remove",
+                Edit::Add(_) => "Add",
+                _ => "Save",
+            },
             p,
             true,
-            |s: &mut InstanceWin, tx: &mut rune::Tx| {
-                let Some((id, edit)) = s.version.dialog.as_ref().map(|d| (d.id, d.edit)) else {
-                    return;
-                };
-                // RUNE-PORT: `tx.open_file` needs `native-file-dialog` for a real
-                // picker; without it the callback reports an error.
-                tx.open_file(
-                    rune::FileDialogOptions {
-                        title: "Select archive".into(),
-                        ..Default::default()
-                    }
-                    .filter("Archive", &["jar", "zip"]),
-                    move |s: &mut InstanceWin, result, _tx| match result {
-                        Ok(Some(path)) => {
-                            if s.version.dialog.as_ref().map(|d| d.id) == Some(id) {
-                                apply_version(s, edit, path.to_string_lossy().into_owned());
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(error) => s.version.message = error.to_string(),
-                    },
-                );
+            move |s: &mut InstanceWin| {
+                let text = s
+                    .version
+                    .dialog
+                    .as_ref()
+                    .map(|dialog| dialog.input.text.clone())
+                    .unwrap_or_default();
+                apply_version(s, edit, text);
             },
         ));
-    }
-    buttons = buttons.child(button(
-        "version-cancel",
-        "Cancel",
-        p,
-        true,
-        |s: &mut InstanceWin| {
-            s.version.dialog = None;
-        },
-    ));
-    let destructive = matches!(edit, Edit::Remove(_) | Edit::RemoveLoader);
-    let confirm_label = match edit {
-        Edit::Remove(_) | Edit::RemoveLoader => "Remove",
-        Edit::Add(_) => "Add",
-        _ => "Save",
-    };
-    let confirm = if destructive {
-        ui::danger_button(
-            "version-save",
-            Some(&crate::icons::TRASH),
-            confirm_label,
-            p,
-            true,
-            move |s: &mut InstanceWin| {
-                let text = s
-                    .version
-                    .dialog
-                    .as_ref()
-                    .map(|dialog| dialog.input.text.clone())
-                    .unwrap_or_default();
-                apply_version(s, edit, text);
-            },
-        )
-    } else {
-        ui::spectral_button(
-            "version-save",
-            Some(if matches!(edit, Edit::Add(_)) {
-                &crate::icons::PLUS
-            } else {
-                &crate::icons::CHECK
-            }),
-            confirm_label,
-            p,
-            true,
-            move |s: &mut InstanceWin| {
-                let text = s
-                    .version
-                    .dialog
-                    .as_ref()
-                    .map(|dialog| dialog.input.text.clone())
-                    .unwrap_or_default();
-                apply_version(s, edit, text);
-            },
-        )
-    };
-    content = content.child(buttons.child(confirm));
-    ui::modal_backdrop::<InstanceWin>(content, p, 470.0, |s: &mut InstanceWin| {
+    content = content.child(buttons);
+    ui::modal_backdrop::<InstanceWin>(content, p, 410.0, |s: &mut InstanceWin| {
         s.version.dialog = None;
     })
 }
@@ -2199,15 +1374,7 @@ fn component_confirmation(action: ComponentAction, p: &Palette) -> El {
     let content = col()
         .key("component-confirm")
         .gap(12.0)
-        .child(
-            text(if revert {
-                "Revert component?"
-            } else {
-                "Remove component?"
-            })
-            .font(type_::TITLE)
-            .color(p.text),
-        )
+        .child(text(if revert { "Revert component?" } else { "Remove component?" }).font(type_::TITLE).color(p.text))
         .child(
             text(if revert {
                 "This permanently deletes the local patch and restores the metadata component."
@@ -2222,22 +1389,11 @@ fn component_confirmation(action: ComponentAction, p: &Palette) -> El {
                 .w_full()
                 .gap(8.0)
                 .justify_end()
+                .child(button("component-confirm-cancel", "Cancel", p, true, |s: &mut InstanceWin| {
+                    s.version.confirmation = None;
+                }))
                 .child(button(
-                    "component-confirm-cancel",
-                    "Cancel",
-                    p,
-                    true,
-                    |s: &mut InstanceWin| {
-                        s.version.confirmation = None;
-                    },
-                ))
-                .child(ui::danger_button(
                     "component-confirm-apply",
-                    Some(if revert {
-                        &crate::icons::UNDO
-                    } else {
-                        &crate::icons::TRASH
-                    }),
                     if revert { "Revert" } else { "Remove" },
                     p,
                     true,
@@ -2271,14 +1427,9 @@ fn local_jar_subtitle(uid: &str, document: &serde_json::Value) -> Option<String>
     } else {
         return None;
     };
-    let name = ["MMC-displayname", "MMC-filename"]
-        .into_iter()
-        .find_map(|key| {
-            artifact
-                .get(key)?
-                .as_str()
-                .filter(|name| !name.trim().is_empty())
-        })?;
+    let name = ["MMC-displayname", "MMC-filename"].into_iter().find_map(|key| {
+        artifact.get(key)?.as_str().filter(|name| !name.trim().is_empty())
+    })?;
     Some(if name.to_ascii_lowercase().ends_with(".jar") {
         name.to_owned()
     } else {

@@ -1,12 +1,8 @@
 use prism_core::horizon::HorizonLauncher;
-use prism_core::launch::{LaunchSettings, Launcher};
 use prism_core::sunrise::SunriseLauncher;
+use prism_core::launch::{LaunchSettings, Launcher};
 use prism_core::{AccountList, Instance, InstanceKind, InstanceList, Paths};
-use std::{
-    error::Error,
-    io,
-    process::{Child, Command, Stdio},
-};
+use std::{error::Error, io, process::{Child, Command, Stdio}};
 
 pub fn launch(
     id: &str,
@@ -36,8 +32,9 @@ pub fn launch(
         println!("Launching Horizon instance {:?}", instance.name);
         let settings = prism_core::settings::Settings::load(&paths.global_config());
         let (child, current_home) =
-            HorizonLauncher::from_settings(&settings)
-                .play_with(id, *token, |command| spawn_attached(command, &lock))?;
+            HorizonLauncher::from_settings(&settings).play_with(id, *token, |command| {
+                spawn_attached(command, &lock)
+            })?;
         if *home != current_home {
             if let Some(mut stored) = Instance::load(&instance.root) {
                 if matches!(&stored.kind, InstanceKind::Horizon { id: stored_id, token: stored_token, .. } if stored_id == id && stored_token == token)
@@ -58,8 +55,9 @@ pub fn launch(
         println!("Launching Sunrise instance {:?}", instance.name);
         let settings = prism_core::settings::Settings::load(&paths.global_config());
         let (child, current_home) =
-            SunriseLauncher::from_settings(&settings)
-                .play_with(id, *token, |command| spawn_attached(command, &lock))?;
+            SunriseLauncher::from_settings(&settings).play_with(id, *token, |command| {
+                spawn_attached(command, &lock)
+            })?;
         if *home != current_home {
             if let Some(mut stored) = Instance::load(&instance.root) {
                 if matches!(&stored.kind, InstanceKind::Sunrise { id: stored_id, token: stored_token, .. } if stored_id == id && stored_token == token)

@@ -148,22 +148,18 @@ impl LaunchProfile {
     }
 
     pub fn lwjgl_family(&self) -> Option<&'static str> {
-        self.libraries
-            .iter()
-            .find_map(|lib| match lib.spec.split(':').next() {
-                Some("org.lwjgl") => Some(crate::version_components::LWJGL3),
-                Some("org.lwjgl.lwjgl") => Some(crate::version_components::LWJGL),
-                _ => None,
-            })
+        self.libraries.iter().find_map(|lib| match lib.spec.split(':').next() {
+            Some("org.lwjgl") => Some(crate::version_components::LWJGL3),
+            Some("org.lwjgl.lwjgl") => Some(crate::version_components::LWJGL),
+            _ => None,
+        })
     }
 
     pub fn apply_lwjgl(&mut self, replacement: &VersionData) -> std::io::Result<()> {
         let old_family = self.lwjgl_family();
         let replacement = Self::from_version(replacement, meta::prism_rules_allow);
         if old_family.is_none() || replacement.lwjgl_family() != old_family {
-            return Err(std::io::Error::other(
-                "LWJGL metadata does not match the game's LWJGL family or platform.",
-            ));
+            return Err(std::io::Error::other("LWJGL metadata does not match the game's LWJGL family or platform."));
         }
         let replaced = |library: &ResolvedLibrary| {
             let group = library.spec.split(':').next().unwrap_or_default();
@@ -179,8 +175,7 @@ impl LaunchProfile {
     }
 
     pub fn is_legacy(&self) -> bool {
-        self.legacy_arguments.is_some()
-            || self.main_class.contains("minecraft.server.MinecraftServer")
+        self.legacy_arguments.is_some() || self.main_class.contains("minecraft.server.MinecraftServer")
     }
 
     pub fn apply_minecraft(&mut self, data: &VersionData) {
@@ -198,17 +193,11 @@ impl LaunchProfile {
     }
 
     pub(crate) fn arguments_mut(&mut self) -> &mut meta::Arguments {
-        self.modern_arguments
-            .get_or_insert_with(|| meta::Arguments {
-                game: self
-                    .legacy_arguments
-                    .as_deref()
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .map(|arg| meta::ArgValue::Str(arg.into()))
-                    .collect(),
-                ..Default::default()
-            })
+        self.modern_arguments.get_or_insert_with(|| meta::Arguments {
+            game: self.legacy_arguments.as_deref().unwrap_or_default()
+                .split_whitespace().map(|arg| meta::ArgValue::Str(arg.into())).collect(),
+            ..Default::default()
+        })
     }
 
     /// Overlay a loader profile: its main
@@ -228,8 +217,7 @@ impl LaunchProfile {
             let base = self.arguments_mut();
             base.jvm.extend(loader_args.jvm.iter().cloned());
             base.game.extend(loader_args.game.iter().cloned());
-            base.default_user_jvm
-                .extend(loader_args.default_user_jvm.iter().cloned());
+            base.default_user_jvm.extend(loader_args.default_user_jvm.iter().cloned());
         }
         if let Some(arguments) = &loader_vd.minecraft_arguments {
             self.legacy_arguments = Some(arguments.clone());
@@ -243,11 +231,7 @@ impl LaunchProfile {
     }
 }
 
-fn push_library(
-    lib: &MoLibrary,
-    libraries: &mut Vec<ResolvedLibrary>,
-    natives: &mut Vec<ResolvedLibrary>,
-) {
+fn push_library(lib: &MoLibrary, libraries: &mut Vec<ResolvedLibrary>, natives: &mut Vec<ResolvedLibrary>) {
     let base = lib
         .downloads
         .as_ref()
@@ -255,9 +239,7 @@ fn push_library(
         .map(|a| (a.path.clone(), Some(a.url.clone()), a.sha1.clone()));
 
     if let Some((path, url, sha1)) = base {
-        let path = path
-            .map(PathBuf::from)
-            .unwrap_or_else(|| meta::maven_path(&lib.name));
+        let path = path.map(PathBuf::from).unwrap_or_else(|| meta::maven_path(&lib.name));
         libraries.push(ResolvedLibrary {
             spec: lib.name.clone(),
             path,
@@ -284,14 +266,7 @@ fn push_library(
     // Natives classifier for the current platform.
     if let Some(natives_map) = &lib.natives {
         let classifier = natives_map.get(meta::os_name()).map(|c| {
-            c.replace(
-                "${arch}",
-                if cfg!(target_arch = "x86_64") {
-                    "64"
-                } else {
-                    "32"
-                },
-            )
+            c.replace("${arch}", if cfg!(target_arch = "x86_64") { "64" } else { "32" })
         });
         if let Some(classifier) = classifier {
             let spec = format!("{}:{}", lib.name, classifier);
@@ -311,13 +286,7 @@ fn push_library(
                     None,
                 ),
             };
-            natives.push(ResolvedLibrary {
-                spec,
-                path,
-                url,
-                sha1,
-                native: true,
-            });
+            natives.push(ResolvedLibrary { spec, path, url, sha1, native: true });
         }
     }
 }
@@ -349,11 +318,7 @@ mod tests {
         .unwrap();
         let mut profile = LaunchProfile::from_mojang(&vanilla);
         profile.apply_loader(&loader);
-        let specs: Vec<_> = profile
-            .libraries
-            .iter()
-            .map(|lib| lib.spec.as_str())
-            .collect();
+        let specs: Vec<_> = profile.libraries.iter().map(|lib| lib.spec.as_str()).collect();
         assert_eq!(
             specs,
             [

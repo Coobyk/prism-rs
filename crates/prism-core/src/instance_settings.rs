@@ -309,9 +309,7 @@ mod tests {
             let settings = LaunchSettings::for_instance(&fixture.instance, &fixture.paths);
             assert!(!settings.java_path_explicit);
             assert_eq!(
-                InstanceSettings::load(&fixture.instance.root)
-                    .unwrap()
-                    .java_path,
+                InstanceSettings::load(&fixture.instance.root).unwrap().java_path,
                 raw.java_path
             );
         }
@@ -369,14 +367,11 @@ mod tests {
             }
             local.remove("AutomaticJava");
             let settings = fixture.resolve(&local);
-            assert_eq!(
-                settings.java_path,
-                Path::new(if flag == Some("false") {
-                    "/bin/sh"
-                } else {
-                    "/bin/echo"
-                })
-            );
+            assert_eq!(settings.java_path, Path::new(if flag == Some("false") {
+                "/bin/sh"
+            } else {
+                "/bin/echo"
+            }));
             assert!(settings.java_path_explicit);
             assert!(!settings.auto_java_download);
             assert!(!settings.ignore_java_compatibility);
@@ -419,11 +414,7 @@ mod tests {
             cfg.set("JvmArgs", input);
             let mut settings = fixture.resolve(&cfg);
             assert_eq!(settings.extra_jvm_args, [expected]);
-            assert!(fixture
-                .command(&settings)
-                .command
-                .iter()
-                .any(|arg| arg == expected));
+            assert!(fixture.command(&settings).command.iter().any(|arg| arg == expected));
             settings.wrapper_command = input.into();
             let prepared = fixture.command(&settings);
             assert_eq!(prepared.command[0], expected);
@@ -466,19 +457,12 @@ mod tests {
             global.save(&fixture.paths.global_config()).unwrap();
             let settings = fixture.resolve(&local);
             assert_eq!(settings.extra_jvm_args, ["-Dmessage=hello world"]);
-            assert!(fixture
-                .command(&settings)
-                .command
-                .iter()
+            assert!(fixture.command(&settings).command.iter()
                 .any(|arg| arg == "-Dmessage=hello world"));
             global.set("JvmArgs", "-Dmessage=\"unfinished");
             global.save(&fixture.paths.global_config()).unwrap();
-            assert!(fixture
-                .command(&fixture.resolve(&local))
-                .spawn()
-                .unwrap_err()
-                .to_string()
-                .contains("Invalid JVM arguments"));
+            assert!(fixture.command(&fixture.resolve(&local))
+                .spawn().unwrap_err().to_string().contains("Invalid JVM arguments"));
         }
     }
 
@@ -534,9 +518,7 @@ mod tests {
             std::fs::read_to_string(fixture.instance.root.join("pre.txt")).unwrap(),
             format!(
                 "example:custom value:{}\n",
-                std::fs::canonicalize(&fixture.instance.root)
-                    .unwrap()
-                    .display()
+                std::fs::canonicalize(&fixture.instance.root).unwrap().display()
             )
         );
         assert!(
@@ -550,8 +532,7 @@ mod tests {
             Box::new(move |line| output.lock().unwrap().push(line))
         };
         let take_output = || std::mem::take(&mut *output.lock().unwrap());
-        prepared.pre_launch_command =
-            "printf 'hello\\nworld\\n'; printf 'warning\\n' >/dev/stderr".into();
+        prepared.pre_launch_command = "printf 'hello\\nworld\\n'; printf 'warning\\n' >/dev/stderr".into();
         prepared
             .spawn_with_output(capture())
             .unwrap()
@@ -559,24 +540,22 @@ mod tests {
             .unwrap();
         let mut lines = take_output();
         lines.sort();
-        assert_eq!(
-            lines,
-            [
-                "Pre-launch (stderr): warning",
-                "Pre-launch (stdout): hello",
-                "Pre-launch (stdout): world",
-            ]
-        );
+        assert_eq!(lines, [
+            "Pre-launch (stderr): warning",
+            "Pre-launch (stdout): hello",
+            "Pre-launch (stdout): world",
+        ]);
         prepared.post_exit_command = "echo done; echo failed >&2; exit 2".into();
-        assert!(prepared.run_post_exit_with_output(capture()).is_err());
+        assert!(prepared
+            .run_post_exit_with_output(capture())
+            .is_err());
         let mut lines = take_output();
         lines.sort();
-        assert_eq!(
-            lines,
-            ["Post-exit (stderr): failed", "Post-exit (stdout): done"]
-        );
+        assert_eq!(lines, ["Post-exit (stderr): failed", "Post-exit (stdout): done"]);
         prepared.post_exit_command.clear();
-        prepared.run_post_exit_with_output(capture()).unwrap();
+        prepared
+            .run_post_exit_with_output(capture())
+            .unwrap();
         assert!(take_output().is_empty());
         prepared.pre_launch_command = "echo aborted >&2; exit 9".into();
         prepared.command = vec!["/not/a/real/executable".into()];
@@ -635,7 +614,9 @@ impl InstanceSettings {
             override_env: flag("OverrideEnv"),
             ignore_java_compatibility: flag("IgnoreJavaCompatibility"),
             join_server_on_launch: flag("JoinServerOnLaunch"),
-            join_server_on_launch_address: cfg.get("JoinServerOnLaunchAddress").map(str::to_owned),
+            join_server_on_launch_address: cfg
+                .get("JoinServerOnLaunchAddress")
+                .map(str::to_owned),
             join_world_on_launch: cfg.get("JoinWorldOnLaunch").map(str::to_owned),
             use_account_for_instance: flag("UseAccountForInstance"),
             instance_account_id: cfg.get("InstanceAccountId").map(str::to_owned),

@@ -3,8 +3,8 @@
 
 use crate::state::{self, SharedHandle, TaskSlot};
 use crate::ui::{self, Palette};
-use prism_core::modplatform::technic::{self, Listing, Modpack};
 use prism_core::Instance;
+use prism_core::modplatform::technic::{self, Listing, Modpack};
 use rune::tok::type_;
 use rune::{
     col, row, text, text_input, AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, Waker,
@@ -261,26 +261,10 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
         .padding(16.0)
         .gap(12.0)
         .fill(p.window)
-        .child(ui::ambient_prism_backdrop(
-            "technic-backdrop",
-            &p,
-            Some(ui::accent_for_tag("technic", &p)),
-        ))
         .child(
             col()
                 .gap(2.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(text("Technic Packs").font(TITLE).color(p.text))
-                        .child(ui::icon_pill_badge(
-                            &crate::icons::PACKAGE,
-                            "Technic",
-                            ui::accent_for_tag("technic", &p),
-                            &p,
-                        )),
-                )
+                .child(text("Technic Packs").font(TITLE).color(p.text))
                 .child(
                     text("Search and install packs from the Technic launcher.")
                         .font(SUBTITLE)
@@ -297,36 +281,24 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                         .single_line()
                         .grow(1.0)
                         .min_w(0.0)
-                        .h(34.0)
-                        .px(14.0)
+                        .h(30.0)
+                        .px(8.0)
                         .border(1.0, p.border)
-                        .radius(999.0)
+                        .radius(6.0)
                         .placeholder("Search Technic packs", p.muted_text)
                         .on_edit(|s: &mut TechnicWin| &mut s.search),
                 )
-                .child(ui::button(
-                    "technic-search-btn",
-                    "Search",
-                    &p,
-                    !s.busy,
-                    |s: &mut TechnicWin| {
-                        let term = s.search.text.clone();
-                        s.debounce_text = term.clone();
-                        s.applied_query = term.clone();
-                        s.start_search(term);
-                    },
-                ))
-                .child(ui::button(
-                    "technic-trending",
-                    "Trending",
-                    &p,
-                    !s.busy,
-                    |s: &mut TechnicWin| {
-                        s.debounce_text.clear();
-                        s.applied_query.clear();
-                        s.start_search(String::new());
-                    },
-                )),
+                .child(ui::button("technic-search-btn", "Search", &p, !s.busy, |s: &mut TechnicWin| {
+                    let term = s.search.text.clone();
+                    s.debounce_text = term.clone();
+                    s.applied_query = term.clone();
+                    s.start_search(term);
+                }))
+                .child(ui::button("technic-trending", "Trending", &p, !s.busy, |s: &mut TechnicWin| {
+                    s.debounce_text.clear();
+                    s.applied_query.clear();
+                    s.start_search(String::new());
+                })),
         );
 
     // Results list.
@@ -336,10 +308,9 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
         .h_full()
         .min_h(0.0)
         .padding(4.0)
-        .gap(4.0)
-        .fill(p.base)
-        .radius(12.0)
-        .border(1.0, p.border)
+        .gap(2.0)
+        .fill(p.panel)
+        .radius(8.0)
         .scroll(ScrollSpec::default());
     for (i, listing) in s.results.iter().enumerate().take(s.visible) {
         let slug = listing.slug.clone();
@@ -351,16 +322,10 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                 .label(listing.name.clone())
                 .w_full()
                 .px(10.0)
-                .py(8.0)
-                .radius(12.0)
-                .fill(if selected {
-                    p.selection
-                } else {
-                    p.surface_elevated
-                })
-                .border(1.0, if selected { p.accent } else { p.border })
+                .py(7.0)
+                .radius(6.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
-                .press_scale(0.98)
                 .on_press(move |s: &mut TechnicWin| {
                     if !s.busy {
                         s.select(slug.clone());
@@ -380,13 +345,12 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                 .key("technic-show-more")
                 .role("button")
                 .w_full()
-                .h(28.0)
+                .h(26.0)
                 .center()
-                .radius(999.0)
-                .fill(p.surface_elevated)
+                .radius(6.0)
+                .fill(p.panel)
                 .border(1.0, p.border)
                 .hover_fill(p.hover)
-                .press_scale(0.98)
                 .on_press(|s: &mut TechnicWin| s.visible += PAGE_SIZE)
                 .child(
                     text(format!("Show more ({} of {})", s.visible, s.results.len()))
@@ -403,26 +367,20 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
             .min_w(0.0)
             .min_h(0.0)
             .h_full()
-            .padding(12.0)
             .gap(8.0)
-            .fill(p.surface_elevated)
-            .radius(12.0)
-            .border(1.0, p.border)
             .child(text(pack.title.clone()).font(TITLE).color(p.text))
             .child(
                 (!pack.author.is_empty() || !pack.minecraft.is_empty())
                     .then(|| {
-                        let byline =
-                            (!pack.author.is_empty()).then(|| format!("By {}", pack.author));
+                        let byline = (!pack.author.is_empty())
+                            .then(|| format!("By {}", pack.author));
                         let minecraft = (!pack.minecraft.is_empty())
                             .then(|| format!("Minecraft {}", pack.minecraft));
-                        text(
-                            byline
-                                .into_iter()
-                                .chain(minecraft)
-                                .collect::<Vec<_>>()
-                                .join("  •  "),
-                        )
+                        text(byline
+                            .into_iter()
+                            .chain(minecraft)
+                            .collect::<Vec<_>>()
+                            .join("  •  "))
                         .font(type_::LABEL)
                         .color(p.muted_text)
                     })
@@ -437,8 +395,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                     .min_h(0.0)
                     .padding(10.0)
                     .fill(p.base)
-                    .radius(12.0)
-                    .border(1.0, p.border)
+                    .radius(8.0)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(plain(&pack.description))
@@ -479,11 +436,7 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .h_full()
-            .padding(12.0)
             .center()
-            .fill(p.surface_elevated)
-            .radius(12.0)
-            .border(1.0, p.border)
             .child(
                 text("Select a pack to view its builds.")
                     .font(type_::BODY)
@@ -519,9 +472,8 @@ pub fn view(s: &TechnicWin, cx: &mut Cx<TechnicWin>) -> El {
                     .min_w(0.0)
                     .truncate(),
             )
-            .child(ui::spectral_button(
+            .child(primary_button(
                 "technic-install",
-                Some(&crate::icons::ROCKET),
                 if s.busy { "Working…" } else { "Install Pack" },
                 &p,
                 can_install,
@@ -559,9 +511,9 @@ fn chip(
         .role("button")
         .label(label.clone())
         .h(26.0)
-        .px(12.0)
+        .px(10.0)
         .center()
-        .radius(999.0)
+        .radius(6.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -573,11 +525,39 @@ fn chip(
     let b = if active {
         b.fill(p.selection).border(1.0, p.accent)
     } else {
-        b.fill(p.surface_elevated)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
+        b.fill(p.panel).border(1.0, p.border).hover_fill(p.hover)
     };
-    b.press_scale(0.97).on_press(on_press)
+    b.on_press(on_press)
+}
+
+fn primary_button(
+    key: &'static str,
+    label: &'static str,
+    p: &Palette,
+    enabled: bool,
+    on_press: impl Fn(&mut TechnicWin) + 'static,
+) -> El {
+    let b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { rune::Color::WHITE } else { p.muted_text }),
+        );
+    if enabled {
+        b.fill(p.accent)
+            .hover_fill(p.accent.alpha(0.85))
+            .press_fill(p.accent.alpha(0.7))
+            .on_press(on_press)
+    } else {
+        b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5))
+    }
 }
 
 fn plain(value: &str) -> String {

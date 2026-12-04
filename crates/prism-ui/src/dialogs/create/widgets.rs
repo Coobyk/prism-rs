@@ -19,9 +19,9 @@ pub(super) fn check_row<S: 'static>(
         .border(1.0, if checked { p.accent } else { p.muted_text })
         .center();
     if checked {
-        mark = mark
-            .fill(p.accent)
-            .child(rune::icon(&crate::icons::CHECK, 11.0).color(Color::WHITE));
+        mark = mark.fill(p.accent).child(
+            rune::icon(&crate::icons::CHECK, 11.0).color(Color::WHITE),
+        );
     }
     row()
         .key(key.into())
@@ -40,6 +40,40 @@ pub(super) fn check_row<S: 'static>(
         .child(text(label).font(type_::BODY).color(p.text))
 }
 
+/// A keyboard-accessible radio row in the launcher dialog style.
+pub(super) fn radio_row<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    checked: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label = label.into();
+    let mut control = el()
+        .size(16.0, 16.0)
+        .radius(8.0)
+        .border(1.0, if checked { p.accent } else { p.muted_text })
+        .center();
+    if checked {
+        control = control.child(el().size(7.0, 7.0).radius(4.0).fill(p.accent));
+    }
+    row()
+        .key(key.into())
+        .role("radio")
+        .label(label.clone())
+        .checked(checked)
+        .w_full()
+        .h(24.0)
+        .gap(8.0)
+        .center_y()
+        .radius(4.0)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_press(on_press)
+        .child(control)
+        .child(text(label).font(type_::BODY).color(p.text))
+}
+
 /// A compact selectable pill used for versions and builds.
 pub(super) fn chip<S: 'static>(
     key: impl Into<String>,
@@ -55,14 +89,9 @@ pub(super) fn chip<S: 'static>(
         .role("button")
         .label(label.clone())
         .h(26.0)
-        .px(11.0)
+        .px(10.0)
         .center()
-        .radius(999.0)
-        .shadow(
-            1.0,
-            4.0,
-            p.shadow_color.alpha(if p.dark { 0.16 } else { 0.07 }),
-        )
+        .radius(6.0)
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -72,88 +101,11 @@ pub(super) fn chip<S: 'static>(
         return b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
     }
     b = if active {
-        b.fill(p.accent.alpha(if p.dark { 0.26 } else { 0.16 }))
-            .border(1.0, p.accent.alpha(0.72))
-            .hover_border(p.accent)
+        b.fill(p.selection).border(1.0, p.accent)
     } else {
-        b.fill(p.surface_elevated)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .hover_border(p.accent.alpha(0.42))
+        b.fill(p.panel).border(1.0, p.border).hover_fill(p.hover)
     };
-    b.press_fill(p.press).press_scale(0.96).on_press(on_press)
-}
-
-/// A compact selectable capsule tinted by the feature it controls.
-pub(super) fn tinted_chip<S: 'static>(
-    key: impl Into<String>,
-    label: impl Into<String>,
-    active: bool,
-    tint: Color,
-    p: &Palette,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let label = label.into();
-    row()
-        .key(key.into())
-        .role("button")
-        .label(label.clone())
-        .h(27.0)
-        .px(11.0)
-        .center()
-        .radius(999.0)
-        .fill(if active {
-            tint.alpha(if p.dark { 0.28 } else { 0.16 })
-        } else {
-            p.surface_elevated.alpha(if p.dark { 0.72 } else { 0.9 })
-        })
-        .border(1.0, if active { tint.alpha(0.82) } else { p.border })
-        .hover_fill(tint.alpha(if p.dark { 0.2 } else { 0.11 }))
-        .hover_border(tint.alpha(0.58))
-        .press_fill(tint.alpha(if p.dark { 0.36 } else { 0.24 }))
-        .press_scale(0.95)
-        .shadow(
-            1.0,
-            if active { 8.0 } else { 4.0 },
-            if active {
-                tint.alpha(if p.dark { 0.24 } else { 0.14 })
-            } else {
-                p.shadow_color.alpha(if p.dark { 0.14 } else { 0.06 })
-            },
-        )
-        .on_press(on_press)
-        .child(text(label).font(type_::LABEL).color(if active {
-            tint.mix(p.text, if p.dark { 0.36 } else { 0.2 })
-        } else {
-            p.text
-        }))
-}
-
-/// Rounded, colorful monogram tile used in place of remote pack artwork.
-pub(super) fn pack_icon(initial: String, seed: &str, tint: Color, size: f32, p: &Palette) -> El {
-    let hue_shift = seed.bytes().fold(0_u8, |acc, b| acc.wrapping_add(b)) as f32;
-    let radius = (size * 0.28).clamp(8.0, 15.0);
-    el().key(format!("wizard-pack-icon-{seed}"))
-        .size(size, size)
-        .center()
-        .radius(radius)
-        .clip_rounded(radius)
-        .fill(tint.alpha(0.88))
-        .linear_gradient(
-            std::f32::consts::FRAC_PI_4,
-            [
-                (0.0, tint.mix(Color::WHITE, 0.2)),
-                (0.56, tint),
-                (1.0, p.accent.mix(tint, hue_shift / 510.0)),
-            ],
-        )
-        .border_gradient(1.0, Color::WHITE.alpha(0.42), Color::BLACK.alpha(0.18))
-        .shadow(2.0, 9.0, tint.alpha(if p.dark { 0.25 } else { 0.15 }))
-        .child(
-            text(initial)
-                .font(type_::TITLE)
-                .color(Color::WHITE.alpha(0.96)),
-        )
+    b.press_fill(p.press).on_press(on_press)
 }
 
 /// A small section heading used inside wizard pages.

@@ -13,15 +13,12 @@ mod technic;
 mod widgets;
 
 use crate::dialogs::{self, Dialog};
-use crate::icons;
 use crate::main_window::MainWin;
 use crate::state::{self, TaskSlot};
 use crate::ui::{self, Palette};
 use prism_core::loaders::Loader;
 use rune::tok::type_;
-use rune::{
-    col, el, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit, TextStyle,
-};
+use rune::{col, el, row, text, text_input, El, FileDialogOptions, ScrollSpec, TextEdit, TextStyle};
 use std::path::Path;
 
 use super::icon_picker::IconPicker;
@@ -74,48 +71,6 @@ impl Page {
             Page::Sunrise => "sunrise",
         }
     }
-
-    fn icon(self) -> &'static rune::Icon {
-        match self {
-            Page::Custom => &icons::WAND,
-            Page::Import => &icons::DOWNLOAD,
-            Page::Ftb => &icons::PACKAGE,
-            Page::Technic => &icons::ROCKET,
-            Page::AtLauncher => &icons::FLAME,
-            Page::Horizon => &icons::COMPASS,
-            Page::Sunrise => &icons::SUN,
-        }
-    }
-
-    fn tint(self, p: &Palette) -> rune::Color {
-        match self {
-            Page::Custom => p.accent,
-            Page::Import => p.accent_secondary,
-            Page::Ftb => ui::accent_for_tag("forge", p),
-            Page::Technic => ui::accent_for_tag("neoforge", p),
-            Page::AtLauncher => ui::accent_for_tag("fabric", p),
-            Page::Horizon => p.badge_horizon,
-            Page::Sunrise => p.badge_sunrise,
-        }
-    }
-
-    fn cta_label(self) -> &'static str {
-        match self {
-            Page::Custom => "Create Instance",
-            Page::Import => "Import Instance",
-            Page::Ftb | Page::Technic | Page::AtLauncher => "Install Pack",
-            Page::Horizon => "Link Horizon",
-            Page::Sunrise => "Link Sunrise",
-        }
-    }
-
-    fn cta_icon(self) -> &'static rune::Icon {
-        match self {
-            Page::Custom | Page::Horizon | Page::Sunrise => &icons::SPARKLES,
-            Page::Import => &icons::DOWNLOAD,
-            Page::Ftb | Page::Technic | Page::AtLauncher => &icons::ROCKET,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,18 +104,10 @@ impl LoaderKind {
     fn loader(self, version: &str) -> Option<Loader> {
         match self {
             LoaderKind::Vanilla => None,
-            LoaderKind::NeoForge => Some(Loader::NeoForge {
-                version: version.to_string(),
-            }),
-            LoaderKind::Forge => Some(Loader::Forge {
-                version: version.to_string(),
-            }),
-            LoaderKind::Fabric => Some(Loader::Fabric {
-                version: version.to_string(),
-            }),
-            LoaderKind::Quilt => Some(Loader::Quilt {
-                version: version.to_string(),
-            }),
+            LoaderKind::NeoForge => Some(Loader::NeoForge { version: version.to_string() }),
+            LoaderKind::Forge => Some(Loader::Forge { version: version.to_string() }),
+            LoaderKind::Fabric => Some(Loader::Fabric { version: version.to_string() }),
+            LoaderKind::Quilt => Some(Loader::Quilt { version: version.to_string() }),
         }
     }
 }
@@ -270,63 +217,49 @@ pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
 
     let mut pages = col()
         .key("wizard-pages")
-        .w(150.0)
+        .w(138.0)
         .h_full()
-        .padding(7.0)
-        .gap(5.0)
-        .radius(15.0)
-        .fill(p.surface_glass)
-        .border(1.0, p.border.alpha(0.68))
-        .shadow(
-            4.0,
-            16.0,
-            p.shadow_color.alpha(if p.dark { 0.2 } else { 0.08 }),
-        );
-    pages = pages.child(
-        row()
-            .key("wizard-pages-title")
-            .w_full()
-            .px(7.0)
-            .pb(4.0)
-            .gap(6.0)
-            .center_y()
-            .child(rune::icon(&icons::SPARKLES, 13.0).color(p.accent))
-            .child(text("Create").font(type_::SECTION).color(p.secondary_text)),
-    );
+        .py(2.0)
+        .gap(2.0);
     for page in Page::ALL {
         let selected = d.page == page;
-        let tint = page.tint(p);
-        let item = ui::nav_pill(
-            format!("wizard-page-{}", page.key()),
-            page.icon(),
-            page.label(),
-            selected,
-            p,
-            move |s: &mut MainWin| {
-                if let Some(d) = create_mut(s) {
-                    if d.page != page {
-                        d.page = page;
-                        d.error = None;
+        pages = pages.child(
+            row()
+                .key(format!("wizard-page-{}", page.key()))
+                .role("button")
+                .label(page.label())
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .center_y()
+                .radius(5.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.hover)
+                .press_fill(p.press)
+                .on_press(move |s: &mut MainWin| {
+                    if let Some(d) = create_mut(s) {
+                        if d.page != page {
+                            d.page = page;
+                            d.error = None;
+                        }
                     }
-                }
-                browser::start_for_page(s, page);
-            },
-        )
-        .w_full()
-        .h(33.0);
-        pages = pages.child(if selected {
-            item.shadow(3.0, 14.0, tint.alpha(if p.dark { 0.28 } else { 0.16 }))
-        } else {
-            item
-        });
+                    browser::start_for_page(s, page);
+                })
+                .child(
+                    text(page.label())
+                        .font(type_::BODY)
+                        .color(p.text),
+                ),
+        );
     }
 
     let middle = row()
         .key("wizard-middle")
         .w_full()
         .h(440.0)
-        .gap(14.0)
+        .gap(12.0)
         .child(pages)
+        .child(ui::v_separator(p))
         .child(
             col()
                 .key("wizard-page-content")
@@ -334,24 +267,8 @@ pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
                 .min_w(0.0)
                 .h_full()
                 .min_h(0.0)
-                .gap(9.0)
-                .child(
-                    row()
-                        .key("wizard-page-heading")
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(
-                            el().key("wizard-page-heading-icon")
-                                .size(29.0, 29.0)
-                                .center()
-                                .radius(10.0)
-                                .fill(d.page.tint(p).alpha(if p.dark { 0.2 } else { 0.12 }))
-                                .border(1.0, d.page.tint(p).alpha(0.38))
-                                .child(rune::icon(d.page.icon(), 15.0).color(d.page.tint(p))),
-                        )
-                        .child(text(d.page.label()).font(PAGE_TITLE).color(p.text)),
-                )
+                .gap(8.0)
+                .child(text(d.page.label()).font(PAGE_TITLE).color(p.text))
                 .child(page_content.grow(1.0).min_h(0.0)),
         );
 
@@ -375,33 +292,14 @@ pub fn view(d: &CreateInstance, s: &MainWin, p: &Palette) -> Option<(El, f32)> {
             .h(32.0)
             .gap(8.0)
             .center_y()
-            .child(ui::button(
-                "wizard-help",
-                "Help",
-                p,
-                true,
-                |_s: &mut MainWin| {
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg("https://prismlauncher.org/wiki/getting-started/create-instance/")
-                        .spawn();
-                },
-            ))
+            .child(ui::button("wizard-help", "Help", p, true, |_s: &mut MainWin| {
+                let _ = std::process::Command::new("xdg-open")
+                    .arg("https://prismlauncher.org/wiki/getting-started/create-instance/")
+                    .spawn();
+            }))
             .child(el().grow(1.0).min_w(0.0))
-            .child(ui::button(
-                "wizard-cancel",
-                "Cancel",
-                p,
-                true,
-                dialogs::close_dialog,
-            ))
-            .child(ui::spectral_button(
-                "wizard-ok",
-                Some(d.page.cta_icon()),
-                d.page.cta_label(),
-                p,
-                can_ok,
-                confirm_create,
-            )),
+            .child(ui::button("wizard-cancel", "Cancel", p, true, dialogs::close_dialog))
+            .child(ui::button("wizard-ok", "OK", p, can_ok, confirm_create)),
     );
     Some((content, 900.0))
 }
@@ -427,127 +325,78 @@ fn header_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
     } else {
         super::icon_picker::icon_file(&icons_dir, &d.icon_key)
     };
-    let display_name = if d.name.text.trim().is_empty() {
-        "New Instance"
-    } else {
-        d.name.text.trim()
-    };
-    let icon = if d.icon_key == "default" {
-        ui::procedural_instance_art(display_name, "instance", false, 74.0, p)
-    } else {
-        icon_visual(icon_path.as_deref(), initial_for(&d.name.text), s, 74.0, p)
-    };
-    let icon_button = row()
-        .key("wizard-icon")
-        .role("button")
-        .label("Choose instance icon")
-        .size(88.0, 88.0)
-        .center()
-        .radius(21.0)
-        .fill(p.surface_glass)
-        .border(1.0, p.strong_border.alpha(0.72))
-        .hover_border(p.accent.alpha(0.78))
-        .press_scale(0.96)
-        .shadow(4.0, 18.0, p.accent.alpha(if p.dark { 0.2 } else { 0.1 }))
-        .on_press(|s: &mut MainWin| {
-            let dir = state::lock(&s.shared).paths.icons_dir();
-            if let Some(d) = create_mut(s) {
-                let initial = initial_for(&d.name.text);
-                let selected = d.icon_key.clone();
-                d.icon_picker = Some(IconPicker::new_instance(initial, selected, &dir));
-            }
-        })
-        .child(icon);
-    let change = row()
-        .key("wizard-change-icon-caption")
-        .h(19.0)
-        .px(8.0)
-        .center()
-        .gap(4.0)
-        .radius(999.0)
-        .fill(p.accent.alpha(if p.dark { 0.16 } else { 0.1 }))
-        .border(1.0, p.accent.alpha(0.3))
-        .child(rune::icon(&icons::WAND, 10.0).color(p.accent))
-        .child(text("Change").font(type_::MONO_CAPTION).color(p.accent));
-    let icon_column = col()
-        .key("wizard-icon-column")
-        .w(92.0)
-        .center()
-        .gap(6.0)
-        .child(icon_button)
-        .child(change);
-    let group = dialogs::field(
-        &d.group,
-        "wizard-group",
-        "No group",
+    let icon = icon_visual(
+        icon_path.as_deref(),
+        initial_for(&d.name.text),
+        s,
+        64.0,
         p,
-        rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-            Some(Dialog::CreateInstance(d)) => &mut d.group,
-            _ => unreachable!(),
-        }),
-    )
-    .h(38.0)
-    .px(11.0)
-    .radius(11.0)
-    .fill(p.surface_glass)
-    .border(1.0, p.border)
-    .hover_border(p.accent.alpha(0.44));
-    let fields = col()
-        .key("wizard-name-group")
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(9.0)
-        .child(
-            col()
-                .key("wizard-title-copy")
-                .gap(2.0)
-                .child(
-                    text("Spectra Creation Studio")
-                        .font(type_::SECTION)
-                        .color(p.text),
-                )
-                .child(
-                    text("Name your world, choose a home for it, then pick how it begins.")
-                        .font(type_::LABEL)
-                        .color(p.secondary_text)
-                        .wrap(),
-                ),
-        )
+    );
+    row()
+        .key("wizard-header")
+        .w_full()
+        .h(84.0)
+        .gap(12.0)
+        .center_y()
         .child(
             row()
-                .key("wizard-name-group-fields")
-                .w_full()
-                .gap(10.0)
+                .key("wizard-icon")
+                .role("button")
+                .label("Choose instance icon")
+                .size(80.0, 80.0)
+                .center()
+                .radius(8.0)
+                .fill(p.base)
+                .border(1.0, p.border)
+                .hover_fill(p.hover)
+                .press_fill(p.press)
+                .on_press(|s: &mut MainWin| {
+                    let dir = state::lock(&s.shared).paths.icons_dir();
+                    if let Some(d) = create_mut(s) {
+                        let initial = initial_for(&d.name.text);
+                        let selected = d.icon_key.clone();
+                        d.icon_picker = Some(IconPicker::new_instance(initial, selected, &dir));
+                    }
+                })
+                .child(icon),
+        )
+        .child(
+            col()
+                .key("wizard-name-group")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(7.0)
                 .child(
-                    col()
-                        .key("wizard-name-field-block")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .child(text("Name").font(type_::MONO_CAPTION).color(p.muted_text))
+                    row()
+                        .key("wizard-name-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text("Name:").font(type_::LABEL).color(p.secondary_text).w(48.0))
                         .child(name_field(d, p).grow(1.0).min_w(0.0)),
                 )
                 .child(
-                    col()
-                        .key("wizard-group-field-block")
-                        .w(218.0)
-                        .gap(4.0)
-                        .child(text("Group").font(type_::MONO_CAPTION).color(p.muted_text))
-                        .child(group),
+                    row()
+                        .key("wizard-group-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text("Group:").font(type_::LABEL).color(p.secondary_text).w(48.0))
+                        .child(
+                            dialogs::field(
+                                &d.group,
+                                "wizard-group",
+                                "No group",
+                                p,
+                                rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                                    Some(Dialog::CreateInstance(d)) => &mut d.group,
+                                    _ => unreachable!(),
+                                }),
+                            )
+                            .grow(1.0)
+                            .min_w(0.0),
+                        ),
                 ),
-        );
-    ui::elevated_card("wizard-studio-header", p)
-        .w_full()
-        .padding(13.0)
-        .radius(18.0)
-        .child(
-            row()
-                .key("wizard-header-row")
-                .w_full()
-                .gap(14.0)
-                .center_y()
-                .child(icon_column)
-                .child(fields),
         )
 }
 
@@ -558,18 +407,14 @@ fn name_field(d: &CreateInstance, p: &Palette) -> El {
         .key("wizard-name")
         .single_line()
         .w_full()
-        .h(38.0)
-        .px(11.0)
+        .h(30.0)
+        .px(6.0)
         .border(1.0, p.border)
-        .hover_border(p.accent.alpha(0.44))
-        .fill(p.surface_glass)
-        .radius(11.0)
+        .radius(6.0)
         .placeholder("Instance name", p.muted_text)
-        .on_edit(rune::edit_access(|s: &mut MainWin| {
-            match s.dialog.as_mut() {
-                Some(Dialog::CreateInstance(d)) => &mut d.name,
-                _ => unreachable!(),
-            }
+        .on_edit(rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+            Some(Dialog::CreateInstance(d)) => &mut d.name,
+            _ => unreachable!(),
         }))
         .on_input_change(|s: &mut MainWin, _tx| {
             if let Some(d) = create_mut(s) {
@@ -615,27 +460,13 @@ fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                 .role("button")
                 .label(id.clone())
                 .w_full()
-                .h(34.0)
-                .px(9.0)
+                .h(25.0)
+                .px(8.0)
                 .gap(8.0)
                 .center_y()
-                .radius(10.0)
-                .fill(if selected {
-                    p.accent.alpha(if p.dark { 0.24 } else { 0.13 })
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .border(
-                    1.0,
-                    if selected {
-                        p.accent.alpha(0.74)
-                    } else {
-                        rune::Color::TRANSPARENT
-                    },
-                )
+                .radius(4.0)
+                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
-                .hover_border(p.accent.alpha(0.36))
-                .press_scale(0.985)
                 .on_press(move |s: &mut MainWin| {
                     if let Some(d) = create_mut(s) {
                         d.selected_version = Some(id_click.clone());
@@ -652,15 +483,11 @@ fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(if selected {
-                    ui::icon_pill_badge(&icons::CHECK, "Selected", p.accent, p)
-                } else {
-                    ui::pill_badge(
-                        version_type_label(version_type),
-                        ui::accent_for_tag(version_type_label(version_type).as_str(), p),
-                        p,
-                    )
-                }),
+                .child(
+                    text(version_type_label(version_type))
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
+                ),
         );
     }
     if version_rows.is_empty() {
@@ -689,108 +516,72 @@ fn custom_view(d: &CreateInstance, s: &MainWin, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .w_full()
-                .padding(5.0)
-                .fill(p.surface_elevated)
-                .border(1.0, p.border.alpha(0.72))
-                .radius(13.0)
-                .shadow(
-                    4.0,
-                    16.0,
-                    p.shadow_color.alpha(if p.dark { 0.18 } else { 0.07 }),
-                ),
+                .border(1.0, p.border)
+                .radius(6.0),
         )
-        .child(
-            dialogs::field(
-                &d.version_filter,
-                "wizard-version-filter",
-                "Search versions…",
-                p,
-                rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                    Some(Dialog::CreateInstance(d)) => &mut d.version_filter,
-                    _ => unreachable!(),
-                }),
-            )
-            .h(34.0)
-            .px(10.0)
-            .py(2.0)
-            .radius(10.0)
-            .fill(p.base)
-            .border(1.0, p.border.alpha(0.86))
-            .hover_border(p.accent.alpha(0.44)),
-        );
+        .child(dialogs::field(
+            &d.version_filter,
+            "wizard-version-filter",
+            "Search versions…",
+            p,
+            rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                Some(Dialog::CreateInstance(d)) => &mut d.version_filter,
+                _ => unreachable!(),
+            }),
+        ));
 
     let right = col()
         .key("wizard-custom-right")
-        .w(244.0)
+        .w(230.0)
         .h_full()
         .min_h(0.0)
-        .padding(11.0)
-        .gap(9.0)
-        .fill(p.surface_glass)
-        .border(1.0, p.border.alpha(0.72))
-        .radius(14.0)
-        .shadow(
-            4.0,
-            16.0,
-            p.shadow_color.alpha(if p.dark { 0.18 } else { 0.07 }),
-        )
+        .gap(6.0)
         .scroll(ScrollSpec::default())
-        .child(widgets::section("Version channels", p))
-        .child(
-            row()
-                .key("wizard-filter-chips")
-                .w_full()
-                .gap(6.0)
-                .flex_wrap()
-                .child(widgets::tinted_chip(
-                    "wizard-filter-releases",
-                    "Releases",
-                    d.show_releases,
-                    p.success,
-                    p,
-                    |s: &mut MainWin| {
-                        if let Some(d) = create_mut(s) {
-                            d.show_releases = !d.show_releases;
-                        }
-                    },
-                ))
-                .child(widgets::tinted_chip(
-                    "wizard-filter-snapshots",
-                    "Snapshots",
-                    d.show_snapshots,
-                    p.accent_secondary,
-                    p,
-                    |s: &mut MainWin| {
-                        if let Some(d) = create_mut(s) {
-                            d.show_snapshots = !d.show_snapshots;
-                        }
-                    },
-                ))
-                .child(widgets::tinted_chip(
-                    "wizard-filter-betas",
-                    "Betas",
-                    d.show_betas,
-                    p.warning,
-                    p,
-                    |s: &mut MainWin| {
-                        if let Some(d) = create_mut(s) {
-                            d.show_betas = !d.show_betas;
-                        }
-                    },
-                ))
-                .child(widgets::tinted_chip(
-                    "wizard-filter-alphas",
-                    "Alphas",
-                    d.show_alphas,
-                    p.accent_tertiary,
-                    p,
-                    |s: &mut MainWin| {
-                        if let Some(d) = create_mut(s) {
-                            d.show_alphas = !d.show_alphas;
-                        }
-                    },
-                )),
-        )
+        .child(widgets::section("Filter", p))
+        .child(widgets::check_row(
+            "wizard-filter-releases",
+            "Releases",
+            d.show_releases,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_releases = !d.show_releases;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-snapshots",
+            "Snapshots",
+            d.show_snapshots,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_snapshots = !d.show_snapshots;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-betas",
+            "Betas",
+            d.show_betas,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_betas = !d.show_betas;
+                }
+            },
+        ))
+        .child(widgets::check_row(
+            "wizard-filter-alphas",
+            "Alphas",
+            d.show_alphas,
+            p,
+            |s: &mut MainWin| {
+                if let Some(d) = create_mut(s) {
+                    d.show_alphas = !d.show_alphas;
+                }
+            },
+        ))
         .child(ui::h_separator(p).my(4.0))
         .child(loader_section(d, p));
 
@@ -915,77 +706,15 @@ fn loader_section(d: &CreateInstance, p: &Palette) -> El {
         .key("wizard-loader-section")
         .gap(5.0)
         .child(widgets::section("Mod loader", p));
-    let mut cards = row()
-        .key("wizard-loader-cards")
-        .w_full()
-        .gap(5.0)
-        .flex_wrap();
     for kind in LoaderKind::WIZARD_ORDER {
-        let active = d.loader_kind == kind;
-        let tag = if kind == LoaderKind::Vanilla {
-            "java"
-        } else {
-            kind.label()
-        };
-        let tint = ui::accent_for_tag(tag, p);
-        let icon = match kind {
-            LoaderKind::Vanilla => &icons::GAMEPAD,
-            LoaderKind::NeoForge => &icons::ROCKET,
-            LoaderKind::Forge => &icons::FLAME,
-            LoaderKind::Fabric => &icons::PACKAGE,
-            LoaderKind::Quilt => &icons::STAR,
-        };
-        cards = cards.child(
-            col()
-                .key(format!("wizard-loader-{}", kind.label().to_lowercase()))
-                .role("radio")
-                .label(kind.label())
-                .checked(active)
-                .w(104.0)
-                .h(44.0)
-                .px(6.0)
-                .center()
-                .gap(2.0)
-                .radius(12.0)
-                .fill(if active {
-                    tint.alpha(if p.dark { 0.27 } else { 0.16 })
-                } else {
-                    p.surface_glass
-                })
-                .border(
-                    1.0,
-                    if active {
-                        tint.alpha(0.84)
-                    } else {
-                        p.border.alpha(0.74)
-                    },
-                )
-                .hover_fill(tint.alpha(if p.dark { 0.18 } else { 0.1 }))
-                .hover_border(tint.alpha(0.58))
-                .press_scale(0.96)
-                .shadow(
-                    2.0,
-                    if active { 10.0 } else { 4.0 },
-                    if active {
-                        tint.alpha(if p.dark { 0.25 } else { 0.14 })
-                    } else {
-                        p.shadow_color.alpha(0.08)
-                    },
-                )
-                .on_press(move |s: &mut MainWin| select_loader(s, kind))
-                .child(rune::icon(icon, 14.0).color(if active { tint } else { p.secondary_text }))
-                .child(
-                    text(if kind == LoaderKind::Vanilla {
-                        "Vanilla"
-                    } else {
-                        kind.label()
-                    })
-                    .font(type_::MONO_CAPTION)
-                    .color(if active { p.text } else { p.secondary_text }),
-                ),
-        );
+        section = section.child(widgets::radio_row(
+            format!("wizard-loader-{}", kind.label().to_lowercase()),
+            kind.label(),
+            d.loader_kind == kind,
+            p,
+            move |s: &mut MainWin| select_loader(s, kind),
+        ));
     }
-    section = section.child(cards);
 
     if d.loader_kind != LoaderKind::Vanilla {
         match current_loader_versions(d) {
@@ -1001,54 +730,27 @@ fn loader_section(d: &CreateInstance, p: &Palette) -> El {
                             .role("button")
                             .label(version.clone())
                             .w_full()
-                            .h(28.0)
-                            .px(9.0)
+                            .h(23.0)
+                            .px(8.0)
                             .center_y()
-                            .radius(999.0)
-                            .fill(if selected {
-                                p.accent.alpha(if p.dark { 0.24 } else { 0.14 })
-                            } else {
-                                rune::Color::TRANSPARENT
-                            })
-                            .border(
-                                1.0,
-                                if selected {
-                                    p.accent.alpha(0.7)
-                                } else {
-                                    rune::Color::TRANSPARENT
-                                },
-                            )
+                            .radius(4.0)
+                            .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                             .hover_fill(p.hover)
-                            .press_scale(0.98)
                             .on_press(move |s: &mut MainWin| {
                                 if let Some(d) = create_mut(s) {
                                     d.loader_selected = Some(version_click.clone());
                                     d.error = None;
                                 }
                             })
-                            .child(
-                                text(version.clone())
-                                    .font(type_::LABEL)
-                                    .color(p.text)
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .truncate(),
-                            )
-                            .child(if selected {
-                                ui::pill_badge("Default", p.accent, p)
-                            } else {
-                                el().size(1.0, 1.0)
-                            }),
+                            .child(text(version.clone()).font(type_::BODY).color(p.text)),
                     );
                 }
                 section = section.child(
                     list.scroll(ScrollSpec::default())
-                        .h(104.0)
+                        .h(92.0)
                         .w_full()
-                        .padding(4.0)
-                        .fill(p.surface_glass)
-                        .border(1.0, p.border.alpha(0.72))
-                        .radius(11.0),
+                        .border(1.0, p.border)
+                        .radius(6.0),
                 );
             }
             Some(Ok(_)) => {
@@ -1081,130 +783,117 @@ fn loader_section(d: &CreateInstance, p: &Palette) -> El {
 // -- Import page ---------------------------------------------------------------
 
 fn import_view(d: &CreateInstance, p: &Palette) -> El {
-    let source = row()
-        .key("wizard-import-input-row")
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(
-            dialogs::field(
-                &d.import_field,
-                "wizard-import-path",
-                "Path or direct download URL…",
-                p,
-                rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
-                    Some(Dialog::CreateInstance(d)) => &mut d.import_field,
-                    _ => unreachable!(),
-                }),
-            )
-            .h(38.0)
-            .px(11.0)
-            .radius(11.0)
-            .fill(p.surface_glass)
-            .grow(1.0)
-            .min_w(0.0),
-        )
-        .child(import_browse_button(p));
-    let formats = row()
-        .key("wizard-import-format-pills")
-        .gap(7.0)
-        .center_y()
-        .flex_wrap()
-        .child(ui::icon_pill_badge(
-            &icons::PACKAGE,
-            ".zip",
-            p.accent_secondary,
-            p,
-        ))
-        .child(ui::icon_pill_badge(&icons::PACKAGE, ".mrpack", p.accent, p))
-        .child(ui::icon_pill_badge(
-            &icons::DOWNLOAD,
-            "URL",
-            p.accent_tertiary,
-            p,
-        ));
-    let dropzone = ui::elevated_card("wizard-import-dropzone", p)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(18.0)
-        .center()
-        .gap(10.0)
-        .child(
-            el().key("wizard-import-hero")
-                .size(68.0, 68.0)
-                .center()
-                .radius(21.0)
-                .fill(p.accent_secondary.alpha(if p.dark { 0.18 } else { 0.11 }))
-                .border(1.0, p.accent_secondary.alpha(0.36))
-                .shadow(4.0, 18.0, p.accent_secondary.alpha(if p.dark { 0.22 } else { 0.12 }))
-                .child(rune::icon(&icons::DOWNLOAD, 30.0).color(p.accent_secondary)),
-        )
-        .child(text("Bring a pack from anywhere").font(type_::TITLE).color(p.text))
-        .child(
-            text("Choose a local archive or paste a direct link. Spectra will inspect the format, import the instance, and keep its metadata tidy.")
-                .font(type_::BODY)
-                .color(p.secondary_text)
-                .wrap(),
-        )
-        .child(formats)
-        .child(
-            text("CurseForge, Modrinth, Prism Launcher / MultiMC and Technic archives are supported.")
-                .font(type_::MONO_CAPTION)
-                .color(p.muted_text)
-                .wrap(),
-        );
     col()
         .key("wizard-import-page")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .gap(11.0)
-        .child(source)
-        .child(dropzone)
+        .gap(10.0)
+        .child(
+            text("Local file or link to a direct download:")
+                .font(type_::BODY)
+                .color(p.text),
+        )
+        .child(
+            row()
+                .key("wizard-import-input-row")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    dialogs::field(
+                        &d.import_field,
+                        "wizard-import-path",
+                        "Path or URL",
+                        p,
+                        rune::edit_access(|s: &mut MainWin| match s.dialog.as_mut() {
+                            Some(Dialog::CreateInstance(d)) => &mut d.import_field,
+                            _ => unreachable!(),
+                        }),
+                    )
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(import_browse_button(p)),
+        )
+        .child(
+            col()
+                .key("wizard-import-explanation")
+                .grow(1.0)
+                .min_h(0.0)
+                .center()
+                .gap(8.0)
+                .child(
+                    text("Supported file types")
+                        .font(type_::SECTION)
+                        .color(p.secondary_text),
+                )
+                .child(
+                    col()
+                        .gap(4.0)
+                        .items_center()
+                        .child(text("CurseForge zip").font(type_::BODY).color(p.text))
+                        .child(text("Modrinth mrpack or zip").font(type_::BODY).color(p.text))
+                        .child(text("Prism Launcher / MultiMC zip").font(type_::BODY).color(p.text))
+                        .child(text("Technic zip").font(type_::BODY).color(p.text)),
+                ),
+        )
 }
 
 /// Browse needs `Tx::open_file`, so it cannot use `ui::button`.
 fn import_browse_button(p: &Palette) -> El {
-    ui::spectral_button_tx(
-        "wizard-import-browse",
-        Some(&icons::FOLDER),
-        "Browse…",
-        p,
-        true,
-        |_s: &mut MainWin, tx: &mut rune::Tx| {
+    row()
+        .key("wizard-import-browse")
+        .role("button")
+        .label("Browse…")
+        .h(30.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .child(text("Browse…").font(type_::LABEL).color(p.text))
+        .on_press_tx(|_s: &mut MainWin, tx: &mut rune::Tx| {
             let options = FileDialogOptions {
                 title: "Import Instance".into(),
                 ..Default::default()
             }
             .filter("Modpacks and instances", &["zip", "mrpack"]);
             tx.open_file(options, |s: &mut MainWin, result, _tx| {
-                let Some(d) = create_mut(s) else { return };
+                let Some(d) = create_mut(s) else {
+                    return;
+                };
                 match result {
                     Ok(Some(path)) => {
-                        d.import_field
-                            .replace_text(path.to_string_lossy().into_owned());
+                        d.import_field.replace_text(path.to_string_lossy().into_owned());
                         d.error = None;
                     }
                     Ok(None) => {}
                     Err(error) => d.error = Some(error.to_string()),
                 }
             });
-        },
-    )
+        })
 }
 
 // -- icon helpers ----------------------------------------------------------------
 
 /// Icon pixels when the file loads, otherwise the letter fallback tile.
-fn icon_visual(path: Option<&Path>, initial: String, s: &MainWin, size: f32, p: &Palette) -> El {
+fn icon_visual(
+    path: Option<&Path>,
+    initial: String,
+    s: &MainWin,
+    size: f32,
+    p: &Palette,
+) -> El {
     if let (Some(cache), Some(path)) = (&s.cache, path) {
         if let Ok(bytes) = std::fs::read(path) {
             let image = cache.load_scaled(bytes, size, 2.0);
             return el()
                 .size(size, size)
-                .radius(18.0)
-                .clip_rounded(18.0)
+                .radius(8.0)
+                .clip_soft(0.0)
                 .pixels(image.pixels());
         }
     }
@@ -1212,8 +901,9 @@ fn icon_visual(path: Option<&Path>, initial: String, s: &MainWin, size: f32, p: 
 }
 
 fn letter_tile(initial: String, size: f32, p: &Palette) -> El {
-    el().size(size, size)
-        .radius((size * 0.24).clamp(8.0, 18.0))
+    el()
+        .size(size, size)
+        .radius(8.0)
         .fill(p.success_bg)
         .center()
         .child(text(initial).font(type_::TITLE).color(p.success))
@@ -1249,95 +939,28 @@ pub(crate) fn confirm_icon_picker(d: &mut CreateInstance, key: String) {
 // -- confirm ----------------------------------------------------------------------
 
 fn external_view(page: Page, p: &Palette) -> El {
-    let (product, url, description, icon, tint) = match page {
+    let (product, url, description) = match page {
         Page::Horizon => (
             "Horizon",
             prism_core::horizon::DOWNLOAD_URL,
-            "Horizon owns installation, preparation, accounts and game updates. Spectra creates an official external profile and links it beside your instances without copying or modifying the Horizon install.",
-            &icons::COMPASS,
-            p.badge_horizon,
+            "Create a Horizon profile through the official Horizon launcher and link it into Spectra. Horizon owns installation, preparation, accounts and game updates.",
         ),
         Page::Sunrise => (
             "Sunrise",
             prism_core::sunrise::DOWNLOAD_URL,
-            "Sunrise owns installation, preparation, accounts and game updates. Spectra creates an official external profile and links it beside your instances without copying or modifying the Sunrise install.",
-            &icons::SUN,
-            p.badge_sunrise,
+            "Create a Sunrise profile through the official Sunrise launcher and link it into Spectra. Sunrise owns installation, preparation, accounts and game updates.",
         ),
         _ => unreachable!(),
     };
-    let card = ui::elevated_card(format!("wizard-{}-feature", page.key()), p)
-        .w_full()
-        .padding(18.0)
-        .gap(12.0)
-        .border(1.0, tint.alpha(0.42))
-        .shadow(7.0, 24.0, tint.alpha(if p.dark { 0.2 } else { 0.1 }))
-        .child(
-            row()
-                .key(format!("wizard-{}-hero", page.key()))
-                .w_full()
-                .gap(13.0)
-                .center_y()
-                .child(
-                    el().key(format!("wizard-{}-hero-icon", page.key()))
-                        .size(64.0, 64.0)
-                        .center()
-                        .radius(19.0)
-                        .fill(tint.alpha(if p.dark { 0.22 } else { 0.13 }))
-                        .border(1.0, tint.alpha(0.46))
-                        .shadow(3.0, 16.0, tint.alpha(if p.dark { 0.3 } else { 0.16 }))
-                        .child(rune::icon(icon, 30.0).color(tint)),
-                )
-                .child(
-                    col()
-                        .key(format!("wizard-{}-hero-copy", page.key()))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .child(text(format!("Link a {product} profile")).font(type_::TITLE).color(p.text))
-                        .child(
-                            text(format!("A joyful bridge into the {product} ecosystem — no copying, no invasive install."))
-                                .font(type_::BODY)
-                                .color(p.secondary_text)
-                                .wrap(),
-                        ),
-                ),
-        )
-        .child(
-            row()
-                .key(format!("wizard-{}-badges", page.key()))
-                .gap(7.0)
-                .flex_wrap()
-                .child(ui::icon_pill_badge(&icons::SPARKLES, "External Profile", tint, p))
-                .child(ui::icon_pill_badge(&icons::CHECK, "Non-destructive Link", p.success, p)),
-        )
-        .child(text(description).font(type_::BODY).color(p.text).wrap())
-        .child(
-            col()
-                .key(format!("wizard-{}-download-card", page.key()))
-                .w_full()
-                .padding(10.0)
-                .gap(5.0)
-                .radius(11.0)
-                .fill(tint.alpha(if p.dark { 0.12 } else { 0.07 }))
-                .border(1.0, tint.alpha(0.28))
-                .child(text("Official launcher").font(type_::SECTION).color(p.secondary_text))
-                .child(text(url).font(type_::LABEL).color(tint).wrap())
-                .child(
-                    text("The executable is discovered on PATH, or can be configured in Settings.")
-                        .font(type_::MONO_CAPTION)
-                        .color(p.muted_text)
-                        .wrap(),
-                ),
-        );
     col()
         .key(format!("wizard-{}-external", page.key()))
         .w_full()
-        .h_full()
-        .min_h(0.0)
-        .center()
-        .padding(10.0)
-        .child(card)
+        .gap(12.0)
+        .padding(12.0)
+        .child(text(format!("{product} instances are managed by the official {product} launcher.")).font(type_::BODY).color(p.text))
+        .child(text(description).font(type_::LABEL).color(p.secondary_text))
+        .child(text(format!("Download: {url}")).font(type_::LABEL).color(p.secondary_text))
+        .child(text("The launcher executable is found on PATH, or can be configured in Settings.").font(type_::LABEL).color(p.muted_text))
 }
 
 fn confirm_external(s: &mut MainWin, page: Page) {
@@ -1347,28 +970,18 @@ fn confirm_external(s: &mut MainWin, page: Page) {
     };
     let (name, group, icon_key) = {
         let Some(d) = create_mut(s) else { return };
-        (
-            d.name.text.trim().to_owned(),
-            d.group.text.trim().to_owned(),
-            d.icon_key.clone(),
-        )
+        (d.name.text.trim().to_owned(), d.group.text.trim().to_owned(), d.icon_key.clone())
     };
     let settings = prism_core::settings::Settings::load(&config);
     let result = match page {
         Page::Horizon => prism_core::horizon::HorizonLauncher::from_settings(&settings)
             .create(&name)
             .map_err(|error| error.to_string())
-            .and_then(|external| {
-                prism_core::InstanceList::link_horizon(&paths, external)
-                    .map_err(|error| error.to_string())
-            }),
+            .and_then(|external| prism_core::InstanceList::link_horizon(&paths, external).map_err(|error| error.to_string())),
         Page::Sunrise => prism_core::sunrise::SunriseLauncher::from_settings(&settings)
             .create(&name)
             .map_err(|error| error.to_string())
-            .and_then(|external| {
-                prism_core::InstanceList::link_sunrise(&paths, external)
-                    .map_err(|error| error.to_string())
-            }),
+            .and_then(|external| prism_core::InstanceList::link_sunrise(&paths, external).map_err(|error| error.to_string())),
         _ => unreachable!(),
     };
     match result {
@@ -1377,10 +990,7 @@ fn confirm_external(s: &mut MainWin, page: Page) {
             let _ = inst.save();
             let mut shared = state::lock(&s.shared);
             if !group.is_empty() {
-                shared
-                    .instances
-                    .groups
-                    .set_group(&inst.id, Some(group.as_str()));
+                shared.instances.groups.set_group(&inst.id, Some(group.as_str()));
                 let _ = shared.instances.groups.save(&shared.paths.instances_dir());
             }
             shared.reload_instances();
@@ -1396,6 +1006,7 @@ fn confirm_external(s: &mut MainWin, page: Page) {
         }
     }
 }
+
 
 fn confirm_create(s: &mut MainWin) {
     let page = {
@@ -1462,7 +1073,10 @@ fn confirm_custom(s: &mut MainWin) {
                     .instances
                     .groups
                     .set_group(&inst.id, Some(group.as_str()));
-                let _ = shared.instances.groups.save(&shared.paths.instances_dir());
+                let _ = shared
+                    .instances
+                    .groups
+                    .save(&shared.paths.instances_dir());
             }
             shared.reload_instances();
             shared.selected = Some(inst.id.clone());
