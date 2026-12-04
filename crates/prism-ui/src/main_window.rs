@@ -19,7 +19,7 @@ mod shortcuts;
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, el, row, text, text_input, AppSpec, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
+use rune::{col, el, row, text, text_input, AppSpec, Color, Cx, El, ImageCache, ScrollSpec, TextEdit, Tx, Waker};
 
 pub struct MainWin {
     pub shared: SharedHandle,
@@ -276,7 +276,7 @@ fn close_prompt_content(s: &MainWin, p: &Palette) -> El {
 
 pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
     let (dark, p) = theme(s, cx);
-    let kit = rune_kit::Kit::neutral(dark);
+    let kit = ui::kit(dark, &p);
     let mut layer = Vec::new();
 
     let launch_options = launch_options_menu(s, &p, &kit, &mut layer);
@@ -335,11 +335,13 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 .pin(Some(16.0), None, None, Some(64.0))
                 .h_fit()
                 .max_w(420.0)
-                .px(12.0)
-                .py(8.0)
-                .radius(8.0)
+                .px(14.0)
+                .py(10.0)
+                .radius(18.0)
+                .continuous_corners()
                 .fill(p.success_bg)
-                .border(1.0, p.strong_border)
+                .border(1.0, p.success.alpha(0.45))
+                .shadow(2.0, 10.0, p.shadow.alpha(0.18))
                 .child(text(message).font(type_::LABEL).color(p.text)),
         );
     }
@@ -371,25 +373,61 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
     let folders_trigger = folders::menu(s, p, kit, layer);
     let help_trigger = help::menu(s, p, kit, layer);
     let accounts_trigger = accounts::menu(s, p, kit, layer);
+    let search_input = row()
+        .key("instance-search-shell")
+        .w(176.0)
+        .h(34.0)
+        .px(10.0)
+        .center_y()
+        .gap(6.0)
+        .radius(17.0)
+        .continuous_corners()
+        .fill(p.surface_high)
+        .hover_fill(p.surface_highest)
+        .child(rune::icon(&crate::icons::SEARCH, 14.0).color(p.secondary_text))
+        .child(
+            text_input(&s.search, type_::LABEL)
+                .key("instance-search")
+                .label(locale.text("Search instances"))
+                .placeholder(locale.text("Search instances"), p.muted_text)
+                .on_edit(|s: &mut MainWin| &mut s.search)
+                .grow(1.0)
+                .min_w(0.0),
+        );
     row()
         .key("main-toolbar")
         .w_full()
-        .h(40.0)
-        .px(8.0)
-        .gap(4.0)
+        .h(58.0)
+        .px(12.0)
+        .gap(6.0)
         .center_y()
-        .fill(p.panel)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-        .child(ui::icon_button("add-instance", &crate::icons::PLUS, locale.text("Add Instance"), p, true, |s: &mut MainWin| {
+        .fill(p.surface_low)
+        .child(
+            row()
+                .key("brand")
+                .h(38.0)
+                .px(4.0)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    el()
+                        .size(32.0, 32.0)
+                        .radius(13.0)
+                        .continuous_corners()
+                        .linear_gradient(0.8, [(0.0, p.accent), (1.0, p.secondary)])
+                        .center()
+                        .child(text("S").font(type_::TITLE).color(p.on_accent)),
+                )
+                .child(text("Spectra").font(type_::TITLE).color(p.text)),
+        )
+        .child(ui::primary_button("add-instance", Some(&crate::icons::PLUS), locale.text("Add Instance"), p, true, |s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::create_instance());
         }))
-        .child(ui::v_separator(p).h(24.0))
         .child(folders_trigger)
         .child(ui::icon_button("settings", &crate::icons::SETTINGS, locale.text("Settings"), p, true, |s: &mut MainWin| {
             crate::settings_window::open(&s.shared);
         }))
         .child(help_trigger)
-        .child(ui::v_separator(p).h(24.0))
         .child(
             // Upstream `actionCAT`; `EnableCat` is the hidden availability setting.
             row()
@@ -397,18 +435,18 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .role("button")
                 .label("Meow")
                 .help("It's a fluffy kitty :3")
-                .h(28.0)
-                .px(6.0)
-                .center_y()
-                .radius(6.0)
-                .fill(if s.cat_on { p.selection } else { p.panel })
-                .border(1.0, p.border)
+                .size(34.0, 34.0)
+                .center()
+                .radius(17.0)
+                .continuous_corners()
+                .fill(if s.cat_on { p.tertiary_container } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
+                .press_fill(p.press)
                 .on_press(|s: &mut MainWin| {
                     s.cat_on = !s.cat_on;
                     save_global_setting(s, "TheCat", if s.cat_on { "true" } else { "false" });
                 })
-                .child(rune::icon(&crate::icons::CAT, 16.0).color(p.text)),
+                .child(rune::icon(&crate::icons::CAT, 16.0).color(if s.cat_on { p.on_tertiary_container } else { p.secondary_text })),
         )
         .child(
             row()
@@ -416,20 +454,21 @@ fn toolbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El>) -
                 .role("button")
                 .label(if s.list_view { "List view" } else { "Icon view" })
                 .help("Toggle detailed list view")
-                .h(28.0)
-                .px(6.0)
-                .center_y()
-                .radius(6.0)
-                .fill(if s.list_view { p.selection } else { p.panel })
-                .border(1.0, p.border)
+                .size(34.0, 34.0)
+                .center()
+                .radius(17.0)
+                .continuous_corners()
+                .fill(if s.list_view { p.accent_container } else { Color::TRANSPARENT })
                 .hover_fill(p.hover)
+                .press_fill(p.press)
                 .on_press(|s: &mut MainWin| {
                     s.list_view = !s.list_view;
                     save_global_setting(s, "InstanceViewMode", if s.list_view { "list" } else { "icon" });
                 })
-                .child(rune::icon(&crate::icons::LAYERS, 16.0).color(p.text)),
+                .child(rune::icon(&crate::icons::LAYERS, 16.0).color(if s.list_view { p.on_accent_container } else { p.secondary_text })),
         )
         .child(el().grow(1.0).h(1.0))
+        .child(search_input)
         .child(accounts_trigger)
 }
 
@@ -481,6 +520,8 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .fill(p.window)
+        .linear_gradient(1.57, [(0.0, p.window), (1.0, p.surface_low)])
         .accepts_files(|path: &std::path::Path| dnd::is_modpack(path))
         .on_drop_files(|s: &mut MainWin, files, _tx| {
             if let Some(path) = dnd::first_modpack(files) {
@@ -491,6 +532,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         });
 
     if instances.is_empty() {
+        let welcome = filter.is_empty();
         return column.child(
             col()
                 .key("instance-empty")
@@ -499,13 +541,40 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 .w_full()
                 .center()
                 .child(
-                    text(if filter.is_empty() {
-                        locale.text("Welcome!\nClick \"Add Instance\" to get started.").to_owned()
-                    } else {
-                        locale.text("No instances match the filter").to_owned()
-                    })
-                    .font(type_::TITLE)
-                    .color(p.muted_text),
+                    col()
+                        .key("empty-card")
+                        .w(340.0)
+                        .padding(28.0)
+                        .gap(12.0)
+                        .items_center()
+                        .radius(32.0)
+                        .continuous_corners()
+                        .fill(p.surface_high)
+                        .border(1.0, p.outline_variant)
+                        .shadow(2.0, 14.0, p.shadow.alpha(0.16))
+                        .child(
+                            el()
+                                .size(72.0, 72.0)
+                                .radius(26.0)
+                                .continuous_corners()
+                                .linear_gradient(0.8, [(0.0, p.accent), (1.0, p.secondary)])
+                                .center()
+                                .child(rune::icon(if welcome { &crate::icons::PLUS } else { &crate::icons::SEARCH }, 30.0).color(p.on_accent)),
+                        )
+                        .child(
+                            text(if welcome { locale.text("Build your library").to_owned() } else { locale.text("No instances match").to_owned() })
+                                .font(type_::TITLE)
+                                .color(p.text),
+                        )
+                        .child(
+                            text(if welcome {
+                                locale.text("Click \"Add Instance\" to create your first Spectra instance.").to_owned()
+                            } else {
+                                locale.text("Try a different search or clear the filter.").to_owned()
+                            })
+                            .font(type_::BODY)
+                            .color(p.secondary_text),
+                        ),
                 ),
         );
     }
@@ -533,8 +602,8 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .gap(12.0)
-        .padding(12.0)
+        .gap(18.0)
+        .padding(16.0)
         .scroll(ScrollSpec::default());
     for (group, indices) in ordered {
         let label = if group.is_empty() { locale.text("Ungrouped").to_owned() } else { group.clone() };
@@ -544,18 +613,21 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
             s.layout_rects.borrow_mut().insert(group_key.clone(), rect);
         }
         let g2 = group.clone();
+        let count = indices.len();
         container = container.child(
             row()
                 .key(group_key)
                 .role("button")
                 .label(label.clone())
                 .w_full()
-                .h(24.0)
-                .px(4.0)
-                .gap(6.0)
+                .h(30.0)
+                .px(8.0)
+                .gap(7.0)
                 .center_y()
-                .radius(4.0)
+                .radius(15.0)
+                .continuous_corners()
                 .hover_fill(p.hover)
+                .press_fill(p.press)
                 .on_press(move |s: &mut MainWin| {
                     if !s.collapsed_groups.remove(&g2) {
                         s.collapsed_groups.insert(g2.clone());
@@ -564,10 +636,11 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                 .child(
                     rune::icon(if collapsed { &crate::icons::CHEVRON_RIGHT } else { &crate::icons::CHEVRON_DOWN }, 14.0)
                         .font(type_::LABEL)
-                        .color(p.secondary_text),
+                        .color(p.accent),
                 )
-                .child(text(label).font(type_::SECTION).color(p.secondary_text))
-                .child(el().grow(1.0).h(1.0).fill(p.border)),
+                .child(text(label).font(type_::SECTION).color(p.text))
+                .child(ui::chip(format!("group-count-{group}"), count.to_string(), p.accent_container, p.on_accent_container))
+                .child(el().grow(1.0).h(1.0).fill(p.outline_variant)),
         );
         if collapsed {
             continue;
@@ -583,7 +656,7 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
             }
             container = container.child(rows);
         } else {
-            let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(5.0);
+            let mut grid = row().key(format!("grid-{group}")).w_full().flex_wrap().gap(10.0);
             for idx in indices {
                 let (id, name, _, kind) = instances[idx].clone();
                 let icon = icons.iter().find(|(iid, _)| *iid == id).and_then(|(_, p)| p.clone());
@@ -625,7 +698,24 @@ fn instance_grid(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
             content = content.child(cat_el.pixels_tint(p.text).opacity(cat.opacity));
         }
     }
-    column.child(content.child(container))
+    column
+        .child(
+            el()
+                .key("ambient-primary")
+                .absolute(500.0, 10.0)
+                .size(300.0, 190.0)
+                .radius(95.0)
+                .radial_gradient([0.5, 0.5], [150.0, 95.0], [(0.0, p.accent.alpha(0.11)), (1.0, p.accent.alpha(0.0))]),
+        )
+        .child(
+            el()
+                .key("ambient-secondary")
+                .absolute(60.0, 350.0)
+                .size(260.0, 170.0)
+                .radius(85.0)
+                .radial_gradient([0.5, 0.5], [130.0, 85.0], [(0.0, p.secondary.alpha(0.09)), (1.0, p.secondary.alpha(0.0))]),
+        )
+        .child(content.child(container))
 }
 
 fn instance_row(
@@ -649,8 +739,8 @@ fn instance_row(
             let image = cache.file(path, 20.0, 2.0);
             el().size(20.0, 20.0).radius(4.0).clip_soft(0.0).fill(p.panel).pixels(image.pixels())
         }
-        _ => el().size(20.0, 20.0).radius(4.0).fill(p.success_bg).center()
-            .child(text(name.chars().next().unwrap_or('?').to_uppercase().to_string()).font(type_::MONO_CAPTION).color(p.success)),
+        _ => el().size(28.0, 28.0).radius(11.0).continuous_corners().fill(p.secondary_container).center()
+            .child(text(name.chars().next().unwrap_or('?').to_uppercase().to_string()).font(type_::MONO_CAPTION).color(p.on_secondary_container)),
     };
     instance_interactive_row(
         key,
@@ -660,28 +750,32 @@ fn instance_row(
         p,
         row()
             .w_full()
-            .h(32.0)
-            .px(6.0)
-            .gap(8.0)
+            .h(40.0)
+            .px(8.0)
+            .gap(10.0)
             .center_y()
             .child(icon_el)
-            .child(text(name).font(type_::LABEL).color(p.text).w(220.0).truncate())
+            .child(text(name).font(type_::LABEL).color(if selected { p.on_accent_container } else { p.text }).w(220.0).truncate())
             .child(text(group.unwrap_or_else(|| "-".into())).font(type_::MONO_CAPTION).color(p.secondary_text).w(130.0).truncate())
             .child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text).grow(1.0)),
     )
 }
 
 fn instance_interactive_row(key: String, id: String, selected: bool, running: bool, p: &Palette, content: El) -> El {
-    let tile_bg = if selected { p.selection } else { p.panel };
+    let tile_bg = if selected { p.accent_container } else { p.surface_high };
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
-    content
-        .key(key)
-        .radius(6.0)
-        .fill(tile_bg)
-        .border(1.0, if running { p.success } else { rune::Color::TRANSPARENT })
-        .hover_fill(p.hover)
+    ui::tactile(
+        content
+            .key(key)
+            .radius(16.0)
+            .continuous_corners()
+            .fill(tile_bg)
+            .border(1.0, if running { p.success } else if selected { p.accent } else { p.outline_variant })
+            .hover_fill(if selected { p.accent_container.mix(Color::WHITE, 0.04) } else { p.surface_highest })
+            .press_fill(if selected { p.accent_container.mix(Color::BLACK, 0.05) } else { p.surface_high.mix(Color::BLACK, 0.04) }),
+    )
         .on_press(move |s: &mut MainWin| {
             let mut shared = state::lock(&s.shared);
             shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
@@ -761,21 +855,18 @@ fn instance_tile(
     if let Some(rect) = cx.window_layout(&key) {
         s.layout_rects.borrow_mut().insert(key.clone(), rect);
     }
-    let tile_bg = if selected { p.selection } else { p.panel };
+    let tile_bg = if selected { p.accent_container } else { p.surface_high };
     let id_press = id.clone();
     let id_open = id.clone();
     let id_drag = id.clone();
 
-    // Icon: the instance's icon file when it has one (the image cache decodes
-    // png/jpg/webp/svg off-thread), otherwise a letter tile. There is no
-    // bundled grass-block asset in the port, so the letter tile keeps the
-    // legacy green fallback.
     let icon_el = match (&s.cache, &icon_path) {
         (Some(cache), Some(path)) => {
-            let image = cache.file(path, 48.0, 2.0);
+            let image = cache.file(path, 52.0, 2.0);
             el()
-                .size(48.0, 48.0)
-                .radius(8.0)
+                .size(52.0, 52.0)
+                .radius(17.0)
+                .continuous_corners()
                 .clip_soft(0.0)
                 .fill(p.panel)
                 .pixels(image.pixels())
@@ -783,62 +874,92 @@ fn instance_tile(
         _ => letter_tile(&name, running, p),
     };
 
-    let mut tile = col()
-        .key(format!("tile-{id}"))
-        .w(100.0)
-        .padding(5.0)
-        .gap(4.0)
-        .items_center()
-        .radius(8.0)
-        .fill(tile_bg)
-        .border(1.0, if running { p.success } else { rune::Color::TRANSPARENT })
-        .hover_fill(p.hover)
-        .on_press(move |s: &mut MainWin| {
-            let mut shared = state::lock(&s.shared);
-            shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
-                None
-            } else {
-                Some(id_press.clone())
-            };
-            shared.touch();
-        })
-        .on_double_press(move |s: &mut MainWin| {
-            let mut shared = state::lock(&s.shared);
-            shared.selected = Some(id_open.clone());
-            shared.touch();
-            drop(shared);
-            crate::instance_window::open(&s.shared, &id_open);
-        })
-        .on_drag(move |s: &mut MainWin, drag: &mut rune::Drag, _tx: &mut Tx| {
-            handle_tile_drag(s, &id_drag, drag);
-        })
-        .child(icon_el)
-        .child(
-            text(name.clone())
-                .key(format!("tile-name-{id}"))
-                .font(type_::LABEL)
-                .color(p.text)
-                .max_w(90.0),
-        );
+    let mut tile = ui::tactile(
+        col()
+            .key(key)
+            .w(112.0)
+            .padding(8.0)
+            .gap(6.0)
+            .items_center()
+            .radius(22.0)
+            .continuous_corners()
+            .fill(tile_bg)
+            .border(
+                if running || selected { 1.5 } else { 1.0 },
+                if running { p.success } else if selected { p.accent } else { p.outline_variant },
+            )
+            .shadow(1.0, 5.0, p.shadow.alpha(if selected { 0.18 } else { 0.10 }))
+            .hover_fill(if selected { p.accent_container.mix(Color::WHITE, 0.04) } else { p.surface_highest })
+            .press_fill(if selected { p.accent_container.mix(Color::BLACK, 0.05) } else { p.surface_high.mix(Color::BLACK, 0.04) }),
+    )
+    .on_press(move |s: &mut MainWin| {
+        let mut shared = state::lock(&s.shared);
+        shared.selected = if shared.selected.as_deref() == Some(id_press.as_str()) {
+            None
+        } else {
+            Some(id_press.clone())
+        };
+        shared.touch();
+    })
+    .on_double_press(move |s: &mut MainWin| {
+        let mut shared = state::lock(&s.shared);
+        shared.selected = Some(id_open.clone());
+        shared.touch();
+        drop(shared);
+        crate::instance_window::open(&s.shared, &id_open);
+    })
+    .on_drag(move |s: &mut MainWin, drag: &mut rune::Drag, _tx: &mut Tx| {
+        handle_tile_drag(s, &id_drag, drag);
+    })
+    .child(icon_el)
+    .child(
+        text(name.clone())
+            .key(format!("tile-name-{id}"))
+            .font(type_::LABEL)
+            .color(if selected { p.on_accent_container } else { p.text })
+            .max_w(96.0)
+            .truncate(),
+    );
     if kind != "Java" {
-        tile = tile.child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text));
+        tile = tile.child(ui::chip(format!("tile-kind-{id}"), kind, p.secondary_container, p.on_secondary_container));
     }
     tile
 }
 
+fn name_hue(name: &str) -> f32 {
+    let hash = name.bytes().fold(0u32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as u32));
+    (hash % 360) as f32
+}
+
+/// Generated instance artwork for the default icon: a stable two-tone OKLCH
+/// gradient with the instance initial. It is intentionally small and geometric,
+/// more like a Material avatar than a fake Minecraft asset.
 fn letter_tile(name: &str, running: bool, p: &Palette) -> El {
-    let tile = el().size(48.0, 48.0)
-        .radius(8.0)
-        .fill(p.success_bg)
+    letter_tile_sized(name, running, p, 52.0)
+}
+
+fn letter_tile_sized(name: &str, running: bool, p: &Palette, size: f32) -> El {
+    let hue = name_hue(name);
+    let dark = p.window.luminance() < 0.5;
+    let hi = rune::oklch(if dark { 0.55 } else { 0.74 }, 0.13, hue);
+    let lo = rune::oklch(if dark { 0.34 } else { 0.52 }, 0.15, (hue + 42.0) % 360.0);
+    let fg = if dark { rune::oklch(0.96, 0.01, hue) } else { Color::WHITE };
+    let tile = el()
+        .size(size, size)
+        .radius(size * 0.35)
+        .continuous_corners()
+        .fill(hi)
+        .linear_gradient(0.8, [(0.0, hi), (1.0, lo)])
+        .shadow(1.0, 4.0, p.shadow.alpha(0.16))
         .center();
     if running {
-        tile.child(rune::icon(&crate::icons::PLAY, 28.0).color(p.success))
+        tile.child(rune::icon(&crate::icons::PLAY, 28.0).color(fg))
     } else {
         let letter = name.chars()
             .next()
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string());
-        tile.child(text(letter).font(rune::tok::type_::TITLE).color(p.success))
+        tile.child(text(letter).font(rune::tok::type_::TITLE).color(fg))
     }
 }
 
@@ -879,18 +1000,32 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                 let image = cache.file(path, 80.0, 2.0);
                 el().size(80.0, 80.0).center().pixels(image.pixels())
             }
-            _ => letter_tile(&name, is_running, p),
+            _ if enabled => letter_tile_sized(&name, is_running, p, 64.0),
+            _ => el()
+                .size(64.0, 64.0)
+                .radius(23.0)
+                .continuous_corners()
+                .fill(p.surface_highest.alpha(0.55))
+                .center()
+                .child(rune::icon(&crate::icons::LAYERS, 28.0).color(p.muted_text)),
         };
-        row()
-            .key("sidebar-icon")
-            .role("button")
-            .label(locale.text("Change Icon"))
-            .w_full()
-            .h(88.0)
-            .center()
-            .radius(8.0)
-            .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
-            .hover_fill(p.hover)
+        ui::tactile(
+            row()
+                .key("sidebar-icon")
+                .role("button")
+                .label(locale.text("Change Icon"))
+                .w_full()
+                .h(104.0)
+                .center()
+                .radius(24.0)
+                .continuous_corners()
+                .fill(if enabled { p.surface_high } else { p.surface_high.alpha(0.5) })
+                .linear_gradient(0.7, [(0.0, p.accent_container.alpha(0.55)), (1.0, p.surface_high)])
+                .border(1.0, if enabled { p.outline_variant } else { p.outline_variant.alpha(0.5) })
+                .shadow(1.0, 5.0, p.shadow.alpha(0.12))
+                .hover_fill(p.surface_highest)
+                .press_fill(p.surface_high),
+        )
             .on_press(move |s: &mut MainWin| {
                 if let Some(id) = &icon_id {
                     let (inst, icons_dir) = {
@@ -912,10 +1047,12 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
             .role("button")
             .label(locale.text("Rename"))
             .w_full()
-            .h(24.0)
+            .h(34.0)
             .center()
-            .radius(4.0)
+            .radius(17.0)
+            .continuous_corners()
             .hover_fill(p.hover)
+            .press_fill(p.press)
             .on_press(move |s: &mut MainWin| {
                 if let Some(id) = &rename_id2 {
                     let current = {
@@ -937,52 +1074,69 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
 
     let mut side = col()
         .key("instance-sidebar")
-        .w(190.0)
+        .w(216.0)
         .h_full()
-        .padding(6.0)
-        .gap(3.0)
-        .fill(p.panel)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
+        .padding(10.0)
+        .gap(7.0)
+        .fill(p.surface_low)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.outline_variant)
         .scroll(ScrollSpec::default())
         .child(big_icon)
         .child(name_label)
-        .child(ui::h_separator(p));
+        .child(
+            row()
+                .key("sidebar-state")
+                .w_full()
+                .center()
+                .child(if is_running {
+                    ui::chip("sidebar-running", locale.text("Running"), p.success_bg, p.success)
+                } else if enabled {
+                    ui::chip("sidebar-ready", locale.text("Ready"), p.secondary_container, p.on_secondary_container)
+                } else {
+                    ui::chip("sidebar-none", locale.text("No selection"), p.surface_highest, p.muted_text)
+                }),
+        )
+        .child(el().h(3.0).w_full());
 
     // Launch split button + Kill
     side = side.child(
         row()
             .key("launch-row")
             .w_full()
-            .gap(0.0)
+            .gap(6.0)
             .child({
                 let launch_id = selected.clone();
-                row()
-                    .key("launch")
-                    .role("button")
-                    .label(locale.text("Launch"))
-                    .grow(1.0)
-                    .h(28.0)
-                    .px(8.0)
-                    .center_y()
-                    .radius(6.0)
-                    .fill(if enabled && !is_running { p.panel } else { p.panel.alpha(0.5) })
-                    .border(1.0, if enabled && !is_running { p.border } else { p.border.alpha(0.5) })
-                    .hover_fill(p.hover)
-                    .press_fill(p.press)
+                let live = enabled && !is_running;
+                ui::tactile(
+                    row()
+                        .key("launch")
+                        .role("button")
+                        .label(locale.text("Launch"))
+                        .grow(1.0)
+                        .h(44.0)
+                        .px(12.0)
+                        .center()
+                        .radius(22.0)
+                        .continuous_corners()
+                        .fill(if live { p.accent } else { p.surface_highest.alpha(0.55) })
+                        .hover_fill(if live { p.accent.mix(Color::WHITE, 0.08) } else { p.surface_highest.alpha(0.55) })
+                        .press_fill(if live { p.accent.mix(Color::BLACK, 0.10) } else { p.surface_highest.alpha(0.55) })
+                        .shadow(1.0, 6.0, p.shadow.alpha(if live { 0.20 } else { 0.0 })),
+                )
                     .on_press(move |s: &mut MainWin| {
-                        if enabled && !is_running {
+                        if live {
                             if let Some(id) = &launch_id {
                                 s.console_open = true;
                                 Shared::start_launch(&s.shared, id);
                             }
                         }
                     })
-                    .gap(6.0)
-                    .child(rune::icon(&crate::icons::PLAY, 14.0).color(if enabled && !is_running { p.text } else { p.muted_text }))
+                    .gap(7.0)
+                    .child(rune::icon(&crate::icons::PLAY, 17.0).color(if live { p.on_accent } else { p.muted_text }))
                     .child(
                         text(locale.text("Launch"))
-                            .font(type_::LABEL)
-                            .color(if enabled && !is_running { p.text } else { p.muted_text }),
+                            .font(type_::TITLE)
+                            .color(if live { p.on_accent } else { p.muted_text }),
                     )
             })
             .child(launch_options),
@@ -1027,22 +1181,24 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
             row()
                 .key("export-row")
                 .w_full()
-                .gap(0.0)
+                .gap(6.0)
                 .child({
                     let export_id2 = export_id.clone();
-                    row()
-                        .key("export")
-                        .role("button")
-                        .label(locale.text("Export"))
-                        .grow(1.0)
-                        .h(28.0)
-                        .px(8.0)
-                        .center_y()
-                        .radius(6.0)
-                        .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
-                        .border(1.0, p.border)
-                        .hover_fill(p.hover)
-                        .press_fill(p.press)
+                    ui::tactile(
+                        row()
+                            .key("export")
+                            .role("button")
+                            .label(locale.text("Export"))
+                            .grow(1.0)
+                            .h(36.0)
+                            .px(10.0)
+                            .center_y()
+                            .radius(18.0)
+                            .continuous_corners()
+                            .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
+                            .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
+                            .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) }),
+                    )
                         .on_press(move |s: &mut MainWin| {
                             if let Some(id) = &export_id2 {
                                 let name = {
@@ -1052,12 +1208,12 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                                 s.prompt = Some(prompts::Prompt::export(id.clone(), name));
                             }
                         })
-                        .gap(6.0)
-                        .child(rune::icon(&crate::icons::SHARE, 14.0).color(if enabled { p.text } else { p.muted_text }))
+                        .gap(7.0)
+                        .child(rune::icon(&crate::icons::SHARE, 14.0).color(if enabled { p.on_secondary_container } else { p.muted_text }))
                         .child(
                             text(locale.text("Export"))
                                 .font(type_::LABEL)
-                                .color(if enabled { p.text } else { p.muted_text }),
+                                .color(if enabled { p.on_secondary_container } else { p.muted_text }),
                         )
                 })
                 .child(export_options),
@@ -1118,14 +1274,14 @@ fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .key("export-options")
         .role("button")
         .label(locale.text("Export format"))
-        .w(24.0)
-        .h(28.0)
+        .w(36.0)
+        .h(36.0)
         .center()
-        .radius(6.0)
-        .fill(if enabled { p.panel } else { p.panel.alpha(0.5) })
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .press_fill(p.press)
+        .radius(18.0)
+        .continuous_corners()
+        .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
+        .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
+        .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
         .on_press(move |s: &mut MainWin| {
             if enabled {
                 s.export_options_open = !s.export_options_open;
@@ -1210,14 +1366,14 @@ fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .key("launch-options")
         .role("button")
         .label(locale.text("Launch options"))
-        .w(28.0)
-        .h(28.0)
+        .w(44.0)
+        .h(44.0)
         .center()
-        .radius(6.0)
-        .fill(if can_open { p.panel } else { p.panel.alpha(0.5) })
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .press_fill(p.press)
+        .radius(22.0)
+        .continuous_corners()
+        .fill(if can_open { p.accent_container } else { p.surface_highest.alpha(0.45) })
+        .hover_fill(if can_open { p.accent_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
+        .press_fill(if can_open { p.accent_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
         .on_press(move |s: &mut MainWin| {
             s.launch_options_open = !s.launch_options_open;
             if s.launch_options_open {
@@ -1325,16 +1481,16 @@ fn console_panel(s: &MainWin, p: &Palette) -> El {
         .w_full()
         .h(200.0)
         .fill(p.base)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.outline_variant)
         .child(
             row()
                 .key("console-header")
                 .w_full()
-                .h(28.0)
-                .px(8.0)
+                .h(34.0)
+                .px(10.0)
                 .gap(8.0)
                 .center_y()
-                .fill(p.panel)
+                .fill(p.surface_high)
                 .child(text(locale.text("Console")).font(type_::LABEL).color(p.text).grow(1.0))
                 .child(
                     text_input(&s.console_filter, type_::LABEL)
@@ -1385,24 +1541,26 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
     row()
         .key("news-bar")
         .w_full()
-        .h(26.0)
-        .px(6.0)
+        .h(34.0)
+        .px(8.0)
         .center_y()
-        .gap(6.0)
-        .fill(p.panel)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .gap(8.0)
+        .fill(p.surface_low)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.outline_variant)
         .child(
             row()
                 .key("news-title")
                 .role("button")
                 .label(headline.clone())
                 .grow(1.0)
-                .h(22.0)
-                .px(6.0)
-                .gap(6.0)
+                .h(26.0)
+                .px(8.0)
+                .gap(7.0)
                 .center_y()
-                .radius(4.0)
+                .radius(13.0)
+                .continuous_corners()
                 .hover_fill(if live { p.hover } else { rune::Color::TRANSPARENT })
+                .press_fill(if live { p.press } else { rune::Color::TRANSPARENT })
                 .on_press(move |_s: &mut MainWin| {
                     if let Some(link) = &link {
                         let _ = std::process::Command::new("xdg-open").arg(link).spawn();
@@ -1421,19 +1579,20 @@ fn news_bar(s: &MainWin, p: &Palette) -> El {
                 .key("news-more")
                 .role("button")
                 .label(locale.text("More News"))
-                .h(22.0)
-                .px(8.0)
+                .h(26.0)
+                .px(9.0)
                 .center_y()
-                .gap(4.0)
-                .radius(4.0)
-                .border(1.0, p.border)
-                .fill(p.panel)
-                .hover_fill(p.hover)
+                .gap(5.0)
+                .radius(13.0)
+                .continuous_corners()
+                .fill(p.accent_container)
+                .hover_fill(p.accent_container.mix(Color::WHITE, 0.06))
+                .press_fill(p.accent_container.mix(Color::BLACK, 0.06))
                 .on_press(|_s: &mut MainWin| {
                     let _ = std::process::Command::new("xdg-open").arg("https://prismlauncher.org/news/").spawn();
                 })
                 .child(rune::icon(&crate::icons::NEWSPAPER, 14.0).color(p.secondary_text))
-                .child(text(locale.text("More News")).font(type_::LABEL).color(p.text)),
+                .child(text(locale.text("More News")).font(type_::LABEL).color(p.on_accent_container)),
         )
 }
 
@@ -1457,12 +1616,12 @@ fn status_bar(s: &MainWin, p: &Palette) -> El {
     let mut bar = row()
         .key("status-bar")
         .w_full()
-        .h(24.0)
-        .px(8.0)
+        .h(28.0)
+        .px(10.0)
         .center_y()
-        .gap(8.0)
-        .fill(p.panel)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .gap(10.0)
+        .fill(p.surface_low)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.outline_variant)
         .child(
             text(description)
                 .font(type_::MONO_CAPTION)

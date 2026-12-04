@@ -496,28 +496,31 @@ fn page_button(page: Page, label: &str, selected: bool, p: &Palette) -> El {
         Page::Tools => &crate::icons::TERMINAL,
         Page::Language => &crate::icons::INFO,
     };
+    let fg = if selected { p.on_accent_container } else { p.text };
     let b = row()
         .key(format!("page-{label}"))
         .role("button")
         .label(label.to_owned())
-        .h(28.0)
-        .px(10.0)
+        .h(34.0)
+        .px(12.0)
         .center()
-        .gap(6.0)
-        .radius(6.0)
-        .child(rune::icon(icon, 14.0).color(p.text))
-        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
+        .gap(7.0)
+        .radius(17.0)
+        .continuous_corners()
+        .child(rune::icon(icon, 14.0).color(fg))
+        .child(text(label.to_owned()).font(type_::LABEL).color(fg));
     if selected {
-        b.fill(p.selection).border(1.0, p.accent)
+        b.fill(p.accent_container).border(1.0, p.accent.alpha(0.35))
     } else {
-        b.fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(move |s: &mut SettingsWin| {
-                s.page = page;
-                s.status.clear();
-            })
+        ui::tactile(
+            b.fill(p.surface_high)
+                .hover_fill(p.hover)
+                .press_fill(p.press),
+        )
+        .on_press(move |s: &mut SettingsWin| {
+            s.page = page;
+            s.status.clear();
+        })
     }
 }
 
@@ -533,45 +536,49 @@ fn tx_button(
         .key(key)
         .role("button")
         .label(label.clone())
-        .h(28.0)
-        .px(10.0)
+        .h(32.0)
+        .px(11.0)
         .center()
-        .radius(6.0)
-        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
+        .radius(16.0)
+        .continuous_corners()
+        .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text.alpha(0.62) }));
     if enabled {
-        b = b
-            .fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press_tx(on_press);
+        b = ui::tactile(
+            b.fill(p.surface_high)
+                .hover_fill(p.hover)
+                .press_fill(p.press),
+        )
+        .on_press_tx(on_press);
     } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+        b = b.fill(p.surface_high.alpha(0.45));
     }
     b
 }
 
 fn proxy_mode_button(mode: ProxyMode, label: &str, selected: bool, p: &Palette) -> El {
+    let fg = if selected { p.on_accent_container } else { p.text };
     let b = row()
         .key(format!("proxy-{label}"))
         .role("button")
         .label(label.to_owned())
-        .h(28.0)
-        .px(10.0)
+        .h(32.0)
+        .px(11.0)
         .center()
-        .radius(6.0)
-        .child(text(label.to_owned()).font(type_::LABEL).color(p.text));
+        .radius(16.0)
+        .continuous_corners()
+        .child(text(label.to_owned()).font(type_::LABEL).color(fg));
     if selected {
-        b.fill(p.selection).border(1.0, p.accent)
+        b.fill(p.accent_container).border(1.0, p.accent.alpha(0.35))
     } else {
-        b.fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(move |s: &mut SettingsWin| {
-                s.proxy_mode = mode;
-                s.status.clear();
-            })
+        ui::tactile(
+            b.fill(p.surface_high)
+                .hover_fill(p.hover)
+                .press_fill(p.press),
+        )
+        .on_press(move |s: &mut SettingsWin| {
+            s.proxy_mode = mode;
+            s.status.clear();
+        })
     }
 }
 
@@ -991,7 +998,7 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
     };
     let dark = ui::system_dark(&paths, cx.system_dark());
     let p = ui::palette(dark, &paths);
-    let kit = rune_kit::Kit::neutral(dark);
+    let kit = ui::kit(dark, &p);
     let mut layer = Vec::new();
 
     let body = match s.page {
@@ -1014,16 +1021,43 @@ pub fn view(s: &SettingsWin, cx: &mut Cx<SettingsWin>) -> El {
         .w_full()
         .h_full()
         .fill(p.window)
-        .padding(16.0)
+        .padding(18.0)
         .gap(12.0)
-        .child(text(locale.text("Settings").to_owned()).font(type_::TITLE).color(p.text))
-        .child(ui::h_separator(&p))
+        .child(
+            row()
+                .key("settings-title")
+                .w_full()
+                .center_y()
+                .gap(9.0)
+                .child(
+                    el()
+                        .size(30.0, 30.0)
+                        .radius(12.0)
+                        .continuous_corners()
+                        .linear_gradient(0.8, [(0.0, p.accent), (1.0, p.secondary)])
+                        .center()
+                        .child(rune::icon(&crate::icons::SETTINGS, 15.0).color(p.on_accent)),
+                )
+                .child(text(locale.text("Settings").to_owned()).font(type_::TITLE).color(p.text)),
+        )
         .child(tabs)
         .child(
-            body.scroll(ScrollSpec::default())
+            col()
+                .key("settings-card")
+                .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .w_full(),
+                .padding(14.0)
+                .radius(24.0)
+                .continuous_corners()
+                .fill(p.panel)
+                .border(1.0, p.outline_variant)
+                .child(
+                    body.scroll(ScrollSpec::default())
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .w_full(),
+                ),
         )
         .child(
             row()

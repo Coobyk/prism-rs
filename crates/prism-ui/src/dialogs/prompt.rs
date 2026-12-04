@@ -194,7 +194,7 @@ pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
 }
 
 fn copy_options(d: &Prompt, p: &Palette) -> El {
-    let kit = rune_kit::Kit::neutral(p.window.luminance() < 0.5);
+    let kit = ui::kit(p.window.luminance() < 0.5, p);
     let mut list = col().key("prompt-copy-options").gap(2.0);
     for (index, label) in COPY_FLAGS.iter().enumerate() {
         let checked = d.copy_flags[index];
