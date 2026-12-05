@@ -1,11 +1,10 @@
 //! Main window: the launcher shell.
 //!
-//! Layout mirrors PrismLauncher's `MainWindow.ui`:
-//! - top main toolbar (Add Instance | Import | pack imports, Folders, Skins,
-//!   Tools, Settings, Help | Check for Updates | Accounts)
-//! - central instance view (grouped icon grid + search) with a right-side
-//!   instance toolbar (Launch, Kill, Edit, Copy, Export, ...)
-//! - bottom news bar, status bar and a live console panel.
+//! The active shell is Spectra's Minecraft-native world-select composition in
+//! `world_select`: a pixel logo and splash line, centered selected-world panel,
+//! bottom instance hotbar, and floating inventory-slot chrome. Older rail/grid
+//! helpers remain below as reusable implementation fragments while secondary
+//! behavior is migrated.
 
 mod about;
 mod cat;
@@ -15,6 +14,7 @@ mod folders;
 mod help;
 mod prompts;
 mod shortcuts;
+mod world_select;
 
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
@@ -296,13 +296,19 @@ pub fn view(s: &MainWin, cx: &mut Cx<MainWin>) -> El {
                 ));
             }
         })
-        .child(scene_background(&p));
+        .child(world_select::scene(&p));
     if let Some(cat_el) = cat_overlay(s, &p) {
         body = body.child(cat_el);
     }
-    body = body
-        .child(instance_rail(s, &p, cx))
-        .child(command_deck(s, &p, &kit, &mut layer, launch_options, export_options));
+    body = body.child(world_select::world_select(
+        s,
+        &p,
+        &kit,
+        &mut layer,
+        cx,
+        launch_options,
+        export_options,
+    ));
     if let Some(warning) = s.warnings.first() {
         body = body.child(
             text(warning.clone())
@@ -2506,11 +2512,11 @@ fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .key("export-options")
         .role("button")
         .label(locale.text("Export format"))
-        .w(36.0)
-        .h(36.0)
+        .size(38.0, 38.0)
         .center()
         .radius(0.0)
-        .fill(Color::TRANSPARENT)
+        .fill(rune::oklch(0.22, 0.012, 150.0).alpha(0.88))
+        .border(2.0, Color::BLACK.alpha(0.55))
         .hover_fill(if enabled { p.hover } else { Color::TRANSPARENT })
         .press_fill(if enabled { p.press } else { Color::TRANSPARENT })
         .on_press(move |s: &mut MainWin| {
@@ -2597,13 +2603,14 @@ fn launch_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .key("launch-options")
         .role("button")
         .label(locale.text("Launch options"))
-        .w(44.0)
-        .h(44.0)
+        .w(46.0)
+        .h(48.0)
         .center()
         .radius(0.0)
-        .fill(if can_open { p.accent_container } else { p.surface_highest.alpha(0.45) })
-        .hover_fill(if can_open { p.accent_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
-        .press_fill(if can_open { p.accent_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
+        .fill(if can_open { p.accent.mix(Color::BLACK, 0.36) } else { p.surface_highest.alpha(0.45) })
+        .border(2.0, Color::BLACK.alpha(0.52))
+        .hover_fill(if can_open { p.accent.mix(Color::BLACK, 0.26) } else { p.surface_highest.alpha(0.45) })
+        .press_fill(if can_open { p.accent.mix(Color::BLACK, 0.48) } else { p.surface_highest.alpha(0.45) })
         .on_press(move |s: &mut MainWin| {
             s.launch_options_open = !s.launch_options_open;
             if s.launch_options_open {

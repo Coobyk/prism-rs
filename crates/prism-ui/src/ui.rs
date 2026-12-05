@@ -51,11 +51,17 @@ pub fn hex_color(s: &str) -> Option<Color> {
 /// Derive rune-kit's menu/form tokens from Spectra's palette so overlays and
 /// controls do not look like a separate UI framework.
 pub fn kit(_dark: bool, p: &Palette) -> rune_kit::Kit {
-    rune_kit::Kit::from_palette(rune_kit::PaletteSeed {
+    let mut kit = rune_kit::Kit::from_palette(rune_kit::PaletteSeed {
         bg: p.window,
         fg: p.text,
         accent: p.accent,
-    })
+    });
+    kit.radius.xs = 0.0;
+    kit.radius.sm = 0.0;
+    kit.radius.md = 0.0;
+    kit.radius.lg = 0.0;
+    kit.radius.xl = 0.0;
+    kit
 }
 
 fn rgb_opt(hex: u32) -> Option<Color> {

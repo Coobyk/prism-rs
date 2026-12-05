@@ -5,7 +5,7 @@
 
 use crate::main_window::MainWin;
 use crate::state;
-use crate::ui::{self, Palette};
+use crate::ui::Palette;
 use rune::El;
 use rune_kit::{Kit, Menu, MenuItem};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         let shared = state::lock(&s.shared);
         (shared.locale, shared.paths.clone())
     };
-    let trigger = ui::icon_button("folders", &crate::icons::FOLDER, locale.text("Folders"), p, true, |s: &mut MainWin| {
+    let trigger = super::world_select::inventory_slot("folders", &crate::icons::FOLDER, locale.text("Folders"), p, true, |s: &mut MainWin| {
         s.folders_open = !s.folders_open;
     });
     let root = paths.root.clone();
