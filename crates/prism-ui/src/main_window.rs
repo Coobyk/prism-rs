@@ -404,24 +404,32 @@ fn scene_background(p: &Palette) -> El {
         .child(el().key("sky-ground").w_full().grow(1.15).fill(ground.alpha(0.94)))
         .child(
             el().key("square-moon")
-                .pin(None, Some(72.0), Some(126.0), None)
-                .size(34.0, 34.0)
-                .fill(moon.alpha(0.76)),
+                .pin(None, Some(438.0), Some(142.0), None)
+                .size(54.0, 54.0)
+                .fill(moon.alpha(0.11)),
         )
         .child(
             el().key("square-moon-core")
-                .pin(None, Some(82.0), Some(136.0), None)
-                .size(14.0, 14.0)
-                .fill(Color::WHITE.alpha(0.72)),
+                .pin(None, Some(454.0), Some(158.0), None)
+                .size(22.0, 22.0)
+                .fill(Color::WHITE.alpha(0.10)),
         )
-        .child(el().key("cloud-a").pin(Some(86.0), Some(116.0), None, None).size(72.0, 12.0).fill(Color::WHITE.alpha(0.07)))
-        .child(el().key("cloud-a2").pin(Some(142.0), Some(104.0), None, None).size(54.0, 12.0).fill(Color::WHITE.alpha(0.055)))
-        .child(el().key("cloud-b").pin(None, Some(164.0), Some(220.0), None).size(92.0, 10.0).fill(Color::WHITE.alpha(0.06)))
-        .child(el().key("cloud-b2").pin(None, Some(154.0), Some(188.0), None).size(42.0, 10.0).fill(Color::WHITE.alpha(0.05)))
+        .child(el().key("cloud-a").pin(Some(110.0), Some(492.0), None, None).size(72.0, 12.0).fill(Color::WHITE.alpha(0.07)))
+        .child(el().key("cloud-a2").pin(Some(166.0), Some(480.0), None, None).size(54.0, 12.0).fill(Color::WHITE.alpha(0.055)))
+        .child(el().key("cloud-b").pin(None, Some(526.0), Some(210.0), None).size(92.0, 10.0).fill(Color::WHITE.alpha(0.06)))
+        .child(el().key("cloud-b2").pin(None, Some(516.0), Some(178.0), None).size(42.0, 10.0).fill(Color::WHITE.alpha(0.05)))
         .child(el().key("star-a").pin(Some(92.0), Some(62.0), None, None).size(3.0, 3.0).fill(star))
         .child(el().key("star-b").pin(Some(228.0), Some(96.0), None, None).size(2.0, 2.0).fill(star))
         .child(el().key("star-c").pin(None, Some(48.0), Some(214.0), None).size(3.0, 3.0).fill(star))
-        .child(el().key("star-d").pin(None, Some(132.0), Some(72.0), None).size(2.0, 2.0).fill(star));
+        .child(el().key("star-d").pin(None, Some(132.0), Some(72.0), None).size(2.0, 2.0).fill(star))
+        .child(el().key("far-terrain-a").pin(Some(44.0), None, None, Some(118.0)).size(128.0, 42.0).fill(dirt.alpha(0.13)))
+        .child(el().key("far-terrain-a-grass").pin(Some(44.0), None, None, Some(154.0)).size(128.0, 5.0).fill(grass.alpha(0.09)))
+        .child(el().key("far-terrain-b").pin(Some(214.0), None, None, Some(104.0)).size(168.0, 58.0).fill(dirt.alpha(0.11)))
+        .child(el().key("far-terrain-b-grass").pin(Some(214.0), None, None, Some(156.0)).size(168.0, 5.0).fill(grass.alpha(0.08)))
+        .child(el().key("far-terrain-c").pin(None, None, Some(260.0), Some(112.0)).size(150.0, 48.0).fill(dirt.alpha(0.12)))
+        .child(el().key("far-terrain-c-grass").pin(None, None, Some(260.0), Some(154.0)).size(150.0, 5.0).fill(grass.alpha(0.085)))
+        .child(el().key("far-terrain-d").pin(None, None, Some(58.0), Some(98.0)).size(118.0, 62.0).fill(dirt.alpha(0.10)))
+        .child(el().key("far-terrain-d-grass").pin(None, None, Some(58.0), Some(154.0)).size(118.0, 5.0).fill(grass.alpha(0.075)));
     for (i, (left, width, height)) in [
         (0.0, 96.0, 50.0),
         (88.0, 84.0, 68.0),
@@ -443,13 +451,13 @@ fn scene_background(p: &Palette) -> El {
                 el().key(format!("terrain-dirt-{i}"))
                     .pin(Some(left), None, None, Some(0.0))
                     .size(width, height)
-                    .fill(dirt.alpha(0.54)),
+                    .fill(dirt.alpha(0.28)),
             )
             .child(
                 el().key(format!("terrain-grass-{i}"))
                     .pin(Some(left), None, None, Some(height - 6.0))
                     .size(width, 6.0)
-                    .fill(grass.alpha(0.72)),
+                    .fill(grass.alpha(0.34)),
             );
     }
     scene
@@ -652,9 +660,9 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                         .gap(8.0)
                         .center_y()
                         .fill(if is_selected {
-                            p.surface_high.alpha(0.95)
+                            p.surface_high.alpha(0.88)
                         } else {
-                            p.surface_low.alpha(0.42)
+                            Color::TRANSPARENT
                         })
                         .border(
                             1.0,
@@ -663,7 +671,7 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                             } else if is_selected {
                                 p.accent
                             } else {
-                                p.outline_variant.alpha(0.22)
+                                Color::TRANSPARENT
                             },
                         )
                         .hover_fill(p.hover)
@@ -694,9 +702,9 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                     el().key(format!("rail-strip-{id}"))
                         .w(3.0)
                         .h(40.0)
-                        .fill(stripe),
+                        .fill(if is_selected || running { stripe.alpha(0.78) } else { Color::TRANSPARENT }),
                 )
-                .child(rail_instance_icon(s, icon, &name, running, p))
+                .child(rail_instance_icon(s, icon, &name, running, p).opacity(if is_selected || running { 1.0 } else { 0.72 }))
                 .child(
                     col()
                         .key(format!("rail-meta-{id}"))
@@ -720,7 +728,7 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
                                 .child(el().size(5.0, 5.0).fill(if running {
                                     p.success
                                 } else {
-                                    p.accent
+                                    p.muted_text.alpha(0.55)
                                 }))
                                 .child(
                                     text(if running {
@@ -744,13 +752,14 @@ fn instance_rail(s: &MainWin, p: &Palette, cx: &mut Cx<MainWin>) -> El {
         .label(locale.text("Add Instance"))
         .size(30.0, 30.0)
         .center()
-        .fill(p.accent)
-        .hover_fill(p.accent.mix(Color::WHITE, 0.08))
-        .press_fill(p.accent.mix(Color::BLACK, 0.10))
+        .fill(Color::TRANSPARENT)
+        .border(1.0, p.outline_variant.alpha(0.55))
+        .hover_fill(p.hover)
+        .press_fill(p.press)
         .on_press(|s: &mut MainWin| {
             s.dialog = Some(crate::dialogs::Dialog::create_instance());
         })
-        .child(rune::icon(&crate::icons::PLUS, 14.0).color(p.on_accent));
+        .child(rune::icon(&crate::icons::PLUS, 14.0).color(p.secondary_text));
 
     col()
         .key("instance-rail")
@@ -872,9 +881,9 @@ fn deck_topbar(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mut Vec<El
                 .child(text("Spectra").font(type_::TITLE).color(p.text)),
         )
         .child(el().grow(1.0).h(1.0))
-        .child(ui::primary_button(
+        .child(ui::icon_button(
             "add-instance",
-            Some(&crate::icons::PLUS),
+            &crate::icons::PLUS,
             locale.text("Add Instance"),
             p,
             true,
@@ -902,10 +911,9 @@ fn deck_stat(key: &'static str, label: String, value: String, p: &Palette) -> El
         .key(key)
         .grow(1.0)
         .min_w(0.0)
-        .padding(10.0)
-        .gap(4.0)
-        .fill(p.surface_high)
-        .border(1.0, p.outline_variant.alpha(0.75))
+        .padding(2.0)
+        .gap(2.0)
+        .fill(Color::TRANSPARENT)
         .child(text(value).font(type_::TITLE).color(p.text))
         .child(
             text(label)
@@ -924,7 +932,7 @@ fn hero_action<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let label = label.into();
-    let fg = if enabled { p.text } else { p.muted_text };
+    let fg = if enabled { p.secondary_text } else { p.muted_text };
     let mut b = row()
         .key(key)
         .role("button")
@@ -932,113 +940,46 @@ fn hero_action<S: 'static>(
         .help(label)
         .size(42.0, 42.0)
         .center()
-        .fill(if enabled {
-            p.surface_high.alpha(0.86)
-        } else {
-            p.surface_high.alpha(0.42)
-        })
-        .border(
-            1.0,
-            if enabled {
-                p.outline_variant
-            } else {
-                p.outline_variant.alpha(0.45)
-            },
-        )
+        .fill(Color::TRANSPARENT)
         .child(rune::icon(icon, 16.0).color(fg));
     if enabled {
         b = ui::tactile(b.hover_fill(p.hover).press_fill(p.press).on_press(on_press));
     }
-    ui::hard_bevel(b)
-}
-
-fn mineral_seam(key: impl Into<String>, seed: u32, p: &Palette) -> El {
-    let key = key.into();
-    let stone = p.surface_highest;
-    let dirt = rune::oklch(0.39, 0.065, 65.0);
-    let moss = p.accent.mix(dirt, 0.22);
-    let mut seam = row().key(key.clone()).w_full().h(5.0);
-    for i in 0..18u32 {
-        let n = seed.wrapping_add(i.wrapping_mul(17));
-        let color = match n % 6 {
-            0 => moss,
-            1 | 4 => dirt,
-            _ => stone,
-        };
-        seam = seam.child(
-            el().key(format!("{key}-{i}"))
-                .grow((1 + n % 3) as f32)
-                .h_full()
-                .fill(color.alpha(0.72)),
-        );
-    }
-    seam
+    b
 }
 
 fn hero_scene(name: &str, p: &Palette) -> El {
-    let hue = name_hue(name);
-    let accent = rune::oklch(0.58, 0.12, hue);
+    let seed = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     let dark = p.window.luminance() < 0.5;
-    let dirt = rune::oklch(if dark { 0.34 } else { 0.48 }, 0.07, 65.0);
-    let dirt_dark = rune::oklch(if dark { 0.27 } else { 0.40 }, 0.06, 65.0);
-    let grass = rune::oklch(if dark { 0.50 } else { 0.58 }, 0.12, 145.0);
+    let dirt = rune::oklch(if dark { 0.30 } else { 0.46 }, 0.045, 65.0);
+    let dirt_dark = rune::oklch(if dark { 0.24 } else { 0.38 }, 0.04, 65.0);
+    let grass = rune::oklch(if dark { 0.43 } else { 0.55 }, 0.075, 145.0);
     let mut scene = col()
         .key("hero-procedural-scene")
-        .pin(None, Some(10.0), Some(14.0), Some(10.0))
-        .w(330.0)
-        .h(140.0)
-        .opacity(0.92);
-    scene = scene
-        .child(
-            el().key("hero-moon")
-                .pin(None, Some(0.0), Some(20.0), None)
-                .size(36.0, 36.0)
-                .fill(rune::oklch(0.80, 0.025, 235.0).alpha(0.48)),
-        )
-        .child(
-            el().key("hero-moon-core")
-                .pin(None, Some(10.0), Some(30.0), None)
-                .size(16.0, 16.0)
-                .fill(Color::WHITE.alpha(0.48)),
-        )
-        .child(el().key("hero-cloud-a").pin(None, Some(22.0), Some(104.0), None).size(76.0, 12.0).fill(p.text.alpha(0.09)))
-        .child(el().key("hero-cloud-a2").pin(None, Some(22.0), Some(170.0), None).size(32.0, 12.0).fill(p.text.alpha(0.075)))
-        .child(el().key("hero-cloud-b").pin(None, Some(48.0), Some(176.0), None).size(54.0, 10.0).fill(p.text.alpha(0.065)));
-    for (i, (left, width, height)) in [
-        (6.0, 34.0, 42.0),
-        (40.0, 34.0, 64.0),
-        (74.0, 34.0, 52.0),
-        (108.0, 34.0, 78.0),
-        (142.0, 34.0, 48.0),
-        (176.0, 34.0, 68.0),
-        (210.0, 34.0, 40.0),
-        (244.0, 34.0, 58.0),
-        (278.0, 34.0, 46.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        .pin(None, Some(18.0), Some(18.0), Some(8.0))
+        .w(250.0)
+        .h(118.0)
+        .opacity(0.24);
+    for i in 0..6u32 {
+        let n = seed.wrapping_add(i.wrapping_mul(19));
+        let width = 38.0 + ((n % 3) as f32 * 8.0);
+        let height = 34.0 + (((n / 7) % 5) as f32 * 10.0);
+        let left = i as f32 * 40.0;
         scene = scene
             .child(
                 el().key(format!("hero-dirt-{i}"))
                     .pin(Some(left), None, None, Some(0.0))
                     .size(width, height)
-                    .fill(if i % 2 == 0 { dirt.alpha(0.70) } else { dirt_dark.alpha(0.72) }),
+                    .fill(if i % 2 == 0 { dirt.alpha(0.30) } else { dirt_dark.alpha(0.32) })
+                    .a11y_hidden(),
             )
             .child(
                 el().key(format!("hero-grass-{i}"))
-                    .pin(Some(left), None, None, Some(height - 6.0))
-                    .size(width, 6.0)
-                    .fill(grass.alpha(0.88)),
+                    .pin(Some(left), None, None, Some(height - 5.0))
+                    .size(width, 5.0)
+                    .fill(grass.alpha(0.34))
+                    .a11y_hidden(),
             );
-        if i % 3 == 1 {
-            scene = scene.child(
-                el().key(format!("hero-flower-{i}"))
-                    .pin(Some(left + width / 2.0 - 3.0), None, None, Some(height + 2.0))
-                    .size(6.0, 6.0)
-                    .fill(accent.alpha(0.86)),
-            );
-        }
     }
     scene
 }
@@ -1110,9 +1051,8 @@ fn hero_panel(s: &MainWin, p: &Palette, launch_options: El, export_options: El) 
             .gap(12.0)
             .fill(p.panel)
             .border(1.0, p.outline_variant.alpha(0.90))
-            .shadow(4.0, 0.0, Color::BLACK.alpha(0.48))
+            .shadow(3.0, 0.0, Color::BLACK.alpha(0.32))
             .motion(Spring::snappy(0.32, 0.06))
-            .child(mineral_seam("hero-seam", name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)), p).pin(Some(0.0), Some(0.0), Some(0.0), None))
             .child(hero_scene(&name, p))
             .child(
                 row()
@@ -1411,46 +1351,11 @@ fn hero_panel(s: &MainWin, p: &Palette, launch_options: El, export_options: El) 
     }
 }
 
-fn plain_inline(raw: &str) -> String {
-    let mut out = String::new();
-    let mut tag = false;
-    let mut space = false;
-    for ch in raw.chars() {
-        match ch {
-            '<' => tag = true,
-            '>' => tag = false,
-            c if !tag && c.is_whitespace() => {
-                if !space && !out.is_empty() {
-                    out.push(' ');
-                    space = true;
-                }
-            }
-            c if !tag => {
-                out.push(c);
-                space = false;
-            }
-            _ => {}
-        }
-    }
-    out.trim().chars().take(95).collect()
-}
-
 fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
     let shared = state::lock(&s.shared);
     let locale = shared.locale;
     let total = shared.instances.instances.len();
     let group_count = shared.instances.groups.groups.len();
-    let mut group_counts: Vec<(String, usize)> = Vec::new();
-    for inst in &shared.instances.instances {
-        let group = inst
-            .group
-            .clone()
-            .unwrap_or_else(|| locale.text("Ungrouped").to_owned());
-        match group_counts.iter_mut().find(|(name, _)| *name == group) {
-            Some((_, count)) => *count += 1,
-            None => group_counts.push((group, 1)),
-        }
-    }
     let total_played: u64 = shared
         .instances
         .instances
@@ -1470,91 +1375,9 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
             )
         })
         .count();
-    let news: Vec<prism_core::news::NewsEntry> = shared.news.iter().take(5).cloned().collect();
-    let instance_summaries: Vec<(String, String, &'static str)> = shared
-        .instances
-        .instances
-        .iter()
-        .take(8)
-        .map(|i| (i.id.clone(), i.name.clone(), i.kind_label()))
-        .collect();
+    let news: Vec<prism_core::news::NewsEntry> = shared.news.iter().take(2).cloned().collect();
     drop(shared);
 
-    let mut mosaic = row()
-        .key("instance-constellation")
-        .w_full()
-        .flex_wrap()
-        .gap(8.0);
-    for (id, name, kind) in instance_summaries {
-        let hue = name_hue(&name);
-        let color = rune::oklch(0.58, 0.12, hue);
-        let seed = name
-            .bytes()
-            .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-        let width = 96.0 + ((seed % 3) as f32 * 18.0);
-        let height = 52.0 + ((seed % 2) as f32 * 8.0);
-        let lift = ((seed / 7) % 2) as f32 * 4.0;
-        let id_press = id.clone();
-        mosaic = mosaic.child(
-            ui::tactile(
-                col()
-                    .key(format!("constellation-{id}"))
-                    .w(width)
-                    .h(height)
-                    .mt(lift)
-                    .padding(5.0)
-                    .gap(3.0)
-                    .fill(p.surface_high.alpha(0.58))
-                    .border(1.0, p.outline_variant.alpha(0.72))
-                    .hover_fill(p.hover)
-                    .press_fill(p.press),
-            )
-            .transition(Transition::scale(0.94).combined(Transition::offset(0.0, 8.0)))
-            .transition_motion(Spring::new(0.28, 0.14), Spring::new(0.16, 0.0))
-            .on_press(move |s: &mut MainWin| {
-                let mut shared = state::lock(&s.shared);
-                shared.selected = Some(id_press.clone());
-                shared.touch();
-            })
-            .child(el().w_full().h(4.0).fill(color))
-            .child(text(name).font(type_::LABEL).color(p.text).truncate())
-            .child(text(kind).font(type_::MONO_CAPTION).color(p.muted_text)),
-        );
-    }
-
-    let mut strata = row().key("group-strata").w_full().h(12.0);
-    let mut strata_legend = row()
-        .key("group-strata-legend")
-        .w_full()
-        .flex_wrap()
-        .gap(8.0);
-    if group_counts.is_empty() {
-        strata = strata.child(el().grow(1.0).h_full().fill(p.surface_highest.alpha(0.45)));
-    } else {
-        for (group, count) in &group_counts {
-            let hue = name_hue(group);
-            let color = rune::oklch(0.58, 0.12, hue);
-            strata = strata.child(
-                el().key(format!("strata-{group}"))
-                    .grow(*count as f32)
-                    .h_full()
-                    .fill(color),
-            );
-            strata_legend = strata_legend.child(
-                row()
-                    .center_y()
-                    .gap(4.0)
-                    .child(el().size(7.0, 7.0).fill(color))
-                    .child(
-                        text(format!("{group} {count}"))
-                            .font(type_::MONO_CAPTION)
-                            .color(p.muted_text),
-                    ),
-            );
-        }
-    }
-
-    let featured = news.first().cloned();
     let mut news_rows = col().key("news-rows").w_full().gap(7.0);
     if news.is_empty() {
         news_rows = news_rows.child(
@@ -1571,20 +1394,20 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
                     .role("button")
                     .label(entry.title.clone())
                     .w_full()
-                    .padding(8.0)
+                    .padding(4.0)
                     .gap(7.0)
                     .center_y()
-                    .fill(p.surface_high.alpha(0.58))
+                    .fill(Color::TRANSPARENT)
                     .hover_fill(p.hover)
                     .press_fill(p.press)
                     .on_press(move |_s: &mut MainWin| {
                         let _ = std::process::Command::new("xdg-open").arg(&link).spawn();
                     })
-                    .child(rune::icon(&crate::icons::NEWSPAPER, 14.0).color(p.accent))
+                    .child(rune::icon(&crate::icons::NEWSPAPER, 14.0).color(p.muted_text))
                     .child(
                         text(entry.title)
                             .font(type_::LABEL)
-                            .color(p.text)
+                            .color(p.secondary_text)
                             .grow(1.0)
                             .truncate(),
                     ),
@@ -1592,52 +1415,26 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
         }
     }
 
-    if let Some(entry) = featured {
-        let excerpt = plain_inline(&entry.content);
-        if !excerpt.is_empty() {
-            news_rows = news_rows.child(
-                col()
-                    .key("news-featured")
-                    .w_full()
-                    .padding(9.0)
-                    .gap(5.0)
-                    .fill(p.accent_container.alpha(0.34))
-                    .border(1.0, p.accent.alpha(0.32))
-                    .child(
-                        text("Featured transmission")
-                            .font(type_::MONO_CAPTION)
-                            .color(p.accent),
-                    )
-                    .child(
-                        text(excerpt)
-                            .font(type_::BODY)
-                            .color(p.secondary_text)
-                            .truncate(),
-                    ),
-            );
-        }
-    }
 
     row()
         .key("dashboard-cards")
         .w_full()
-        .h(330.0)
-        .gap(14.0)
+        .h(128.0)
+        .gap(12.0)
         .child(
             col()
                 .key("library-pulse")
                 .grow(1.15)
                 .min_w(0.0)
                 .h_full()
-                .padding(14.0)
-                .gap(12.0)
-                .fill(p.panel)
-                .border(1.0, p.outline_variant.alpha(0.86))
-                .shadow(3.0, 0.0, Color::BLACK.alpha(0.38))
+                .padding(12.0)
+                .gap(8.0)
+                .fill(p.panel.alpha(0.76))
+                .border(1.0, p.outline_variant.alpha(0.30))
                 .child(
                     text(locale.text("Library pulse").to_owned())
-                        .font(type_::SECTION)
-                        .color(p.text),
+                        .font(type_::MONO_CAPTION)
+                        .color(p.muted_text),
                 )
                 .child(
                     row()
@@ -1668,25 +1465,6 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
                             p,
                         )),
                 )
-                .child(
-                    col()
-                        .key("library-strata")
-                        .w_full()
-                        .gap(6.0)
-                        .child(
-                            text(locale.text("Group strata").to_owned())
-                                .font(type_::MONO_CAPTION)
-                                .color(p.accent),
-                        )
-                        .child(strata)
-                        .child(strata_legend),
-                )
-                .child(
-                    text("Instance constellation")
-                        .font(type_::MONO_CAPTION)
-                        .color(p.accent),
-                )
-                .child(mosaic),
         )
         .child(
             col()
@@ -1694,19 +1472,18 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
-                .padding(14.0)
-                .gap(10.0)
-                .fill(p.panel)
-                .border(1.0, p.outline_variant.alpha(0.86))
-                .shadow(3.0, 0.0, Color::BLACK.alpha(0.38))
+                .padding(12.0)
+                .gap(7.0)
+                .fill(p.panel.alpha(0.76))
+                .border(1.0, p.outline_variant.alpha(0.45))
                 .child(
                     row()
                         .w_full()
                         .center_y()
                         .child(
                             text(locale.text("Launcher transmission").to_owned())
-                                .font(type_::SECTION)
-                                .color(p.text)
+                                .font(type_::MONO_CAPTION)
+                                .color(p.muted_text)
                                 .grow(1.0),
                         )
                         .child(
@@ -1714,12 +1491,13 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
                                 .key("news-more")
                                 .role("button")
                                 .label(locale.text("More News"))
-                                .h(28.0)
-                                .px(9.0)
+                                .h(24.0)
+                                .px(8.0)
                                 .center()
-                                .fill(p.accent_container)
-                                .hover_fill(p.accent_container.mix(Color::WHITE, 0.06))
-                                .press_fill(p.accent_container.mix(Color::BLACK, 0.06))
+                                .fill(Color::TRANSPARENT)
+                                .border(1.0, p.outline_variant.alpha(0.45))
+                                .hover_fill(p.hover)
+                                .press_fill(p.press)
                                 .on_press(|_s: &mut MainWin| {
                                     let _ = std::process::Command::new("xdg-open")
                                         .arg("https://prismlauncher.org/news/")
@@ -1728,7 +1506,7 @@ fn dashboard_cards(s: &MainWin, p: &Palette) -> El {
                                 .child(
                                     text(locale.text("More"))
                                         .font(type_::LABEL)
-                                        .color(p.on_accent_container),
+                                        .color(p.secondary_text),
                                 ),
                         ),
                 )
@@ -2380,8 +2158,8 @@ fn letter_tile_sized(name: &str, running: bool, p: &Palette, size: f32) -> El {
     let hue = name_hue(name);
     let seed = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     let dark = p.window.luminance() < 0.5;
-    let hi = rune::oklch(if dark { 0.55 } else { 0.74 }, 0.13, hue);
-    let lo = rune::oklch(if dark { 0.34 } else { 0.52 }, 0.15, (hue + 42.0) % 360.0);
+    let hi = rune::oklch(if dark { 0.51 } else { 0.70 }, 0.060, hue);
+    let lo = rune::oklch(if dark { 0.33 } else { 0.51 }, 0.065, (hue + 42.0) % 360.0);
     let fg = if dark { rune::oklch(0.96, 0.01, hue) } else { Color::WHITE };
     let px = (size * 0.115).max(3.0);
     let edge = (size * 0.09).max(3.0);
@@ -2410,7 +2188,7 @@ fn letter_tile_sized(name: &str, running: bool, p: &Palette, size: f32) -> El {
         tile = tile.child(
             el().pin(Some(x), Some(y), None, None)
                 .size(px, px)
-                .fill(if i % 2 == 0 { lo.alpha(0.42) } else { Color::WHITE.alpha(0.16) })
+                .fill(if i % 2 == 0 { lo.alpha(0.26) } else { Color::WHITE.alpha(0.09) })
                 .a11y_hidden(),
         );
     }
@@ -2649,9 +2427,9 @@ fn instance_sidebar(s: &MainWin, p: &Palette, launch_options: El, export_options
                             .px(10.0)
                             .center_y()
                             .radius(0.0)
-                            .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
-                            .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
-                            .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) }),
+                            .fill(Color::TRANSPARENT)
+                            .hover_fill(if enabled { p.hover } else { Color::TRANSPARENT })
+                            .press_fill(if enabled { p.press } else { Color::TRANSPARENT }),
                     )
                         .on_press(move |s: &mut MainWin| {
                             if let Some(id) = &export_id2 {
@@ -2732,15 +2510,15 @@ fn export_options_menu(s: &MainWin, p: &Palette, kit: &rune_kit::Kit, layer: &mu
         .h(36.0)
         .center()
         .radius(0.0)
-        .fill(if enabled { p.secondary_container } else { p.surface_highest.alpha(0.45) })
-        .hover_fill(if enabled { p.secondary_container.mix(Color::WHITE, 0.06) } else { p.surface_highest.alpha(0.45) })
-        .press_fill(if enabled { p.secondary_container.mix(Color::BLACK, 0.06) } else { p.surface_highest.alpha(0.45) })
+        .fill(Color::TRANSPARENT)
+        .hover_fill(if enabled { p.hover } else { Color::TRANSPARENT })
+        .press_fill(if enabled { p.press } else { Color::TRANSPARENT })
         .on_press(move |s: &mut MainWin| {
             if enabled {
                 s.export_options_open = !s.export_options_open;
             }
         })
-        .child(rune::icon(&crate::icons::CHEVRON_DOWN, 12.0).color(if enabled { p.text } else { p.muted_text }));
+        .child(rune::icon(&crate::icons::CHEVRON_DOWN, 12.0).color(if enabled { p.secondary_text } else { p.muted_text }));
 
     let formats = [
         (ExportFormat::Prism, "Prism Launcher (zip)"),

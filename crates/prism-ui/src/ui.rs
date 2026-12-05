@@ -385,23 +385,20 @@ pub fn icon_button<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let label = label.into();
-    let fg = if enabled { p.text } else { p.muted_text.alpha(0.62) };
+    let fg = if enabled { p.secondary_text } else { p.muted_text.alpha(0.62) };
     let mut b = row()
         .key(key)
         .role("button")
         .label(label.clone())
         .h(34.0)
-        .px(12.0)
+        .px(10.0)
         .center()
         .gap(7.0)
         .radius(0.0)
-        .border(1.0, p.outline_variant.alpha(0.65))
-        .shadow(1.0, 0.0, Color::BLACK.alpha(0.22))
         .child(rune::icon(icon, 15.0).color(fg))
         .child(text(label).font(rune::tok::type_::LABEL).color(fg));
-    b = hard_bevel(b);
     if enabled {
-        b = tactile(b.fill(p.surface_high.alpha(0.42)).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
+        b = tactile(b.fill(Color::TRANSPARENT).hover_fill(p.hover).press_fill(p.press).on_press(on_press));
     }
     b
 }
