@@ -194,7 +194,7 @@ pub fn view(d: &Prompt, _s: &MainWin, p: &Palette) -> El {
 }
 
 fn copy_options(d: &Prompt, p: &Palette) -> El {
-    let kit = rune_kit::Kit::neutral(p.window.luminance() < 0.5);
+    let kit = ui::kit(p.window.luminance() < 0.5, p);
     let mut list = col().key("prompt-copy-options").gap(2.0);
     for (index, label) in COPY_FLAGS.iter().enumerate() {
         let checked = d.copy_flags[index];
@@ -304,7 +304,7 @@ fn chip(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .fill(if selected { p.selection } else { p.panel })
         .border(1.0, if selected { p.accent } else { p.border })
         .hover_fill(p.hover)

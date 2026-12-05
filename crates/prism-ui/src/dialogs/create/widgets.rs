@@ -15,7 +15,7 @@ pub(super) fn check_row<S: 'static>(
     let label = label.into();
     let mut mark = el()
         .size(16.0, 16.0)
-        .radius(4.0)
+        .radius(0.0)
         .border(1.0, if checked { p.accent } else { p.muted_text })
         .center();
     if checked {
@@ -32,7 +32,7 @@ pub(super) fn check_row<S: 'static>(
         .h(24.0)
         .gap(8.0)
         .center_y()
-        .radius(4.0)
+        .radius(0.0)
         .hover_fill(p.hover)
         .press_fill(p.press)
         .on_press(on_press)
@@ -51,11 +51,11 @@ pub(super) fn radio_row<S: 'static>(
     let label = label.into();
     let mut control = el()
         .size(16.0, 16.0)
-        .radius(8.0)
+        .radius(0.0)
         .border(1.0, if checked { p.accent } else { p.muted_text })
         .center();
     if checked {
-        control = control.child(el().size(7.0, 7.0).radius(4.0).fill(p.accent));
+        control = control.child(el().size(7.0, 7.0).radius(0.0).fill(p.accent));
     }
     row()
         .key(key.into())
@@ -66,7 +66,7 @@ pub(super) fn radio_row<S: 'static>(
         .h(24.0)
         .gap(8.0)
         .center_y()
-        .radius(4.0)
+        .radius(0.0)
         .hover_fill(p.hover)
         .press_fill(p.press)
         .on_press(on_press)
@@ -91,7 +91,7 @@ pub(super) fn chip<S: 'static>(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

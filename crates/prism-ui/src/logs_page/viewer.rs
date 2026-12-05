@@ -233,24 +233,24 @@ pub(crate) fn button_tx<S: 'static>(
         .key(key)
         .role("button")
         .label(label.clone())
-        .h(28.0)
-        .px(10.0)
+        .h(32.0)
+        .px(11.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)
-                .color(if enabled { p.text } else { p.muted_text }),
+                .color(if enabled { p.text } else { p.muted_text.alpha(0.62) }),
         );
     if enabled {
-        b = b
-            .fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press_tx(on_press);
+        b = crate::ui::tactile(
+            b.fill(p.surface_high)
+                .hover_fill(p.hover)
+                .press_fill(p.press),
+        )
+        .on_press_tx(on_press);
     } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+        b = b.fill(p.surface_high.alpha(0.45));
     }
     b
 }

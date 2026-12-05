@@ -375,10 +375,10 @@ fn skin_face_pixels(width: u32, height: u32, rgba: &[u8]) -> Option<Pixels> {
 
 fn face_or_letter(s: &AccountsWin, account_id: &str, name: &str, p: &Palette) -> El {
     if let Some(pixels) = s.skin_faces.get(account_id) {
-        return el().size(32.0, 32.0).radius(4.0).clip_soft(0.0).pixels(pixels);
+        return el().size(32.0, 32.0).radius(0.0).clip_soft(0.0).pixels(pixels);
     }
     el().size(32.0, 32.0)
-        .radius(4.0)
+        .radius(0.0)
         .fill(p.success_bg)
         .center()
         .child(
@@ -403,7 +403,7 @@ fn account_button(
         .h(26.0)
         .px(8.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b = b
@@ -431,7 +431,7 @@ fn tx_button(
         .h(26.0)
         .px(8.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -463,7 +463,7 @@ fn account_row(s: &AccountsWin, account: &MinecraftAccount, active: Option<&str>
         .gap(8.0)
         .center_y()
         .fill(p.panel)
-        .radius(6.0)
+        .radius(0.0)
         .child(face_or_letter(s, &account.id, &account.player_name, p))
         .child(
             col()
@@ -511,7 +511,7 @@ fn device_panel(start: &DeviceCodeStart, p: &Palette) -> El {
         .padding(12.0)
         .gap(4.0)
         .fill(p.selection)
-        .radius(6.0)
+        .radius(0.0)
         .child(text("Microsoft sign-in:").font(type_::LABEL).color(p.text))
         .child(
             text(format!("Open {uri} and enter code: {code}"))
@@ -589,7 +589,7 @@ pub fn view(s: &AccountsWin, cx: &mut Cx<AccountsWin>) -> El {
                                 .h(30.0)
                                 .px(6.0)
                                 .border(1.0, p.border)
-                                .radius(6.0)
+                                .radius(0.0)
                                 .placeholder("Offline player name".to_owned(), p.muted_text)
                                 .on_edit(|s: &mut AccountsWin| &mut s.name_input),
                         ),

@@ -602,7 +602,7 @@ fn server_row(
         .py(7.0)
         .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
-        .radius(8.0)
+        .radius(0.0)
         .on_press(move |s: &mut InstanceWin| {
             s.servers.selected = Some(index);
         })
@@ -644,7 +644,7 @@ fn edit_dialog(dialog: &ServerDialog, p: &Palette) -> El {
                 .h(30.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(0.0)
                 .placeholder("Minecraft Server", p.muted_text)
                 .on_edit(|s: &mut InstanceWin| match s.servers.dialog.as_mut() {
                     Some(dialog) => &mut dialog.name,
@@ -660,7 +660,7 @@ fn edit_dialog(dialog: &ServerDialog, p: &Palette) -> El {
                 .h(30.0)
                 .px(6.0)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(0.0)
                 .placeholder("example.org:25565", p.muted_text)
                 .on_edit(|s: &mut InstanceWin| match s.servers.dialog.as_mut() {
                     Some(dialog) => &mut dialog.address,

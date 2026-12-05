@@ -249,7 +249,7 @@ pub fn view(s: &InstanceWin, p: &Palette, st: &State) -> El {
                 .gap(12.0)
                 .items_center()
                 .fill(p.panel)
-                .radius(8.0)
+                .radius(0.0)
                 .child(
                     col()
                         .key(format!("update-text-{filename}"))
@@ -336,7 +336,7 @@ fn row_button_pub<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(
             text(label)
                 .font(type_::LABEL)

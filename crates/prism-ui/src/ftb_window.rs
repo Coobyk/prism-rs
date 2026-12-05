@@ -434,7 +434,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                                 .h(30.0)
                                 .px(8.0)
                                 .border(1.0, p.border)
-                                .radius(6.0)
+                                .radius(0.0)
                                 .placeholder("FTB App instances directory", p.muted_text)
                                 .on_edit(|s: &mut FtbWin| &mut s.root),
                         )
@@ -458,7 +458,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                 .h(30.0)
                 .px(8.0)
                 .border(1.0, p.border)
-                .radius(6.0)
+                .radius(0.0)
                 .placeholder("Search by name…", p.muted_text)
                 .on_edit(|s: &mut FtbWin| &mut s.search),
         );
@@ -489,7 +489,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                         .h(30.0)
                         .px(8.0)
                         .border(1.0, p.border)
-                        .radius(6.0)
+                        .radius(0.0)
                         .placeholder("Search by name…", p.muted_text)
                         .on_edit(|s: &mut FtbWin| &mut s.search),
                 )
@@ -512,7 +512,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
         .padding(4.0)
         .gap(2.0)
         .fill(p.base)
-        .radius(8.0)
+        .radius(0.0)
         .scroll(ScrollSpec::default());
 
     let query = s.search.text.trim().to_lowercase();
@@ -542,7 +542,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(0.0)
                     .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
                     .on_press(move |s: &mut FtbWin| {
@@ -578,11 +578,11 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     let image = cache.file(path, 42.0, scale);
                     el()
                         .size(42.0, 42.0)
-                                                .radius(6.0)
+                                                .radius(0.0)
                         .clip_soft(0.0)
                         .pixels(image.pixels())
                 }
-                _ => el().size(42.0, 42.0).radius(6.0).fill(p.hover),
+                _ => el().size(42.0, 42.0).radius(0.0).fill(p.hover),
             };
             list = list.child(
                 row()
@@ -594,7 +594,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(8.0)
                     .gap(8.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(0.0)
                     .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
                     .on_press(move |s: &mut FtbWin| {
@@ -668,7 +668,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                             .key(format!("ftb-tag-{i}"))
                             .px(6.0)
                             .py(2.0)
-                            .radius(4.0)
+                            .radius(0.0)
                             .fill(p.selection)
                             .child(
                                 text(plain(&tag.name))
@@ -687,7 +687,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                         .padding(4.0)
             .gap(2.0)
             .fill(p.base)
-            .radius(8.0)
+            .radius(0.0)
             .scroll(ScrollSpec::default());
         for (i, version) in versions.iter().enumerate() {
             let id = version.id;
@@ -708,7 +708,7 @@ pub fn view(s: &FtbWin, cx: &mut Cx<FtbWin>) -> El {
                     .py(6.0)
                     .gap(10.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(0.0)
                     .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.hover)
                     .on_press(move |s: &mut FtbWin| {
@@ -870,7 +870,7 @@ fn chip<S: 'static>(
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(p.text));
     let b = if active {
         b.fill(p.selection).border(1.0, p.accent)
@@ -894,7 +894,7 @@ fn button_tx(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
         b.fill(p.panel)
@@ -920,7 +920,7 @@ fn show_more(
         .w_full()
         .h(28.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .fill(p.panel)
         .border(1.0, p.border)
         .hover_fill(p.hover)

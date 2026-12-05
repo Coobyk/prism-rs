@@ -144,7 +144,7 @@ pub(crate) fn field(
         .h(30.0)
         .px(6.0)
         .border(1.0, p.border)
-        .radius(6.0)
+        .radius(0.0)
         .placeholder(placeholder, p.muted_text)
         .on_edit(on_edit)
 }

@@ -4,7 +4,7 @@
 
 use crate::main_window::MainWin;
 use crate::state;
-use crate::ui::{self, Palette};
+use crate::ui::Palette;
 use rune::El;
 use rune_kit::{Kit, Menu, MenuItem};
 
@@ -25,7 +25,7 @@ pub fn menu(s: &MainWin, p: &Palette, kit: &Kit, layer: &mut Vec<El>) -> El {
         .as_deref()
         .and_then(|id| entries.iter().find(|(eid, _)| eid == id).map(|(_, n)| n.clone()))
         .unwrap_or_else(|| locale.text("Accounts").to_owned());
-    let trigger = ui::icon_button("accounts", &crate::icons::USER, label, p, true, |s: &mut MainWin| {
+    let trigger = super::world_select::inventory_slot("accounts", &crate::icons::USER, label, p, true, |s: &mut MainWin| {
         s.accounts_open = !s.accounts_open;
     });
     let mut menu = Menu::new("accounts-menu")

@@ -46,7 +46,7 @@ pub fn view(d: &QuickPlay, s: &MainWin, p: &Palette) -> El {
         ));
 
     // Singleplayer / Multiplayer tabs.
-    let mut tabs = row().key("qp-tabs").w_full().padding(2.0).gap(2.0).radius(6.0).fill(p.base);
+    let mut tabs = row().key("qp-tabs").w_full().padding(2.0).gap(2.0).radius(0.0).fill(p.base);
     for (multiplayer, label) in [(false, "Singleplayer"), (true, "Multiplayer")] {
         let selected = multiplayer == d.multiplayer;
         tabs = tabs.child(
@@ -57,7 +57,7 @@ pub fn view(d: &QuickPlay, s: &MainWin, p: &Palette) -> El {
                 .grow(1.0)
                 .h(28.0)
                 .center()
-                .radius(4.0)
+                .radius(0.0)
                 .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut MainWin| {
@@ -105,7 +105,7 @@ pub fn view(d: &QuickPlay, s: &MainWin, p: &Palette) -> El {
                     .h(30.0)
                     .px(10.0)
                     .center_y()
-                    .radius(6.0)
+                    .radius(0.0)
                     .fill(if selected { p.selection } else { p.hover })
                     .on_press(move |s: &mut MainWin| {
                         if let Some(Dialog::QuickPlay(d)) = s.dialog.as_mut() {
@@ -121,7 +121,7 @@ pub fn view(d: &QuickPlay, s: &MainWin, p: &Palette) -> El {
                 .h(220.0)
                 .w_full()
                 .border(1.0, p.border)
-                .radius(6.0),
+                .radius(0.0),
         );
     }
 

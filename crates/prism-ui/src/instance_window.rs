@@ -13,7 +13,7 @@
 use crate::state::{self, Shared, SharedHandle};
 use crate::ui::{self, Palette};
 use rune::tok::type_;
-use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Tx, Waker};
+use rune::{col, el, row, text, AppSpec, Cx, El, ImageCache, Spring, Transition, Tx, Waker};
 
 /// The page header's display name: bold and enlarged over the body text.
 const PAGE_TITLE: rune::TextStyle = rune::TextStyle::new(15.0, 700.0);
@@ -241,19 +241,20 @@ fn button_tx<S: 'static>(
         .key(key)
         .role("button")
         .label(label.clone())
-        .h(28.0)
-        .px(10.0)
+        .h(34.0)
+        .px(12.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(if enabled { p.text } else { p.muted_text }));
     if enabled {
-        b = b.fill(p.panel)
-            .border(1.0, p.border)
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press_tx(on_press);
+        b = ui::tactile(
+            b.fill(p.surface_high)
+                .hover_fill(p.hover)
+                .press_fill(p.press),
+        )
+        .on_press_tx(on_press);
     } else {
-        b = b.fill(p.panel.alpha(0.5)).border(1.0, p.border.alpha(0.5));
+        b = b.fill(p.surface_high.alpha(0.45));
     }
     b
 }
@@ -288,14 +289,13 @@ fn launch_options_menu(s: &InstanceWin, p: &Palette, kit: &rune_kit::Kit, runnin
         .key("launch-options")
         .role("button")
         .label(locale.text("Launch options"))
-        .w(28.0)
-        .h(28.0)
+        .w(36.0)
+        .h(36.0)
         .center()
-        .radius(6.0)
-        .fill(p.panel)
-        .border(1.0, p.border)
-        .hover_fill(p.hover)
-        .press_fill(p.press)
+        .radius(0.0)
+        .fill(p.accent_container)
+        .hover_fill(p.accent_container.mix(rune::Color::WHITE, 0.06))
+        .press_fill(p.accent_container.mix(rune::Color::BLACK, 0.06))
         .on_press(|s: &mut InstanceWin| {
             s.launch_options_open = !s.launch_options_open;
             if s.launch_options_open {
@@ -344,7 +344,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         let dark = ui::system_dark(&paths, cx.system_dark());
         (dark, ui::palette(dark, &paths))
     };
-    let kit = rune_kit::Kit::neutral(dark);
+    let kit = ui::kit(dark, &p);
     let mut layer = Vec::new();
 
     let shared = state::lock(&s.shared);
@@ -366,12 +366,12 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
     // sits under the content column only, not under this sidebar).
     let mut page_list = col()
         .key("page-list")
-        .w(180.0)
+        .w(202.0)
         .h_full()
-        .padding(8.0)
-        .gap(2.0)
-        .fill(p.panel)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.border);
+        .padding(10.0)
+        .gap(4.0)
+        .fill(p.surface_low)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.outline_variant);
     for (page, label) in PAGES {
         let page = *page;
         if page == Page::ManagedPack && !prism_core::managed_pack::ManagedPack::present(&inst) {
@@ -395,21 +395,24 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
             Page::OtherLogs => &crate::icons::FILE_TEXT,
         };
         page_list = page_list.child(
-            row()
-                .key(format!("page-{}", label.replace(' ', "-")))
-                .role("button")
-                .label(*label)
-                .w_full()
-                .h(32.0)
-                .px(8.0)
-                .center_y()
-                .gap(8.0)
-                .radius(6.0)
-                .fill(if selected { p.selection } else { rune::Color::TRANSPARENT })
-                .hover_fill(p.hover)
+            ui::tactile(
+                row()
+                    .key(format!("page-{}", label.replace(' ', "-")))
+                    .role("button")
+                    .label(*label)
+                    .w_full()
+                    .h(38.0)
+                    .px(10.0)
+                    .center_y()
+                    .gap(9.0)
+                    .radius(0.0)
+                    .fill(if selected { p.accent_container } else { rune::Color::TRANSPARENT })
+                    .hover_fill(if selected { p.accent_container.mix(rune::Color::WHITE, 0.04) } else { p.hover })
+                    .press_fill(if selected { p.accent_container.mix(rune::Color::BLACK, 0.04) } else { p.press }),
+            )
                 .on_press(move |s: &mut InstanceWin| s.page = page)
-                .child(rune::icon(icon, 18.0).color(p.text))
-                .child(text(locale.text(label)).font(type_::LABEL).color(p.text)),
+                .child(rune::icon(icon, 18.0).color(if selected { p.on_accent_container } else { p.secondary_text }))
+                .child(text(locale.text(label)).font(type_::LABEL).color(if selected { p.on_accent_container } else { p.text }).truncate()),
         );
     }
 
@@ -423,10 +426,11 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
     let header = row()
         .key("page-header")
         .w_full()
-        .h(40.0)
-        .px(12.0)
+        .h(52.0)
+        .px(16.0)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .fill(p.surface_low)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.outline_variant)
         .child(text(locale.text(page_label)).font(PAGE_TITLE).color(p.text));
 
     let content = match s.page {
@@ -452,23 +456,24 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
     let launch_options = launch_options_menu(s, &p, &kit, running, &mut layer);
     let launch_row = row()
         .key("launch-row")
-        .gap(0.0)
+        .gap(6.0)
         .child(
-            ui::icon_button("launch", &crate::icons::PLAY, locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
+            ui::primary_button("launch", Some(&crate::icons::PLAY), locale.text("Launch"), &p, !running, move |s: &mut InstanceWin| {
                 Shared::start_launch(&s.shared, &launch_id);
             })
-            .min_w(80.0),
+            .min_w(96.0),
         )
         .child(launch_options);
 
     let mut buttons = row()
         .key("instance-buttons")
         .w_full()
-        .h(44.0)
-        .px(12.0)
+        .h(56.0)
+        .px(14.0)
         .gap(8.0)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .fill(p.surface_low)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.outline_variant)
         .child(ui::icon_button("help", &crate::icons::HELP, locale.text("Help"), &p, true, |_: &mut InstanceWin| {
             open_url("https://prismlauncher.org/wiki/");
         }))
@@ -517,6 +522,7 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
         .w_full()
         .h_full()
         .fill(p.window)
+        .motion(Spring::snappy(0.30, 0.05))
         .child(page_list)
         .child(
             col()
@@ -531,7 +537,16 @@ pub fn view(s: &InstanceWin, cx: &mut Cx<InstanceWin>) -> El {
                         .w_full()
                         .grow(1.0)
                         .min_h(0.0)
-                        .child(content),
+                        .child(
+                            col()
+                                .key(format!("page-surface-{:?}", s.page))
+                                .w_full()
+                                .grow(1.0)
+                                .min_h(0.0)
+                                .transition(Transition::offset(0.0, 10.0).combined(Transition::scale(0.985)))
+                                .transition_motion(Spring::new(0.30, 0.12), Spring::new(0.18, 0.0))
+                                .child(content),
+                        ),
                 )
                 .child(buttons),
         );

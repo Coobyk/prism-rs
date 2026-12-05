@@ -142,7 +142,7 @@ fn chip_button<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .fill(if selected { p.selection } else { p.panel })
         .border(1.0, p.border)
         .hover_fill(p.hover)
@@ -176,7 +176,7 @@ fn action_button<S: 'static>(
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(0.0)
         .child(text(label).font(type_::LABEL).color(p.text));
     if enabled {
         b = b
@@ -276,7 +276,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                 .w_full()
                 .h(180.0)
                 .fill(p.base)
-                .radius(6.0)
+                .radius(0.0)
                 .scroll(ScrollSpec::default())
                 .child(
                     text(preview)
@@ -301,7 +301,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                         .h(30.0)
                         .px(6.0)
                         .border(1.0, p.border)
-                        .radius(6.0)
+                        .radius(0.0)
                         .on_edit(|s: &mut InstanceWin| match s.mods.export.as_mut() {
                             Some(d) => &mut d.destination,
                             None => unreachable!(),
@@ -315,7 +315,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                         .h(28.0)
                         .px(10.0)
                         .center()
-                        .radius(6.0)
+                        .radius(0.0)
                         .fill(p.panel)
                         .border(1.0, p.border)
                         .hover_fill(p.hover)
@@ -373,7 +373,7 @@ pub fn view(s: &InstanceWin, p: &Palette) -> Option<El> {
                     .h(28.0)
                     .px(10.0)
                     .center()
-                    .radius(6.0)
+                    .radius(0.0)
                     .child(text("Copy").font(type_::LABEL).color(if ready { p.text } else { p.muted_text }));
                 if ready {
                     b = b

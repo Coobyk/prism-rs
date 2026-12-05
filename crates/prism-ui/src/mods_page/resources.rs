@@ -572,7 +572,7 @@ pub fn view<H: ListHost>(
                     .h(26.0)
                     .px(6.0)
                     .border(1.0, p.border)
-                    .radius(6.0)
+                    .radius(0.0)
                     .placeholder("Filter", p.muted_text)
                     .on_edit(move |s: &mut InstanceWin| &mut host.list_mut(s).filter),
             ),
@@ -643,7 +643,7 @@ fn edit_dialog<H: ListHost>(s: &InstanceWin, p: &Palette, host: H) -> Option<El>
                         .h(30.0)
                         .px(6.0)
                         .border(1.0, p.border)
-                        .radius(6.0)
+                        .radius(0.0)
                         .on_edit(move |s: &mut InstanceWin| {
                             let Some(edit) = host.list_mut(s).edit.as_mut() else {
                                 unreachable!("metadata editor closed while editing")
@@ -717,7 +717,7 @@ fn resource_row<H: ListHost>(p: &Palette, host: H, index: usize, r: &LocalResour
         .items_center()
         .fill(if selected { p.selection } else { p.panel })
         .hover_fill(p.hover)
-        .radius(8.0)
+        .radius(0.0)
         .on_press(move |s: &mut InstanceWin| {
             host.list_mut(s).selected = Some(select_path.clone());
         })
